@@ -1,0 +1,70 @@
+{
+  "extends": ["../../.oxlintrc.json", "./node_modules/@foldkit/oxlint-plugin/recommended.json"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "excludeFiles": ["src/worker.ts"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "@effect/platform-browser",
+              "@effect/platform-browser/**",
+              "foldkit",
+              "foldkit/**",
+              "@foldkit/ui",
+              "@foldkit/ui/**",
+              "clsx",
+              "@alchemy.run/domain",
+              "@alchemy.run/domain/Foldkit",
+              "@pourover/api",
+              "@pourover/api/**",
+              "@pourover/auth/Identity",
+              "@pourover/onboarding/**"
+            ],
+            "message": "Browser code may only import Effect, Foldkit, clsx, @alchemy.run/domain and its Foldkit adapter, @pourover/api, @pourover/auth/Identity, @pourover/onboarding and relative modules."
+          }
+        ],
+        "typescript/no-require-imports": "error"
+      }
+    },
+    {
+      "files": ["src/**/*.test.ts", "src/vitestSetup.ts", "src/testing/**"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "@effect/platform-browser",
+              "@effect/platform-browser/**",
+              "foldkit",
+              "foldkit/**",
+              "@foldkit/ui",
+              "@foldkit/ui/**",
+              "clsx",
+              "@alchemy.run/domain",
+              "@alchemy.run/domain/Foldkit",
+              "@alchemy.run/domain/InMemory",
+              "@pourover/api",
+              "@pourover/api/**",
+              "@pourover/auth/Identity",
+              "@pourover/onboarding/**",
+              "@effect/vitest",
+              "vitest"
+            ],
+            "message": "Browser tests may add only @alchemy.run/domain/InMemory, @effect/vitest and vitest to the browser code's imports."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/testing/**"],
+      "rules": { "pourover-domain-hosting/single-host": "off" }
+    }
+  ]
+}

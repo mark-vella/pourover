@@ -1,0 +1,13 @@
+{
+  "name": "@pourover/api",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./Me": "./src/Me.ts"
+  },
+  "dependencies": {
+    "@pourover/auth": "workspace:*",
+    "effect": "catalog:runtime"
+  }
+}

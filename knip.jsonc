@@ -1,0 +1,86 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "include": ["exports", "types"],
+  "includeEntryExports": true,
+  "treatConfigHintsAsErrors": true,
+  "workspaces": {
+    // Knip's default root project globs the whole tree, repos/** included, and the root holds no source.
+    ".": {
+      "entry": [],
+      "project": [],
+    },
+    "apps/backend": {
+      "entry": ["src/**/worker.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "apps/infra": {
+      "entry": ["alchemy.run.ts", "src/github.ts", "teardown.ts", "scripts/*.ts", "test/**/*.test.ts"],
+      "project": ["scripts/**/*.ts", "src/**/*.ts", "test/**/*.ts"],
+    },
+    "apps/www-app": {
+      "entry": ["src/entry.ts", "src/worker.ts", "src/**/*.test.ts"],
+      "project": ["*.ts", "src/**/*.ts", "src/**/*.css"],
+    },
+    "apps/www-backoffice": {
+      "entry": ["src/entry.ts", "src/worker.ts", "src/**/*.test.ts"],
+      "project": ["*.ts", "src/**/*.ts", "src/**/*.css"],
+    },
+    "packages/*": {
+      "entry": [],
+      "project": ["src/**/*.ts"],
+    },
+    "packages/auth": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "packages/db": {
+      "entry": ["auth.cli.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "packages/onboarding": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/citations": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/client-maintenance": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/openapi": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    // anti-slop is vendored, so it stays out of the project.
+    "tools/oxlint": {
+      "entry": ["pourover/*.ts", "test/**/*.test.ts"],
+      "project": ["*.ts", "pourover/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/pr-media": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/proof": {
+      "entry": ["src/main.ts", "src/guard.ts", "test/**/*.test.ts", "test/support/*.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/suppressions": {
+      "entry": ["src/main.ts", "test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/teardown": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/vendored-repos": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "tools/vitest-config": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+  },
+}

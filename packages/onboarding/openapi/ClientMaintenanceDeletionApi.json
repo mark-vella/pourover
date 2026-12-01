@@ -1,0 +1,185 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Api",
+    "version": "0.0.1",
+    "description": "The owner's deletion of a client's account on a request from outside the app. Generated from the Onboarding model by `pnpm openapi`; tools/openapi/test/OnboardingOpenApi.test.ts fails when this file differs from the model. No server serves these paths: clients reach the Api over Effect RPC on one path."
+  },
+  "paths": {
+    "/DeleteClientAccount": {
+      "post": {
+        "tags": [
+          "ClientMaintenanceDeletionApi"
+        ],
+        "operationId": "ClientMaintenanceDeletionApi.DeleteClientAccount",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "deleted",
+                            "already-deleted"
+                          ]
+                        },
+                        "requestedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "outcome",
+                        "requestedAt"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the maintenance request's commandId is not the one its requestId names; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender carries no maintenance deletion authority, which only the owner's deletion surface provides; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceDeletionRefusedEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The owner deletes a client's account on a request from outside the app: records the client's own AccountDeletionRequested in any state but Deleted, where it records nothing, so the same erase and auth delete follow, and is refused with MaintenanceDeletionRefused unless the owner's deletion surface sends it.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "type": "object",
+                    "properties": {
+                      "requestId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "requestId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MaintenanceCommandIdRefusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "MaintenanceCommandIdRefused"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "MaintenanceDeletionRefusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "MaintenanceDeletionRefused"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {}
+  },
+  "security": [],
+  "tags": [
+    {
+      "name": "ClientMaintenanceDeletionApi",
+      "description": "The owner's deletion of a client's account on a request from outside the app."
+    }
+  ]
+}

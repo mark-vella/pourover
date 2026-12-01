@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "foldkit-devtools": {
+      "command": "pnpm",
+      "args": ["--filter", "@pourover/www-app", "exec", "foldkit-devtools-mcp"]
+    }
+  }
+}

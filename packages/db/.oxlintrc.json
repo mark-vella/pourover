@@ -1,0 +1,10 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "jsPlugins": [{ "name": "pourover-drizzle", "specifier": "../../tools/oxlint/pourover/drizzle.ts" }],
+  "rules": {
+    "pourover-drizzle/enforce-delete-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }],
+    "pourover-drizzle/enforce-update-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }]
+  },
+  // Drizzle schema files are named after their table group.
+  "overrides": [{ "files": ["src/schema/**"], "rules": { "unicorn/filename-case": "off" } }]
+}

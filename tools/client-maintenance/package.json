@@ -1,0 +1,24 @@
+{
+  "name": "@pourover/client-maintenance",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ClientMaintenance": "./src/ClientMaintenance.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@alchemy.run/domain": "catalog:runtime",
+    "@effect/platform-node": "catalog:runtime",
+    "@pourover/mail": "workspace:*",
+    "@pourover/onboarding": "workspace:*",
+    "effect": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "@types/node": "catalog:development",
+    "vitest": "catalog:development"
+  }
+}

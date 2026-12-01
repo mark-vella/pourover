@@ -1,0 +1,40 @@
+{
+  "name": "@pourover/www-app",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./binding": "./binding.ts",
+    "./service/AuthSession": "./src/service/AuthSession.ts",
+    "./service/Onboarding": "./src/service/Onboarding.ts"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:runtime",
+    "@alchemy.run/domain": "catalog:runtime",
+    "@effect/platform-browser": "catalog:runtime",
+    "@foldkit/ui": "catalog:runtime",
+    "@pourover/api": "workspace:*",
+    "@pourover/auth": "workspace:*",
+    "@pourover/onboarding": "workspace:*",
+    "clsx": "catalog:runtime",
+    "effect": "catalog:runtime",
+    "foldkit": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:development",
+    "@foldkit/devtools": "catalog:development",
+    "@foldkit/devtools-mcp": "catalog:development",
+    "@foldkit/oxlint-plugin": "catalog:development",
+    "@foldkit/vite-plugin": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "@tailwindcss/vite": "catalog:development",
+    "happy-dom": "catalog:development",
+    "tailwindcss": "catalog:development",
+    "vite": "catalog:development",
+    "vitest": "catalog:development"
+  }
+}

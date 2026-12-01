@@ -1,0 +1,112 @@
+{
+  "commit": "d9cda0bb5d31f34cea4bcdb2f3d006e946051e8d",
+  "states": {
+    "NeedsTerms": {
+      "_tag": "NeedsTerms",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "generation": 2,
+      "reminders": "active"
+    },
+    "ReadyToSubmit": {
+      "_tag": "ReadyToSubmit",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "generation": 2,
+      "reminders": "active"
+    },
+    "Finishing": {
+      "_tag": "Finishing",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z"
+    },
+    "Completed": {
+      "_tag": "Completed",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "completedAt": "2026-10-27T10:01:30.000Z"
+    },
+    "Churned": {
+      "_tag": "Churned",
+      "churnedAt": "2026-11-27T09:00:00.000Z",
+      "resume": {
+        "_tag": "NeedsTerms",
+        "profile": {
+          "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+          "countryCode": "MT"
+        },
+        "generation": 2,
+        "reminders": "active"
+      }
+    }
+  },
+  "events": [
+    {
+      "_tag": "ProfileSaved",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      }
+    }
+  ],
+  "replies": {
+    "NeedsTerms": {
+      "state": "in-progress",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "next": ["profile", "terms"]
+    },
+    "ReadyToSubmit": {
+      "state": "in-progress",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "next": ["profile", "submit"]
+    },
+    "Finishing": {
+      "state": "finishing",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "next": ["submit"]
+    },
+    "Completed": {
+      "state": "completed",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "next": []
+    },
+    "Churned": {
+      "state": "churned",
+      "profile": {
+        "displayName": "Sam Longname Longname Longname Longname Longname Longname Longname Longname Longname Longname",
+        "countryCode": "MT"
+      },
+      "next": ["profile", "terms"]
+    }
+  }
+}

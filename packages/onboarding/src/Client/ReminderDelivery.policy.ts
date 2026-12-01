@@ -1,0 +1,55 @@
+import * as Effect from "effect/Effect";
+
+import * as Domain from "@alchemy.run/domain";
+
+import { ClientOnboarding, isRemindable } from "./ClientOnboarding.aggregate.ts";
+import { ReminderDue } from "./RemindClient.command.ts";
+import { ReminderMail, deliveryKeyOf } from "./ReminderMail.external.ts";
+
+export class ReminderDelivery extends Domain.Policy(
+  "ReminderDelivery",
+  {
+    from: ClientOnboarding,
+    on: [ReminderDue],
+  },
+  {
+    description:
+      "Mails each due reminder while its generation is still remindable, and acknowledges one that can never be delivered.",
+  },
+) {}
+
+export const ReminderDeliveryLive = ReminderDelivery.toLayer(
+  Effect.gen(function* () {
+    const reminderMail = yield* ReminderMail;
+    const onboardings = yield* ClientOnboarding;
+
+    return Effect.fn(
+      function* ({ source, event, envelope }) {
+        // A queue drain runs the rows it listed earlier, after any later commit (patched @alchemy.run/domain
+        // src/DurableObjects.ts:443-448), and a delivery carries no state, so read the current one.
+        const current = yield* onboardings.get(source);
+
+        if (!isRemindable(current, event.generation)) {
+          return;
+        }
+
+        yield* reminderMail
+          .send({ userId: source.id, stage: event.stage, deliveryKey: deliveryKeyOf(envelope) })
+          .pipe(Effect.catchTag("ReminderUndeliverable", () => Effect.void));
+      },
+      // Under the outbox's 10-second backstop (patched @alchemy.run/domain src/DurableObjects.ts:470), so a
+      // first attempt that hangs has ended before the backstop redelivers it, and past the mail adapter's own
+      // 8-second deadline.
+      Effect.timeout("9 seconds"),
+      // Domain annotates the line with the delivery's domain.key, domain.seq and domain.event (@alchemy.run/domain
+      // src/Kernel.ts:1437-1470); userId, stage and deliveryKey are the fields `Reminder not sent` names.
+      (effect, { source, event, envelope }) =>
+        Effect.tapErrorTag(effect, "TimeoutError", () =>
+          Effect.logError("Reminder delivery timed out").pipe(
+            Effect.annotateLogs({ userId: source.id, stage: event.stage, deliveryKey: deliveryKeyOf(envelope) }),
+          ),
+        ),
+      Effect.orDie,
+    );
+  }),
+);

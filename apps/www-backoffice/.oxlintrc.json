@@ -1,0 +1,53 @@
+{
+  "extends": ["../../.oxlintrc.json", "./node_modules/@foldkit/oxlint-plugin/recommended.json"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "excludeFiles": ["src/worker.ts"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "foldkit",
+              "foldkit/**",
+              "@foldkit/ui",
+              "@foldkit/ui/**",
+              "clsx",
+              "@pourover/auth/BackofficeApi",
+              "@pourover/auth/BackofficeRpcs"
+            ],
+            "message": "Browser code may only import Effect, Foldkit, clsx, the backoffice contracts from @pourover/auth and relative modules."
+          }
+        ],
+        "typescript/no-require-imports": "error"
+      }
+    },
+    {
+      "files": ["src/**/*.test.ts", "src/vitestSetup.ts"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "foldkit",
+              "foldkit/**",
+              "@foldkit/ui",
+              "@foldkit/ui/**",
+              "clsx",
+              "@pourover/auth/BackofficeApi",
+              "@pourover/auth/BackofficeRpcs",
+              "@effect/vitest",
+              "vitest"
+            ],
+            "message": "Browser tests may add only @effect/vitest and vitest to the browser code's imports."
+          }
+        ]
+      }
+    }
+  ]
+}

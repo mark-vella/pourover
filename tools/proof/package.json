@@ -1,0 +1,28 @@
+{
+  "name": "@pourover/proof",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./interruptOnHangup": "./src/interruptOnHangup.ts",
+    "./processes": "./src/processes.ts",
+    "./ProofPlan": "./src/ProofPlan.ts"
+  },
+  "scripts": {
+    "test": "vitest run --exclude 'test/**/*.docker.test.ts'",
+    "test:docker": "vitest run --no-file-parallelism test/ProofPostgres.docker.test.ts",
+    "proof:plan": "node src/main.ts plan check"
+  },
+  "dependencies": {
+    "@alchemy.run/docker": "catalog:runtime",
+    "@effect/platform-node": "catalog:runtime",
+    "alchemy": "catalog:runtime",
+    "effect": "catalog:runtime",
+    "oxc-parser": "catalog:development"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "@types/node": "catalog:development",
+    "vitest": "catalog:development"
+  }
+}

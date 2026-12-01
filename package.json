@@ -1,0 +1,55 @@
+{
+  "name": "pourover",
+  "private": true,
+  "keywords": [],
+  "license": "MIT",
+  "author": "Mark Vella",
+  "type": "module",
+  "scripts": {
+    "prepare": "effect-tsgo patch --tsrs --oxlint --no-typescript",
+    "check": "turbo run fmt lint knip typecheck auth:check citations proof:plan test",
+    "citations": "node tools/citations/src/main.ts",
+    "client-maintenance": "node tools/client-maintenance/src/main.ts",
+    "fmt": "oxfmt --check --disable-nested-config",
+    "fmt:write": "oxfmt --write --disable-nested-config --no-error-on-unmatched-pattern",
+    "knip": "knip",
+    "lint": "oxlint --ignore-pattern 'repos/**' --deny-warnings",
+    "lint:write": "oxlint --ignore-pattern 'repos/**' --fix --no-error-on-unmatched-pattern",
+    "openapi": "node tools/openapi/src/main.ts",
+    "pr-media": "node tools/pr-media/src/main.ts",
+    "proof": "node tools/proof/src/main.ts",
+    "shots": "pnpm --filter @pourover/infra shots",
+    "suppressions": "node tools/suppressions/src/main.ts",
+    "teardown": "node apps/infra/teardown.ts",
+    "test": "turbo run test",
+    "test:scenarios": "pnpm --filter @pourover/backend test:scenarios",
+    "test:scenarios:full": "pnpm --filter @pourover/infra test:scenarios:full",
+    "typecheck": "tsrs --build"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:runtime",
+    "@effect/sql-pg": "catalog:runtime",
+    "@effect/sql-sqlite-do": "catalog:runtime",
+    "alchemy": "catalog:runtime",
+    "drizzle-orm": "catalog:runtime",
+    "effect": "catalog:runtime",
+    "pg": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:development",
+    "@types/node": "catalog:development",
+    "@types/pg": "catalog:development",
+    "drizzle-kit": "catalog:development",
+    "knip": "catalog:development",
+    "lefthook": "catalog:development",
+    "oxfmt": "catalog:development",
+    "oxlint": "catalog:development",
+    "tsrs": "catalog:development",
+    "turbo": "catalog:development",
+    "vite": "catalog:development"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.14.0"
+}

@@ -1,0 +1,16 @@
+# Sourced by every lefthook git hook (POSIX sh, cwd = root of the committing worktree).
+# Hooks live in the shared .git/hooks of all worktrees, so use THIS worktree's own native binary
+# instead of the absolute path recorded by whichever worktree last ran `lefthook install`.
+for _lh in "$PWD"/node_modules/.pnpm/node_modules/lefthook-*/bin/lefthook \
+  "$PWD"/node_modules/.pnpm/lefthook-*/node_modules/lefthook-*/bin/lefthook; do
+  if [ -x "$_lh" ]; then
+    LEFTHOOK_BIN=$_lh
+    export LEFTHOOK_BIN
+    break
+  fi
+done
+unset _lh
+if [ -z "${LEFTHOOK_BIN:-}" ]; then
+  echo "lefthook: $PWD has no node_modules. Run 'pnpm install' in this worktree, then retry." >&2
+  exit 1
+fi

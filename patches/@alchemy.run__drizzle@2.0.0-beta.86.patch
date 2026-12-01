@@ -1,0 +1,30 @@
+diff --git a/lib/Schema.js b/lib/Schema.js
+index 0f8ee7ab9759c2a52953999d28bac218c3c9f072..c118a7e2198569c3e60affd90cf2b1aba093d96e 100644
+--- a/lib/Schema.js
++++ b/lib/Schema.js
+@@ -237,7 +237,9 @@ export const SchemaProvider = () => Provider.effect(Schema, Effect.gen(function*
+                 yield* fs.writeFileString(path.join(out, dir, "snapshot.json"), JSON.stringify({ ...snapshot, version: "8", renames: [] }, null, 2));
+             }
+         }
+-        const { upgraded } = yield* drizzleKit.up({ dialect: cliDialect(props), out });
++        // `up` reads each snapshot at `./${path}`, so an absolute folder
++        // resolves under the working directory. Pass it relative to that.
++        const { upgraded } = yield* drizzleKit.up({ dialect: cliDialect(props), out: relativeOut(out) });
+         return upgraded.length > 0;
+     });
+     // The schema the migrations folder describes. Postgres folders are diff
+diff --git a/src/Schema.ts b/src/Schema.ts
+index e11ee3f5915c62c821697dfac96fa5ac01356b9e..88aa3d1b5116f1d8f7e87a3be5f4cc9220920d0f 100644
+--- a/src/Schema.ts
++++ b/src/Schema.ts
+@@ -425,7 +425,9 @@ export const SchemaProvider = () =>
+             );
+           }
+         }
+-        const { upgraded } = yield* drizzleKit.up({ dialect: cliDialect(props), out });
++        // `up` reads each snapshot at `./${path}`, so an absolute folder
++        // resolves under the working directory. Pass it relative to that.
++        const { upgraded } = yield* drizzleKit.up({ dialect: cliDialect(props), out: relativeOut(out) });
+         return upgraded.length > 0;
+       });
+ 

@@ -1,0 +1,12 @@
+{
+  "commit": "encoded by the commit that adds this file",
+  "states": {
+    "Deleted": { "_tag": "Deleted", "requestedAt": "2026-11-02T09:00:00.000Z", "erasedThrough": 7 }
+  },
+  "events": [
+    { "_tag": "AccountDeletionRequested", "at": "2026-11-02T09:00:00.000Z" },
+    { "_tag": "WorkflowExpired", "generation": 4, "at": "2027-01-27T09:00:00.000Z" }
+  ],
+  "commands": [{ "_tag": "ExpireWorkflow", "generation": 4 }],
+  "replies": { "Deleted": { "state": "not-started", "next": [] } }
+}

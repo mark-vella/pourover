@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": [],
+    "outDir": ".tsc",
+    "rootDir": "."
+  },
+  "include": ["vitest.config.ts", "src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json"],
+  "references": [
+    { "path": "../../tools/vitest-config" },
+    {
+      "path": "../auth"
+    }
+  ]
+}

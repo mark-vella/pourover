@@ -1,0 +1,6 @@
+# Applied by Cloudflare's asset layer to every answer it serves, the deep-link fallback included. The Worker answers
+# /api and /api/* without these rules. AGENTS.md, "Foldkit web apps": what serves them and what they cover.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

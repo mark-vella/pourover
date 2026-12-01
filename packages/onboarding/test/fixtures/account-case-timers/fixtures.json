@@ -1,0 +1,49 @@
+{
+  "commit": "encoded by the commit that adds this file",
+  "states": {},
+  "events": [
+    {
+      "_tag": "AccountCaseReviewDue",
+      "stage": "review",
+      "openedSeq": 4,
+      "openedAt": "2026-10-27T10:00:05.000Z"
+    },
+    {
+      "_tag": "AccountCaseReviewDue",
+      "stage": "final-notice",
+      "openedSeq": 4,
+      "openedAt": "2026-10-27T10:00:05.000Z"
+    },
+    {
+      "_tag": "AccountCaseExpired",
+      "at": "2026-11-26T10:00:05.000Z",
+      "openedSeq": 4,
+      "openedAt": "2026-10-27T10:00:05.000Z",
+      "outcome": "unresolved"
+    },
+    {
+      "_tag": "AccountCaseExpired",
+      "at": "2026-11-26T10:00:05.000Z",
+      "openedSeq": 4,
+      "openedAt": "2026-10-27T10:00:05.000Z",
+      "outcome": "resolved"
+    }
+  ],
+  "commands": [
+    {
+      "_tag": "ReviewAccountCase",
+      "stage": "review",
+      "openedSeq": 4
+    },
+    {
+      "_tag": "ReviewAccountCase",
+      "stage": "final-notice",
+      "openedSeq": 4
+    },
+    {
+      "_tag": "ExpireAccountCase",
+      "openedSeq": 4
+    }
+  ],
+  "replies": {}
+}

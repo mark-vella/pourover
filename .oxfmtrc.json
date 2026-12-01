@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": true,
+  "singleQuote": false,
+  "printWidth": 120,
+  "sortImports": {
+    "internalPattern": ["@pourover/"],
+    "customGroups": [
+      { "groupName": "side_effects", "selector": "side_effect" },
+      { "groupName": "scoped", "selector": "external", "elementNamePattern": ["@*/**"] }
+    ],
+    "groups": ["side_effects", ["builtin", "external"], "scoped", "internal", ["parent", "sibling", "index"], "unknown"]
+  },
+  "overrides": [{ "files": ["**/*.md"], "options": { "printWidth": 80, "proseWrap": "always" } }],
+  "ignorePatterns": [
+    "repos/**",
+    "FOLDKIT.md",
+    ".agent/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".continue/**",
+    ".cursor/**",
+    ".gemini/**",
+    ".opencode/**",
+    ".pi/**",
+    ".roo/**",
+    ".windsurf/**",
+    "tools/oxlint/anti-slop/**",
+    "docs/proof/**",
+    "packages/onboarding/openapi/**"
+  ]
+}

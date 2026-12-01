@@ -1,0 +1,39 @@
+name: CI
+
+# A change to Markdown and docs/ alone runs nothing (owner's decision, 2026-11-19). These are the paths the proof
+# receipt's key leaves out (isInert in tools/proof/src/ReceiptKey.ts), so such a change keeps its receipt too, and the
+# pre-push pnpm check still formats it and runs every test that reads Markdown.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["**/*.md", "docs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Format, lint and the type check only. Every test suite runs on the developer's machine through
+  # `pnpm proof run local`, and pre-push refuses a ref with no passing run (docs/guides/local-gate.md).
+  check:
+    # A draft pull request runs nothing until it is marked ready.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6.1.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm fmt
+      - run: pnpm lint
+      - run: pnpm typecheck

@@ -1,0 +1,92 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "id": "374fa570-93cc-40bc-8a1f-4fcacb4c623b",
+  "prevIds": ["5966be53-f263-4d8a-b53d-b9c9c05883bd"],
+  "ddl": [
+    {
+      "name": "child",
+      "entityType": "tables"
+    },
+    {
+      "name": "parent",
+      "entityType": "tables"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "child"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "label",
+      "entityType": "columns",
+      "table": "child"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "parentId",
+      "entityType": "columns",
+      "table": "child"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "parent"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "name",
+      "entityType": "columns",
+      "table": "parent"
+    },
+    {
+      "columns": ["parentId"],
+      "tableTo": "parent",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_child_parentId_parent_id_fk",
+      "entityType": "fks",
+      "table": "child"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "child_pk",
+      "table": "child",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "parent_pk",
+      "table": "parent",
+      "entityType": "pks"
+    }
+  ],
+  "renames": []
+}

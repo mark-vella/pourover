@@ -1,0 +1,101 @@
+packages:
+  - apps/*
+  - packages/*
+  - tools/*
+
+# @effect/tsgo patches oxlint, tsgolint and tsrs inside node_modules; a shared global virtual store
+# would leak those patched binaries into other projects.
+enableGlobalVirtualStore: false
+
+engineStrict: true
+
+# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.4.
+overrides:
+  "@effect/platform-node@4.1.4>@effect/platform-node-shared": 4.1.4
+
+# Alchemy, Effect and Foldkit are intentionally ignored so we can adopt the latest versions, Foldkit's canaries
+# (foldkit/foldkit#1655) included. `@distilled.cloud/*` is published by alchemy-run and pinned exactly by
+# `@alchemy.run/*`, so it moves with Alchemy.
+minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  - effect
+  - "@effect/*"
+  - alchemy
+  - "@alchemy.run/*"
+  - "@distilled.cloud/*"
+  - foldkit
+  - "@foldkit/*"
+
+catalogs:
+  runtime:
+    # Cloudflare.providers() declares its type through @alchemy.run/acme and @alchemy.run/docker; @pourover/infra emits
+    # that type, so it depends on both.
+    "@alchemy.run/acme": 2.0.0-beta.86
+    "@alchemy.run/better-auth": 2.0.0-beta.86
+    "@alchemy.run/cloudflare": 2.0.0-beta.86
+    "@alchemy.run/docker": 2.0.0-beta.86
+    "@alchemy.run/domain": 2.0.0-beta.86
+    "@alchemy.run/drizzle": 2.0.0-beta.86
+    "@alchemy.run/github": 2.0.0-beta.86
+    "@alchemy.run/planetscale": 2.0.0-beta.86
+    "@alchemy.run/sql": 2.0.0-beta.86
+    "@effect/platform-browser": 4.1.4
+    "@effect/platform-node": 4.1.4
+    "@effect/sql-pg": 4.1.4
+    "@effect/sql-sqlite-do": 4.1.4
+    "@foldkit/ui": 0.170.0-canary.54f8bcd443b4
+    "@better-auth/drizzle-adapter": 1.7.10
+    "@distilled.cloud/cloudflare": 1.0.0-rc.19
+    "@distilled.cloud/planetscale": 1.0.0-rc.19
+    alchemy: 2.0.0-beta.86
+    better-auth: 1.7.10
+    clsx: 2.1.1
+    # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
+    drizzle-orm: 1.0.0-rc.5-ab785fc
+    effect: 4.1.4
+    foldkit: 0.170.0-canary.54f8bcd443b4
+    jose: 6.2.12
+    pg: 8.23.1
+    # better-auth's plugin types reference zod; @pourover/auth names them in its emitted declarations.
+    zod: 4.6.7
+  development:
+    "@alchemy.run/test": 2.0.0-beta.86
+    "@axe-core/playwright": 4.14.0
+    "@effect/vitest": 4.1.4
+    "@effect/tsgo": 0.73.2
+    "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
+    "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
+    "@foldkit/oxlint-plugin": 0.15.4-canary.54f8bcd443b4
+    "@foldkit/vite-plugin": 0.29.0-canary.54f8bcd443b4
+    "@oxlint/plugins": 1.94.0
+    "@playwright/test": 1.64.1
+    "@tailwindcss/vite": 4.3.3
+    "@types/node": 26.6.5
+    "@types/pg": 8.23.1
+    auth: 1.7.10
+    drizzle-kit: 1.0.0-rc.5-ab785fc
+    happy-dom: 21.0.4
+    knip: 6.43.0
+    lefthook: 2.2.2
+    # Reads the imports of each bundled workspace module (apps/infra/test/build/BundleRules.ts) and each test's
+    # title (tools/proof); the version knip already resolves.
+    oxc-parser: 0.155.0
+    oxfmt: 0.73.0
+    oxlint: 1.94.0
+    tailwindcss: 4.3.3
+    # Pinned with oxlint and @effect/tsgo: `effect-tsgo patch` only supports the versions in
+    # @effect/tsgo's "Supported Package Versions" table. It is the compiler and, through its
+    # `tsrs-lint` bin, Oxlint's type-aware backend.
+    tsrs: 7.1.0-beta.tsrs2
+    turbo: 2.11.10
+    vite: 8.3.4
+    vitest: 5.0.5
+
+allowBuilds:
+  esbuild: true
+  # postinstall runs `lefthook install` (skipped when CI is set).
+  lefthook: true
+  workerd: true
+patchedDependencies:
+  "@alchemy.run/domain@2.0.0-beta.86": patches/@alchemy.run__domain@2.0.0-beta.86.patch
+  "@alchemy.run/drizzle@2.0.0-beta.86": patches/@alchemy.run__drizzle@2.0.0-beta.86.patch

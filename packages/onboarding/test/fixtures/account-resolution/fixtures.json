@@ -1,0 +1,123 @@
+{
+  "commit": "encoded by the commit that adds this file, with ACCOUNT_RESOLUTION=record",
+  "states": {
+    "ResolutionRequired": {
+      "_tag": "Finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": {
+        "_tag": "ResolutionRequired",
+        "attempt": 1,
+        "reason": "missing-user",
+        "at": "2026-10-27T10:00:05.000Z"
+      }
+    },
+    "Retried": {
+      "_tag": "Finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": {
+        "_tag": "Pending",
+        "attempt": 2
+      }
+    },
+    "Abandoned": {
+      "_tag": "Finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": {
+        "_tag": "Abandoned",
+        "attempt": 2,
+        "reason": "disallowed-status",
+        "at": "2026-10-29T09:00:00.000Z"
+      }
+    }
+  },
+  "events": [
+    {
+      "_tag": "AccountResolutionRequired",
+      "at": "2026-10-27T10:00:05.000Z",
+      "attempt": 1,
+      "reason": "missing-user"
+    },
+    {
+      "_tag": "AccountWriteRetried",
+      "at": "2026-10-28T09:00:00.000Z",
+      "attempt": 2,
+      "requestId": "retry-1"
+    },
+    {
+      "_tag": "SubmissionRepeated",
+      "at": "2026-10-28T09:00:00.000Z",
+      "attempt": 2
+    },
+    {
+      "_tag": "AccountWriteRechecked",
+      "at": "2026-10-28T09:00:00.000Z",
+      "attempt": 2
+    },
+    {
+      "_tag": "AccountResolutionRequired",
+      "at": "2026-10-28T09:00:00.000Z",
+      "attempt": 2,
+      "reason": "disallowed-status"
+    },
+    {
+      "_tag": "AccountWriteAbandoned",
+      "at": "2026-10-29T09:00:00.000Z",
+      "attempt": 2,
+      "requestId": "abandon-1"
+    },
+    {
+      "_tag": "OnboardingCompleted",
+      "at": "2026-10-29T09:00:00.000Z"
+    }
+  ],
+  "replies": {
+    "ResolutionRequired": {
+      "state": "finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": "resolution-required",
+      "next": []
+    },
+    "Retried": {
+      "state": "finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": "pending",
+      "next": ["submit"]
+    },
+    "Abandoned": {
+      "state": "finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": "abandoned",
+      "next": []
+    }
+  }
+}

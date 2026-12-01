@@ -1,0 +1,69 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "outDir": ".tsc",
+    "rootDir": "."
+  },
+  "include": [],
+  "references": [
+    {
+      "path": "./packages/mail"
+    },
+    {
+      "path": "./packages/auth"
+    },
+    {
+      "path": "./packages/db"
+    },
+    {
+      "path": "./packages/api"
+    },
+    {
+      "path": "./packages/onboarding"
+    },
+    {
+      "path": "./apps/backend"
+    },
+    {
+      "path": "./apps/infra"
+    },
+    {
+      "path": "./apps/www-app"
+    },
+    {
+      "path": "./apps/www-backoffice"
+    },
+    {
+      "path": "./tools/citations"
+    },
+    {
+      "path": "./tools/client-maintenance"
+    },
+    {
+      "path": "./tools/openapi"
+    },
+    {
+      "path": "./tools/oxlint"
+    },
+    {
+      "path": "./tools/pr-media"
+    },
+    {
+      "path": "./tools/proof"
+    },
+    {
+      "path": "./tools/suppressions"
+    },
+    {
+      "path": "./tools/teardown"
+    },
+    {
+      "path": "./tools/vendored-repos"
+    },
+    {
+      "path": "./tools/vitest-config"
+    }
+  ]
+}

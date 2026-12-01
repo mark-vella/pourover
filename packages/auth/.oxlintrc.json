@@ -1,0 +1,24 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "overrides": [
+    {
+      "files": ["src/Identity.ts", "src/roles/**"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": ["effect", "effect/**"],
+            "message": "Browsers import @pourover/auth/Identity and, through it, the role modules. These may only import Effect and the role modules."
+          }
+        ],
+        "pourover-import-boundaries/local-imports-within": [
+          "error",
+          {
+            "directory": "packages/auth/src/roles"
+          }
+        ],
+        "typescript/no-require-imports": "error"
+      }
+    }
+  ]
+}

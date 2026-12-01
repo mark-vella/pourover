@@ -1,0 +1,29 @@
+{
+  "commit": "encoded by the commit that adds this file",
+  "states": {
+    "Finishing": {
+      "_tag": "Finishing",
+      "profile": { "displayName": "Sam", "countryCode": "MT" },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "accountWrite": {
+        "_tag": "ResolutionRequired",
+        "attempt": 1,
+        "reason": "missing-user",
+        "at": "2026-10-27T10:00:05.000Z"
+      },
+      "case": { "openedAt": "2026-10-27T10:00:05.000Z", "openedSeq": 5 },
+      "reminders": "stopped"
+    },
+    "Expired": {
+      "_tag": "Expired",
+      "expiredAt": "2026-11-26T10:00:05.000Z",
+      "caseOpenedAt": "2026-10-27T10:00:05.000Z",
+      "erasedThrough": 8,
+      "reminders": "stopped"
+    }
+  },
+  "events": [{ "_tag": "CaseErased", "at": "2026-11-26T10:00:06.000Z", "through": 8 }],
+  "commands": [{ "_tag": "ConfirmCaseErased", "through": 8 }],
+  "replies": {}
+}

@@ -1,0 +1,30 @@
+import * as Schema from "effect/Schema";
+
+import * as Domain from "@alchemy.run/domain";
+
+import { OnboardingForbidden } from "../OnboardingForbidden.rejection.ts";
+import { Progress } from "../Progress.ts";
+import { Session } from "../Session.middleware.ts";
+import { UserId } from "../UserId.ts";
+import { OnboardingResumed } from "./OnboardingResumed.event.ts";
+
+export class OnboardingStarted extends Domain.Event(
+  "OnboardingStarted",
+  { at: Schema.DateTimeUtc },
+  { description: "The client started onboarding." },
+) {}
+
+export class StartOnboarding extends Domain.Command(
+  "StartOnboarding",
+  {
+    target: UserId,
+    middleware: [Session],
+    events: [OnboardingStarted, OnboardingResumed],
+    rejects: [OnboardingForbidden],
+    reply: Progress.fields,
+  },
+  {
+    description:
+      "Starts the client's own onboarding: records OnboardingStarted when it has not started, OnboardingResumed when it churned, and nothing in any other state.",
+  },
+) {}

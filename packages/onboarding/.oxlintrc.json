@@ -1,0 +1,76 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": [
+              "*",
+              "!effect",
+              "!effect/**",
+              "!@alchemy.run/domain",
+              "!./**",
+              "!../**",
+              "!@pourover/auth/Identity"
+            ],
+            "message": "The onboarding model is imported by browsers. It may only import Effect, @alchemy.run/domain, relative modules and @pourover/auth/Identity."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["vitest.config.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "*",
+                  "!vitest/config",
+                  "!@pourover/vitest-config/errorEquality",
+                  "!@pourover/vitest-config/failEmptyRun",
+                  "!@pourover/vitest-config/workerShare"
+                ],
+                "message": "The test runner's config may import only vitest/config, the shared error equality, the empty-run guard and the worker share."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["test/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "*",
+                  "!effect",
+                  "!effect/**",
+                  "!@alchemy.run/domain",
+                  "!@alchemy.run/domain/Story",
+                  "!@alchemy.run/domain/InMemory",
+                  "!@effect/vitest",
+                  "!vitest",
+                  "!./**",
+                  "!../**",
+                  "!@pourover/auth/Identity"
+                ],
+                "message": "Onboarding tests may add only @alchemy.run/domain/Story, @alchemy.run/domain/InMemory, @effect/vitest and vitest to the model's imports."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

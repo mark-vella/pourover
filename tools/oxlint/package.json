@@ -1,0 +1,28 @@
+{
+  "name": "@pourover/oxlint-plugins",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./directives": "./pourover/directives.ts"
+  },
+  "scripts": {
+    "test": "vitest run && pnpm run test:vendored",
+    "test:vendored": "node --test \"anti-slop/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@oxlint/plugins": "catalog:development",
+    "effect": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:runtime",
+    "@effect/vitest": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "@types/node": "catalog:development",
+    "oxc-parser": "catalog:development",
+    "oxlint": "catalog:development",
+    "vitest": "catalog:development"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -1,0 +1,52 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# caches
+.eslintcache
+.cache
+# `vitest --reporter=json` without `--outputFile` writes here
+.vitest
+*.tsbuildinfo
+
+# Finder (MacOS) folder config
+.DS_Store
+
+# alchemy
+.alchemy
+
+# tsc --build output
+.tsc
+
+# turbo
+.turbo
+
+# Playwright output
+test-results
+playwright-report
+
+# pnpm shots writes the screenshots a pull request shows
+shots
+
+# proof run records mid-write (tools/proof/src/RunRecord.ts, writeRecord)
+docs/proof/runs/*.partial

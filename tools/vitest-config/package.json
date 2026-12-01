@@ -1,0 +1,20 @@
+{
+  "name": "@pourover/vitest-config",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:runtime",
+    "@effect/vitest": "catalog:development",
+    "@types/node": "catalog:development",
+    "vitest": "catalog:development"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@pourover/auth",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./AuthRpcs": "./src/AuthRpcs.ts",
+    "./Identity": "./src/Identity.ts",
+    "./AuthLogger": "./src/AuthLogger.ts",
+    "./AuthOptions": "./src/AuthOptions.ts",
+    "./LinkLifetimes": "./src/LinkLifetimes.ts",
+    "./BackofficeApi": "./src/BackofficeApi.ts",
+    "./BackofficeRpcs": "./src/BackofficeRpcs.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pourover/mail": "workspace:*",
+    "better-auth": "catalog:runtime",
+    "effect": "catalog:runtime",
+    "zod": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@better-auth/drizzle-adapter": "catalog:runtime",
+    "@effect/vitest": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "vitest": "catalog:development"
+  }
+}

@@ -1,0 +1,328 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "jsPlugins": [
+    { "name": "pourover-effect-imports", "specifier": "./tools/oxlint/pourover/effect-imports.ts" },
+    { "name": "pourover-effect-tests", "specifier": "./tools/oxlint/pourover/effect-tests.ts" },
+    { "name": "pourover-effect-runtime", "specifier": "./tools/oxlint/pourover/effect-runtime.ts" },
+    { "name": "pourover-effect-fn", "specifier": "./tools/oxlint/pourover/effect-fn.ts" },
+    { "name": "pourover-effect-deadlines", "specifier": "./tools/oxlint/pourover/effect-deadlines.ts" },
+    { "name": "pourover-directives", "specifier": "./tools/oxlint/pourover/directives.ts" },
+    { "name": "pourover-effect-globals", "specifier": "./tools/oxlint/pourover/effect-globals.ts" },
+    { "name": "pourover-import-boundaries", "specifier": "./tools/oxlint/pourover/import-boundaries.ts" },
+    { "name": "pourover-domain-hosting", "specifier": "./tools/oxlint/pourover/domain-hosting.ts" },
+    { "name": "pourover-module-state", "specifier": "./tools/oxlint/pourover/module-state.ts" },
+    { "name": "pourover-effect-services", "specifier": "./tools/oxlint/pourover/effect-services.ts" },
+    { "name": "pourover-test-placement", "specifier": "./tools/oxlint/pourover/test-placement.ts" },
+    { "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" },
+    { "name": "anti-slop-effect", "specifier": "./tools/oxlint/anti-slop/effect/index.ts" }
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "options": {
+    "typeAware": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "rules": {
+    // Outside the strict preset. tools/oxlint/anti-slop/UPSTREAM.md lists the ones still off, with their counts.
+    "effecttsgo/any-unknown-in-error-context": "error",
+    "effecttsgo/async-function": "error",
+    "effecttsgo/crypto-random-uuid": "error",
+    "effecttsgo/crypto-random-uuid-in-effect": "error",
+    "effecttsgo/deterministic-keys": "error",
+    "effecttsgo/effect-do-notation": "error",
+    "effecttsgo/effect-try-without-catch": "error",
+    "effecttsgo/extends-native-error": "error",
+    "effecttsgo/global-console": "error",
+    "effecttsgo/global-console-in-effect": "error",
+    "effecttsgo/global-date": "error",
+    "effecttsgo/global-date-in-effect": "error",
+    "effecttsgo/global-fetch": "error",
+    "effecttsgo/global-fetch-in-effect": "error",
+    "effecttsgo/global-json": "error",
+    "effecttsgo/global-json-in-effect": "error",
+    "effecttsgo/global-random": "error",
+    "effecttsgo/global-random-in-effect": "error",
+    "effecttsgo/global-timers": "error",
+    "effecttsgo/global-timers-in-effect": "error",
+    "effecttsgo/instance-of-schema": "error",
+    "effecttsgo/map-map-error-to-map-both": "error",
+    "effecttsgo/missed-pipeable-opportunity": "error",
+    "effecttsgo/missing-concurrency-option": "error",
+    "effecttsgo/for-loop-push-to-for-each": "error",
+    "effecttsgo/promise-all-in-effect": "error",
+    "effecttsgo/promise-race-in-effect": "error",
+    "effecttsgo/missing-effect-service-dependency": "error",
+    "effecttsgo/nested-effect-gen-yield": "error",
+    "effecttsgo/new-promise": "error",
+    "effecttsgo/new-schema-class": "error",
+    "effecttsgo/node-builtin-import": "error",
+    "effecttsgo/prefer-effect-array": "error",
+    "effecttsgo/prefer-effect-record": "error",
+    "effecttsgo/prefer-effect-string": "error",
+    "effecttsgo/prefer-namespace-import": "error",
+    "effecttsgo/prefer-schema-tagged-error": "error",
+    "effecttsgo/prefer-schema-type-property": "error",
+    "effecttsgo/process-env": "error",
+    "effecttsgo/process-env-in-effect": "error",
+    "effecttsgo/provide-merge-all-to-array": "error",
+    "effecttsgo/schema-sync": "error",
+    "effecttsgo/schema-union-of-literals": "error",
+    "effecttsgo/service-not-as-class": "error",
+    "effecttsgo/strict-boolean-expressions": "error",
+    "effecttsgo/strict-effect-provide": "error",
+    "effecttsgo/type-union-to-schema-union": "error",
+    "effecttsgo/unnecessary-arrow-block": "error",
+    "effecttsgo/unsafe-effect-type-assertion": "error",
+    "effecttsgo/unstable-api-usage": "off",
+    "effecttsgo/yield-in-call-argument": "error",
+    "pourover-effect-imports/namespace-imports": "error",
+    "pourover-effect-tests/no-manual-effect-runtime-in-tests": "error",
+    // The foreign-callback sites AGENTS.md's departure "Effects run from Better Auth and Vitest callbacks" names;
+    // tools/citations/test/run-sites-map.test.ts holds the two equal.
+    "pourover-effect-runtime/sanctioned-run-sites": [
+      "error",
+      {
+        "allowed": [
+          "apps/backend/src/auth/sendingAuthMail.ts",
+          "apps/backend/src/auth/MailRecorder.ts",
+          "packages/auth/src/AuthLogger.ts",
+          "tools/proof/src/HookTimingReporter.ts"
+        ]
+      }
+    ],
+    "pourover-effect-fn/no-annotated-gen-wrapper": "error",
+    "pourover-effect-fn/no-scoped-gen-wrapper": "error",
+    "pourover-effect-fn/no-nested-yield": "error",
+    "pourover-effect-services/live-suffix": "error",
+    "pourover-effect-services/one-input": "error",
+    "pourover-effect-deadlines/log-before-timeout-die": "error",
+    "pourover-directives/require-reason": "error",
+    "pourover-effect-globals/prefer-effect": "error",
+    "pourover-effect-globals/shadowed-native-type": "error",
+    "pourover-domain-hosting/no-host-options": ["error", { "model": "Onboarding", "module": "Onboarding.model" }],
+    "pourover-domain-hosting/single-host": [
+      "error",
+      {
+        "model": "Onboarding",
+        "module": "Onboarding.model",
+        "host": "apps/backend/src/onboarding/composeOnboarding.ts"
+      }
+    ],
+    // AGENTS.md "File naming": a test lives in its workspace's test/, or src/ in a Foldkit web app. The workspaces are
+    // pnpm-workspace.yaml's patterns, so a new workspace or www-* app needs no edit here.
+    "pourover-test-placement/in-test-folder": [
+      "error",
+      { "workspaces": ["apps/*", "packages/*", "tools/*"], "testsInSrc": ["apps/www-*"] }
+    ],
+    "pourover-import-boundaries/dependency-direction": [
+      "error",
+      {
+        "workspaces": {
+          "@pourover/api": "packages/api",
+          "@pourover/auth": "packages/auth",
+          "@pourover/db": "packages/db",
+          "@pourover/mail": "packages/mail",
+          "@pourover/onboarding": "packages/onboarding",
+          "@pourover/backend": "apps/backend",
+          "@pourover/infra": "apps/infra",
+          "@pourover/www-app": "apps/www-app",
+          "@pourover/www-backoffice": "apps/www-backoffice",
+          "@pourover/citations": "tools/citations",
+          "@pourover/client-maintenance": "tools/client-maintenance",
+          "@pourover/openapi": "tools/openapi",
+          "@pourover/oxlint-plugins": "tools/oxlint",
+          "@pourover/pr-media": "tools/pr-media",
+          "@pourover/proof": "tools/proof",
+          "@pourover/suppressions": "tools/suppressions",
+          "@pourover/teardown": "tools/teardown",
+          "@pourover/vendored-repos": "tools/vendored-repos",
+          "@pourover/vitest-config": "tools/vitest-config"
+        }
+      }
+    ],
+
+    // Built-in rules taken from @cloudflare/oxlint-config 0.1.0 (tools/oxlint/anti-slop/UPSTREAM.md, "Cloudflare config").
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      { "allowDefaultCaseForExhaustiveSwitch": true, "considerDefaultExhaustiveForUnions": true }
+    ],
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-non-null-assertion": "error",
+    "no-self-compare": "error",
+    "no-promise-executor-return": "error",
+
+    "anti-slop/max-ternary-depth": ["error", { "maxDepth": 2 }],
+    "oxc/no-accumulating-spread": "error",
+    "anti-slop/no-array-filter-map": "error",
+    "anti-slop/no-reduce-accumulator-copy": "error",
+    "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-conditional-spread": "error",
+    "anti-slop/no-known-value-widening": "error",
+    "anti-slop/no-module-mocking": "error",
+    "anti-slop/no-object-parameters": "error",
+    "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reflect-get": "error",
+    "anti-slop/no-reprovide-ambient-service": "error",
+    "anti-slop/no-runtime-typeof": "error",
+    "anti-slop/no-shape-in-symbol-names": "error",
+    "anti-slop/no-unknown-parameters": "error",
+    "anti-slop/no-unknown-returns": "error",
+    "anti-slop/no-unknown-type-aliases": "error",
+    "anti-slop/no-unsafe-dictionary-type": "error",
+    "anti-slop/no-widen-then-assert": "error",
+    "anti-slop/require-readable-spacing": "error",
+    "anti-slop/require-safety-comment-for-type-assertion": "error",
+    "anti-slop-effect/no-manual-effect-error-tag": "error",
+    "anti-slop-effect/no-manual-tag-comparison": "error",
+    "anti-slop-effect/no-manual-tagged-construction": "error",
+    "anti-slop-effect/no-manual-tagged-type": "error",
+    "anti-slop-effect/no-service-constructor-imports": "error",
+    "anti-slop-effect/prefer-effect-match": "error",
+    "anti-slop-effect/prefer-tagged-error-handling": "error",
+
+    "import/no-duplicates": "error",
+    "import/no-empty-named-blocks": "error",
+    "import/no-self-import": "error",
+    "sort-imports": ["error", { "ignoreDeclarationSort": true, "ignoreCase": false }],
+    "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+    "typescript/no-import-type-side-effects": "error",
+
+    "typescript/array-type": ["error", { "default": "generic", "readonly": "generic" }],
+    "typescript/ban-ts-comment": [
+      "error",
+      { "ts-expect-error": false, "ts-ignore": true, "ts-nocheck": true, "ts-check": false }
+    ],
+    "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-useless-empty-export": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_"
+      }
+    ],
+
+    "curly": ["error", "all"],
+    "eqeqeq": "error",
+    "no-console": "error",
+    "no-unneeded-ternary": "error",
+    "no-useless-concat": "error",
+    "no-useless-constructor": "error",
+    "no-var": "error",
+    "oxc/misrefactored-assign-op": "error",
+    "unicorn/no-abusive-eslint-disable": "error",
+    "unicorn/no-accessor-recursion": "error",
+    "unicorn/prefer-array-flat-map": "error",
+
+    // Effect idioms that the enabled categories would otherwise flag (mirrors repos/effect).
+    "no-underscore-dangle": "off", // `_tag` discriminants
+    "require-yield": "off", // `Effect.gen(function* () { return value })`
+    "oxc/no-map-spread": "off", // spreading inside `.map` is idiomatic for immutable updates
+    "unicorn/consistent-function-scoping": "off", // closures inside `Effect.gen` and Layer bodies
+    "unicorn/no-array-reverse": "off", // `toReversed` is ES2023; the lib target is ES2022
+    "unicorn/no-array-sort": "off", // `toSorted` is ES2023; the lib target is ES2022
+    "unicorn/require-post-message-target-origin": "off", // Worker and MessagePort `postMessage` take no origin
+
+    // AGENTS.md "File naming": a module takes its main export's case. Tests named after a scenario stay kebab-case.
+    "unicorn/filename-case": [
+      "error",
+      { "cases": { "pascalCase": true, "camelCase": true }, "ignore": ["\\.test\\.ts$"] }
+    ]
+  },
+  "overrides": [
+    {
+      // AGENTS.md "Effect endpoint composition": part of "no state outlives the request that made it". This is the code
+      // a Worker or a browser runs. Overrides are matched from each nested config's own folder, so `**/src/**` reaches
+      // every workspace's src; apps/infra's config turns both rules off for its deploy-time src. Off for tools, which
+      // run once per process in Node; for tests, their helpers and the test Workers under apps/infra/test, whose
+      // module state records what a test observes on purpose; and for configs, outside src.
+      "files": ["**/src/**"],
+      "excludeFiles": ["tools/**", "**/*.test.ts", "**/*.spec.ts", "**/src/testing/**", "**/src/vitestSetup.ts"],
+      "rules": {
+        "pourover-module-state/no-module-level-mutable-state": "error",
+        "pourover-module-state/shared-waiters": "error"
+      }
+    },
+    {
+      // Lint rule files carry their rule id. packages/db exempts its Drizzle schema in its own config.
+      "files": ["tools/oxlint/**"],
+      "rules": { "unicorn/filename-case": "off" }
+    },
+    {
+      "files": ["**/*.test.ts"],
+      "rules": { "pourover-domain-hosting/single-host": "off" }
+    },
+    {
+      // As @cloudflare/oxlint-config relaxes them for tests. Test fixtures shim native storage, Cloudflare bindings
+      // and library internals, and several library declarations name DOM or Workers globals that the tsconfigs do
+      // not load, so their values reach tests typed as `any` (tools/oxlint/anti-slop/UPSTREAM.md, "Cloudflare config").
+      "files": ["**/test/**", "**/*.test.ts", "**/*.spec.ts", "apps/*/src/testing/**"],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    },
+    {
+      // A test and its helpers order their steps with Effect primitives, not real time (the vendored skill's
+      // TESTING.md). Only the folders AGENTS.md lists under "Waits in workerd, browser and deployed tests" turn this off.
+      "files": ["**/*.test.ts", "**/*.spec.ts", "**/test/**/*.ts", "**/src/testing/**", "**/src/vitestSetup.ts"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "Effect",
+            "property": "sleep",
+            "message": "Order test steps with Deferred, Queue, Latch or TestClock, not a real sleep. A timing case that needs a Durable Object alarm runs on the in-process host's virtual clock (apps/backend/test/support/InProcessCloudflare.ts). AGENTS.md, \"Waits in workerd, browser and deployed tests\", lists the files that may wait on real time."
+          },
+          {
+            "object": "Effect",
+            "property": "delay",
+            "message": "Order test steps with Deferred, Queue, Latch or TestClock, not a real delay. A timing case that needs a Durable Object alarm runs on the in-process host's virtual clock (apps/backend/test/support/InProcessCloudflare.ts). AGENTS.md, \"Waits in workerd, browser and deployed tests\", lists the files that may wait on real time."
+          },
+          {
+            "object": "page",
+            "property": "waitForTimeout",
+            "message": "Wait for a page state, not for time (AGENTS.md, \"Waits in workerd, browser and deployed tests\")."
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "repos/**",
+    "**/dist/**",
+    "**/.tsc/**",
+    "**/.alchemy/**",
+    ".agent/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".continue/**",
+    ".cursor/**",
+    ".gemini/**",
+    ".opencode/**",
+    ".pi/**",
+    ".roo/**",
+    ".windsurf/**",
+    "tools/oxlint/anti-slop/**"
+  ]
+}

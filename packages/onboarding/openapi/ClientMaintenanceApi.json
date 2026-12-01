@@ -1,0 +1,292 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Api",
+    "version": "0.0.1",
+    "description": "The owner's retry or abandonment of an account write that requires resolution. Generated from the Onboarding model by `pnpm openapi`; tools/openapi/test/OnboardingOpenApi.test.ts fails when this file differs from the model. No server serves these paths: clients reach the Api over Effect RPC on one path."
+  },
+  "paths": {
+    "/ResolveAccountResolution": {
+      "post": {
+        "tags": [
+          "ClientMaintenanceApi"
+        ],
+        "operationId": "ClientMaintenanceApi.ResolveAccountResolution",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "decision": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "_tag": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Retried"
+                                  ]
+                                },
+                                "requestId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "decidedAt": {
+                                  "type": "string"
+                                },
+                                "nextAttempt": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "_tag",
+                                "requestId",
+                                "decidedAt",
+                                "nextAttempt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "_tag": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Abandoned"
+                                  ]
+                                },
+                                "requestId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "decidedAt": {
+                                  "type": "string"
+                                },
+                                "attempt": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "_tag",
+                                "requestId",
+                                "decidedAt",
+                                "attempt"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "decision"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the maintenance request's commandId is not the one its requestId names; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender carries no account resolution authority of record; nothing is recorded. | Returned when the target's workflow is NotStarted, as before onboarding or after a case's erase or a workflow's expiry, so it has no account write to resolve; nothing is recorded. | Returned when the target's workflow is in any state but NotStarted, Deleted included, and its account write is not the request's attempt awaiting resolution, or that attempt's case has expired; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountResolutionDisabledEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MaintenanceTargetMissingEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MaintenanceNotApplicableEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "The owner retries or abandons the account write whose `attempt` requires resolution: records AccountWriteRetried or AccountWriteAbandoned, and is refused, in this order, with AccountResolutionDisabled unless the sender's authority is record, MaintenanceTargetMissing when the target's workflow is not started, and MaintenanceNotApplicable when that attempt does not await resolution or its case has expired.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "retry",
+                          "abandon"
+                        ]
+                      },
+                      "attempt": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "attempt",
+                      "requestId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MaintenanceCommandIdRefusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "MaintenanceCommandIdRefused"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "MaintenanceNotApplicableEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "MaintenanceNotApplicable"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "MaintenanceTargetMissingEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "MaintenanceTargetMissing"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "AccountResolutionDisabledEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "AccountResolutionDisabled"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {}
+  },
+  "security": [],
+  "tags": [
+    {
+      "name": "ClientMaintenanceApi",
+      "description": "The owner's retry or abandonment of an account write that requires resolution."
+    }
+  ]
+}

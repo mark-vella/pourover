@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "outDir": ".tsc",
+    "rootDir": "."
+  },
+  "include": ["vitest.config.ts", "alchemy.run.ts", "teardown.ts", "src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"],
+  "references": [
+    { "path": "../../tools/vitest-config" },
+    { "path": "../backend" },
+    { "path": "../../tools/client-maintenance" },
+    { "path": "../../tools/proof" },
+    { "path": "../../tools/teardown" },
+    { "path": "../../packages/db" },
+    { "path": "../../packages/mail" },
+    { "path": "../www-app/tsconfig.app.json" },
+    { "path": "../www-app/tsconfig.node.json" },
+    { "path": "../www-backoffice/tsconfig.node.json" }
+  ]
+}

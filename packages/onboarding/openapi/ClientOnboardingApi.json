@@ -1,0 +1,3388 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Api",
+    "version": "0.0.1",
+    "description": "A signed-in client's own onboarding: its steps, stopping reminders, deleting the account, and its progress. Generated from the Onboarding model by `pnpm openapi`; tools/openapi/test/OnboardingOpenApi.test.ts fails when this file differs from the model. No server serves these paths: clients reach the Api over Effect RPC on one path."
+  },
+  "paths": {
+    "/StartOnboarding": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.StartOnboarding",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Starts the client's own onboarding: records OnboardingStarted when it has not started, OnboardingResumed when it churned, and nothing in any other state.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/SaveProfile": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.SaveProfile",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | Returned when `step` cannot be taken from the workflow's current `progress`; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StepNotAllowedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Saves the client's own profile: records ProfileSaved unless it equals the saved one, and is refused with StepNotAllowed once submitted, expired or deleted; on a churned workflow it first records OnboardingResumed, even for an equal profile.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "type": "object",
+                    "properties": {
+                      "profile": {
+                        "type": "object",
+                        "properties": {
+                          "displayName": {
+                            "type": "string",
+                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "countryCode": {
+                            "$ref": "#/components/schemas/CountryCode"
+                          }
+                        },
+                        "required": [
+                          "displayName",
+                          "countryCode"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/AcceptTerms": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.AcceptTerms",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | Returned when `step` cannot be taken from the workflow's current `progress`; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StepNotAllowedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Accepts the terms for the client's own saved profile: records TermsAccepted, nothing when they are already accepted, and is refused with StepNotAllowed while no profile is saved or once submitted, expired or deleted; on a churned workflow it first records OnboardingResumed unless it is refused, even when the step itself records nothing.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/Submit": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.Submit",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | Returned when `step` cannot be taken from the workflow's current `progress`; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StepNotAllowedEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Submits the client's own onboarding once the terms are accepted: records OnboardingSubmitted, after OnboardingResumed when the workflow churned, SubmissionRepeated while its account write is pending, nothing once that write is no longer pending or onboarding is complete, and is refused with StepNotAllowed before the terms or once expired or deleted.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/StopReminders": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.StopReminders",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Stops the client's own reminder mail: records RemindersStopped while reminders are active, and nothing once they are stopped, onboarding is complete or the account is deleted.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/DeleteAccount": {
+      "post": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.DeleteAccount",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reply": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "churned",
+                            "finishing",
+                            "completed"
+                          ]
+                        },
+                        "profile": {
+                          "type": "object",
+                          "properties": {
+                            "displayName": {
+                              "type": "string",
+                              "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                              "minLength": 1
+                            },
+                            "countryCode": {
+                              "$ref": "#/components/schemas/CountryCode"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "countryCode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "termsAcceptedAt": {
+                          "type": "string"
+                        },
+                        "submittedAt": {
+                          "type": "string"
+                        },
+                        "accountWrite": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "resolution-required",
+                            "abandoned"
+                          ]
+                        },
+                        "next": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "profile",
+                              "terms",
+                              "submit"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "next"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "stream": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "reply",
+                    "stream",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | Returned when the account is not yet deleted and the client's session records no sign-in within the last 10 minutes; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ReauthenticationRequiredEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Deletes the client's own account: records nothing when it is already deleted; otherwise records AccountDeletionRequested when the session signed in within the last 10 minutes, and is refused with ReauthenticationRequired when the session records no such sign-in.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "commandId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input": {
+                    "not": {
+                      "type": "null"
+                    }
+                  }
+                },
+                "required": [
+                  "target",
+                  "input"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/ClientProgress/{key}": {
+      "get": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.ClientProgress.get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClientOnboardingState"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | ConsistencyTimeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsistencyTimeoutEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The client's own onboarding state, as the aggregate holds it, read once or watched; a key never written reads as null, and a sender who is not that client gets OnboardingForbidden."
+      }
+    },
+    "/ClientProgress/{key}/watch": {
+      "get": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.ClientProgress.watch",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "type": "object",
+                        "properties": {
+                          "state": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/ClientOnboardingState"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "cursor": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "state",
+                          "cursor"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "event",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "x-effect-stream": {
+                  "encoding": "sse",
+                  "causeSchema": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Fail"
+                              ]
+                            },
+                            "error": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "OnboardingForbidden"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Unauthorized"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "AuthenticationUnavailable"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "ClientCommandIdRefused"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "_tag",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Die"
+                              ]
+                            },
+                            "defect": {}
+                          },
+                          "required": [
+                            "_tag",
+                            "defect"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Interrupt"
+                              ]
+                            },
+                            "fiberId": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "_tag",
+                            "fiberId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "errorSchema": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/UnauthorizedEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                      }
+                    ]
+                  },
+                  "failureEvent": "effect/http-api/stream/failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The client's own onboarding state, as the aggregate holds it, read once or watched; a key never written reads as null, and a sender who is not that client gets OnboardingForbidden."
+      }
+    },
+    "/ClientProgress/{key}/events": {
+      "get": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.ClientProgress.events",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "_tag": {
+                                "type": "string",
+                                "enum": [
+                                  "CaughtUp"
+                                ]
+                              },
+                              "cursor": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "_tag",
+                              "cursor"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "event": {
+                                "not": {}
+                              },
+                              "state": {
+                                "anyOf": [
+                                  {
+                                    "$ref": "#/components/schemas/ClientOnboardingState"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "envelope": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "stream": {
+                                    "type": "string"
+                                  },
+                                  "seq": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string"
+                                  },
+                                  "commandId": {
+                                    "type": "string"
+                                  },
+                                  "correlationId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "stream",
+                                  "seq",
+                                  "at",
+                                  "commandId",
+                                  "correlationId"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "event",
+                              "state",
+                              "envelope"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "event",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "x-effect-stream": {
+                  "encoding": "sse",
+                  "causeSchema": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Fail"
+                              ]
+                            },
+                            "error": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "OnboardingForbidden"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Unauthorized"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "AuthenticationUnavailable"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "_tag": {
+                                      "type": "string",
+                                      "enum": [
+                                        "ClientCommandIdRefused"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "_tag"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "_tag",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Die"
+                              ]
+                            },
+                            "defect": {}
+                          },
+                          "required": [
+                            "_tag",
+                            "defect"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "_tag": {
+                              "type": "string",
+                              "enum": [
+                                "Interrupt"
+                              ]
+                            },
+                            "fiberId": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "_tag",
+                            "fiberId"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "errorSchema": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/UnauthorizedEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                      }
+                    ]
+                  },
+                  "failureEvent": "effect/http-api/stream/failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The client's own onboarding state, as the aggregate holds it, read once or watched; a key never written reads as null, and a sender who is not that client gets OnboardingForbidden."
+      }
+    },
+    "/ClientProgress/{key}/list": {
+      "get": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.ClientProgress.list",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "event": {
+                            "not": {}
+                          },
+                          "state": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/ClientOnboardingState"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "envelope": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "stream": {
+                                "type": "string"
+                              },
+                              "seq": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "at": {
+                                "type": "string"
+                              },
+                              "commandId": {
+                                "type": "string"
+                              },
+                              "correlationId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "stream",
+                              "seq",
+                              "at",
+                              "commandId",
+                              "correlationId"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "event",
+                          "state",
+                          "envelope"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "cursor": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entries",
+                    "cursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | ConsistencyTimeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsistencyTimeoutEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The client's own onboarding state, as the aggregate holds it, read once or watched; a key never written reads as null, and a sender who is not that client gets OnboardingForbidden."
+      }
+    },
+    "/ClientProgress/{key}/snapshot": {
+      "get": {
+        "tags": [
+          "ClientOnboardingApi"
+        ],
+        "operationId": "ClientOnboardingApi.ClientProgress.snapshot",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ClientOnboardingState"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cursor": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "cursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Returned when the request carries no signed-in session; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Returned when the request's commandId is not a client command id the signed-in client owns; nothing runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCommandIdRefusedEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Returned when the sender is not the client whose workflow the request names; nothing is recorded. | ConsistencyTimeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OnboardingForbiddenEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsistencyTimeoutEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Returned when the session could not be checked, such as when the auth Worker is unreachable; nothing runs, and a retry may succeed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationUnavailableEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "The client's own onboarding state, as the aggregate holds it, read once or watched; a key never written reads as null, and a sender who is not that client gets OnboardingForbidden."
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClientCommandIdRefusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "ClientCommandIdRefused"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "AuthenticationUnavailableEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "AuthenticationUnavailable"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "UnauthorizedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "Unauthorized"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "ConsistencyTimeoutEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "ConsistencyTimeout"
+            ]
+          },
+          "view": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "_tag",
+          "view",
+          "key",
+          "stream",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "OnboardingForbiddenEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "OnboardingForbidden"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "ClientOnboardingState": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "NotStarted"
+                ]
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "NeedsProfile"
+                ]
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "startedAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "NeedsTerms"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1
+                  },
+                  "countryCode": {
+                    "$ref": "#/components/schemas/CountryCode"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "countryCode"
+                ],
+                "additionalProperties": false
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "profile"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "ReadyToSubmit"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1
+                  },
+                  "countryCode": {
+                    "$ref": "#/components/schemas/CountryCode"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "countryCode"
+                ],
+                "additionalProperties": false
+              },
+              "termsAcceptedAt": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "profile",
+              "termsAcceptedAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Finishing"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1
+                  },
+                  "countryCode": {
+                    "$ref": "#/components/schemas/CountryCode"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "countryCode"
+                ],
+                "additionalProperties": false
+              },
+              "termsAcceptedAt": {
+                "type": "string"
+              },
+              "submittedAt": {
+                "type": "string"
+              },
+              "accountWrite": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "Pending"
+                        ]
+                      },
+                      "attempt": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "attempt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "ResolutionRequired"
+                        ]
+                      },
+                      "attempt": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "missing-user",
+                          "disallowed-status"
+                        ]
+                      },
+                      "at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "attempt",
+                      "reason",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "Abandoned"
+                        ]
+                      },
+                      "attempt": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "reason": {
+                        "type": "string",
+                        "enum": [
+                          "missing-user",
+                          "disallowed-status"
+                        ]
+                      },
+                      "at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "attempt",
+                      "reason",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "case": {
+                "type": "object",
+                "properties": {
+                  "openedAt": {
+                    "type": "string"
+                  },
+                  "openedSeq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "openedAt",
+                  "openedSeq"
+                ],
+                "additionalProperties": false
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "profile",
+              "termsAcceptedAt",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Completed"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1
+                  },
+                  "countryCode": {
+                    "$ref": "#/components/schemas/CountryCode"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "countryCode"
+                ],
+                "additionalProperties": false
+              },
+              "termsAcceptedAt": {
+                "type": "string"
+              },
+              "submittedAt": {
+                "type": "string"
+              },
+              "completedAt": {
+                "type": "string"
+              },
+              "case": {
+                "type": "object",
+                "properties": {
+                  "openedAt": {
+                    "type": "string"
+                  },
+                  "openedSeq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "openedAt",
+                  "openedSeq"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "_tag",
+              "profile",
+              "termsAcceptedAt",
+              "submittedAt",
+              "completedAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Churned"
+                ]
+              },
+              "churnedAt": {
+                "type": "string"
+              },
+              "resume": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "NeedsProfile"
+                        ]
+                      },
+                      "startedAt": {
+                        "type": "string"
+                      },
+                      "generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "reminders": {
+                        "type": "string",
+                        "enum": [
+                          "active",
+                          "stopped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "startedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "NeedsTerms"
+                        ]
+                      },
+                      "profile": {
+                        "type": "object",
+                        "properties": {
+                          "displayName": {
+                            "type": "string",
+                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                            "minLength": 1
+                          },
+                          "countryCode": {
+                            "$ref": "#/components/schemas/CountryCode"
+                          }
+                        },
+                        "required": [
+                          "displayName",
+                          "countryCode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "reminders": {
+                        "type": "string",
+                        "enum": [
+                          "active",
+                          "stopped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "ReadyToSubmit"
+                        ]
+                      },
+                      "profile": {
+                        "type": "object",
+                        "properties": {
+                          "displayName": {
+                            "type": "string",
+                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                            "minLength": 1
+                          },
+                          "countryCode": {
+                            "$ref": "#/components/schemas/CountryCode"
+                          }
+                        },
+                        "required": [
+                          "displayName",
+                          "countryCode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "termsAcceptedAt": {
+                        "type": "string"
+                      },
+                      "generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "reminders": {
+                        "type": "string",
+                        "enum": [
+                          "active",
+                          "stopped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "profile",
+                      "termsAcceptedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "churnedAt",
+              "resume"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Expired"
+                ]
+              },
+              "expiredAt": {
+                "type": "string"
+              },
+              "caseOpenedAt": {
+                "type": "string"
+              },
+              "erasedThrough": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "reminders": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "stopped"
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "expiredAt",
+              "caseOpenedAt",
+              "erasedThrough"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Deleted"
+                ]
+              },
+              "requestedAt": {
+                "type": "string"
+              },
+              "erasedThrough": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "_tag",
+              "requestedAt",
+              "erasedThrough"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CountryCode": {
+        "type": "string",
+        "enum": [
+          "AD",
+          "AE",
+          "AF",
+          "AG",
+          "AI",
+          "AL",
+          "AM",
+          "AO",
+          "AQ",
+          "AR",
+          "AS",
+          "AT",
+          "AU",
+          "AW",
+          "AX",
+          "AZ",
+          "BA",
+          "BB",
+          "BD",
+          "BE",
+          "BF",
+          "BG",
+          "BH",
+          "BI",
+          "BJ",
+          "BL",
+          "BM",
+          "BN",
+          "BO",
+          "BQ",
+          "BR",
+          "BS",
+          "BT",
+          "BV",
+          "BW",
+          "BY",
+          "BZ",
+          "CA",
+          "CC",
+          "CD",
+          "CF",
+          "CG",
+          "CH",
+          "CI",
+          "CK",
+          "CL",
+          "CM",
+          "CN",
+          "CO",
+          "CR",
+          "CU",
+          "CV",
+          "CW",
+          "CX",
+          "CY",
+          "CZ",
+          "DE",
+          "DJ",
+          "DK",
+          "DM",
+          "DO",
+          "DZ",
+          "EC",
+          "EE",
+          "EG",
+          "EH",
+          "ER",
+          "ES",
+          "ET",
+          "FI",
+          "FJ",
+          "FK",
+          "FM",
+          "FO",
+          "FR",
+          "GA",
+          "GB",
+          "GD",
+          "GE",
+          "GF",
+          "GG",
+          "GH",
+          "GI",
+          "GL",
+          "GM",
+          "GN",
+          "GP",
+          "GQ",
+          "GR",
+          "GS",
+          "GT",
+          "GU",
+          "GW",
+          "GY",
+          "HK",
+          "HM",
+          "HN",
+          "HR",
+          "HT",
+          "HU",
+          "ID",
+          "IE",
+          "IL",
+          "IM",
+          "IN",
+          "IO",
+          "IQ",
+          "IR",
+          "IS",
+          "IT",
+          "JE",
+          "JM",
+          "JO",
+          "JP",
+          "KE",
+          "KG",
+          "KH",
+          "KI",
+          "KM",
+          "KN",
+          "KP",
+          "KR",
+          "KW",
+          "KY",
+          "KZ",
+          "LA",
+          "LB",
+          "LC",
+          "LI",
+          "LK",
+          "LR",
+          "LS",
+          "LT",
+          "LU",
+          "LV",
+          "LY",
+          "MA",
+          "MC",
+          "MD",
+          "ME",
+          "MF",
+          "MG",
+          "MH",
+          "MK",
+          "ML",
+          "MM",
+          "MN",
+          "MO",
+          "MP",
+          "MQ",
+          "MR",
+          "MS",
+          "MT",
+          "MU",
+          "MV",
+          "MW",
+          "MX",
+          "MY",
+          "MZ",
+          "NA",
+          "NC",
+          "NE",
+          "NF",
+          "NG",
+          "NI",
+          "NL",
+          "NO",
+          "NP",
+          "NR",
+          "NU",
+          "NZ",
+          "OM",
+          "PA",
+          "PE",
+          "PF",
+          "PG",
+          "PH",
+          "PK",
+          "PL",
+          "PM",
+          "PN",
+          "PR",
+          "PS",
+          "PT",
+          "PW",
+          "PY",
+          "QA",
+          "RE",
+          "RO",
+          "RS",
+          "RU",
+          "RW",
+          "SA",
+          "SB",
+          "SC",
+          "SD",
+          "SE",
+          "SG",
+          "SH",
+          "SI",
+          "SJ",
+          "SK",
+          "SL",
+          "SM",
+          "SN",
+          "SO",
+          "SR",
+          "SS",
+          "ST",
+          "SV",
+          "SX",
+          "SY",
+          "SZ",
+          "TC",
+          "TD",
+          "TF",
+          "TG",
+          "TH",
+          "TJ",
+          "TK",
+          "TL",
+          "TM",
+          "TN",
+          "TO",
+          "TR",
+          "TT",
+          "TV",
+          "TW",
+          "TZ",
+          "UA",
+          "UG",
+          "UM",
+          "US",
+          "UY",
+          "UZ",
+          "VA",
+          "VC",
+          "VE",
+          "VG",
+          "VI",
+          "VN",
+          "VU",
+          "WF",
+          "WS",
+          "YE",
+          "YT",
+          "ZA",
+          "ZM",
+          "ZW"
+        ]
+      },
+      "ReauthenticationRequiredEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "ReauthenticationRequired"
+            ]
+          }
+        },
+        "required": [
+          "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "StepNotAllowedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "StepNotAllowed"
+            ]
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "terms",
+              "submit"
+            ]
+          },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not-started",
+                  "in-progress",
+                  "churned",
+                  "finishing",
+                  "completed"
+                ]
+              },
+              "profile": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string",
+                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
+                    "minLength": 1
+                  },
+                  "countryCode": {
+                    "$ref": "#/components/schemas/CountryCode"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "countryCode"
+                ],
+                "additionalProperties": false
+              },
+              "termsAcceptedAt": {
+                "type": "string"
+              },
+              "submittedAt": {
+                "type": "string"
+              },
+              "accountWrite": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "resolution-required",
+                  "abandoned"
+                ]
+              },
+              "next": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "profile",
+                    "terms",
+                    "submit"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "state",
+              "next"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "_tag",
+          "step",
+          "progress"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {}
+  },
+  "security": [],
+  "tags": [
+    {
+      "name": "ClientOnboardingApi",
+      "description": "A signed-in client's own onboarding: its steps, stopping reminders, deleting the account, and its progress."
+    }
+  ]
+}

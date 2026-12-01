@@ -1,0 +1,251 @@
+import { RuntimeContext } from "alchemy";
+import * as Array from "effect/Array";
+import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as String from "effect/String";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
+
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Platform } from "@alchemy.run/domain/Platform";
+
+export const NativeObservation = Schema.Struct({
+  phase: Schema.String,
+  className: Schema.String,
+  key: Schema.String,
+  inObject: Schema.Boolean,
+  id: Schema.NullOr(Schema.String),
+  idName: Schema.NullOr(Schema.String),
+  jurisdiction: Schema.NullOr(Schema.String),
+  via: Schema.optionalKey(Schema.Literal("finished-start")),
+});
+
+export type NativeObservation = typeof NativeObservation.Type;
+
+const OBSERVATION_LIMIT = 400;
+
+export class PlacementLog extends Cloudflare.DurableObject<PlacementLog>()(
+  "PlacementLog",
+  Effect.gen(function* () {
+    const state = yield* Cloudflare.DurableObjectState;
+
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- Alchemy's two-stage Durable Object form returns the instance Effect.
+    return Effect.succeed({
+      record: (observation: NativeObservation) =>
+        state.storage.put(
+          `obs:${observation.phase}:${observation.className}:${observation.key}:${observation.id ?? "none"}${observation.via === undefined ? "" : `:${observation.via}`}`,
+          observation,
+        ),
+      list: () =>
+        state.storage
+          .list<NativeObservation>({ prefix: "obs:", limit: OBSERVATION_LIMIT })
+          .pipe(Effect.map((rows) => Array.fromIterable(rows.values()))),
+    });
+  }),
+) {}
+
+type ObserveInput = {
+  readonly className: string;
+  readonly key: string;
+  readonly via?: NativeObservation["via"];
+};
+
+class Recorder extends Context.Service<
+  Recorder,
+  {
+    readonly observe: (input: ObserveInput) => Effect.Effect<void>;
+  }
+>()("@pourover/infra/test/domain-placement/NativeObservation/Recorder", {
+  make: Effect.gen(function* () {
+    const logs = yield* PlacementLog;
+    const phase = yield* Config.String("E2_PHASE").pipe(Config.withDefault("plan"));
+    const log = logs.jurisdiction("eu");
+    const seen = new Set<string>();
+
+    const observe = Effect.fnUntraced(
+      function* ({ className, key, via }: ObserveInput) {
+        const native = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
+        const runtime = yield* Effect.serviceOption(RuntimeContext);
+
+        const located: NativeObservation = Option.match(native, {
+          onNone: () => ({ phase, className, key, inObject: false, id: null, idName: null, jurisdiction: null }),
+          onSome: ({ id }) => ({
+            phase,
+            className,
+            key,
+            inObject: true,
+            id: id.toString(),
+            idName: id.name ?? null,
+            jurisdiction: id.jurisdiction ?? null,
+          }),
+        });
+
+        const observation: NativeObservation = via === undefined ? located : { ...located, via };
+
+        const seenKey = `${className}:${key}:${observation.id ?? "none"}:${via ?? ""}`;
+
+        if (seen.has(seenKey)) {
+          return;
+        }
+
+        if (Option.isNone(runtime)) {
+          yield* Effect.logWarning("placement observation outside a runtime context");
+
+          return;
+        }
+
+        yield* log.getByName("log").record(observation).pipe(Effect.provideService(RuntimeContext, runtime.value));
+        seen.add(seenKey);
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement observation not recorded", {
+          kind: Cause.hasInterruptsOnly(cause) ? "interrupt" : Cause.hasDies(cause) ? "defect" : "failure",
+        }),
+      ),
+    );
+
+    return { observe };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
+}
+
+const ObservedPlatform = Layer.effect(
+  Platform,
+  Effect.gen(function* () {
+    const real = yield* Platform;
+    const { observe } = yield* Recorder;
+
+    return Platform.of({
+      model: (model) =>
+        Effect.map(real.model(model), (host) => ({
+          ...host,
+          // The host names each class after its model (@alchemy.run/domain src/Cloudflare/index.ts:270-271).
+          aggregate: (aggregate, kit) =>
+            host.aggregate(aggregate, {
+              ...kit,
+              handle: (input) =>
+                observe({ className: `${model.modelName}.${aggregate.aggregateName}Aggregate`, key: input.id }).pipe(
+                  Effect.andThen(kit.handle(input)),
+                ),
+            }),
+          view: (view, kit) =>
+            host.view(view, {
+              ...kit,
+              observe: (key, deliveries) => (effect) =>
+                kit.observe(
+                  key,
+                  deliveries,
+                )(observe({ className: `${model.modelName}.${view.viewName}View`, key }).pipe(Effect.andThen(effect))),
+              push: (key, subscription, snapshot, entries) =>
+                observe({ className: `${model.modelName}.${view.viewName}View`, key }).pipe(
+                  Effect.andThen(kit.push(key, subscription, snapshot, entries)),
+                ),
+            }),
+          projection: (projection, kit) =>
+            host.projection(projection, {
+              ...kit,
+              run: (key, batch) =>
+                observe({ className: `${model.modelName}.${projection.projectionName}Projection`, key }).pipe(
+                  Effect.andThen(kit.run(key, batch)),
+                ),
+            }),
+          stream: (stream, kit) =>
+            host.stream(stream, {
+              ...kit,
+              push: (key, subscription, meta, entries, latest) =>
+                observe({ className: `${model.modelName}.${stream.streamName}Stream`, key }).pipe(
+                  Effect.andThen(kit.push(key, subscription, meta, entries, latest)),
+                ),
+            }),
+          policy: (policy, kit) =>
+            host.policy(policy, {
+              ...kit,
+              run: (delivery) =>
+                observe({ className: `${model.modelName}.${policy.policyName}Policy`, key: delivery.key }).pipe(
+                  Effect.andThen(kit.run(delivery)),
+                ),
+            }),
+        })),
+    });
+  }),
+);
+
+const ObservedEngine = Layer.effect(
+  WorkflowEngine.WorkflowEngine,
+  Effect.gen(function* () {
+    const real = yield* WorkflowEngine.WorkflowEngine;
+    const { observe } = yield* Recorder;
+
+    return WorkflowEngine.WorkflowEngine.of({
+      ...real,
+      register: (workflow, execute) =>
+        real.register(workflow, (payload, executionId) =>
+          observe({ className: `${String.replace("/", ".")(workflow._tag)}Workflow`, key: executionId }).pipe(
+            Effect.andThen(execute(payload, executionId)),
+          ),
+        ),
+    });
+  }),
+);
+
+const OBSERVED_START = "Counters.MirrorFirstWorkflow";
+
+const withObservedStart = (
+  exported: Cloudflare.DurableObjectExport,
+  observe: Recorder["Service"]["observe"],
+): Cloudflare.DurableObjectExport => ({
+  ...exported,
+  // oxlint-disable effecttsgo/any-unknown-in-error-context -- alchemy types an export's constructor requirements as `any` (`alchemy/src/Workers/DurableObject.ts:43`), and the wrapper keeps them as they are.
+  constructor: Effect.map(exported.constructor, (instance) =>
+    Effect.map(instance, (execution) => {
+      const start = Predicate.hasProperty(execution, "start") ? execution.start : undefined;
+
+      return Predicate.isFunction(start)
+        ? {
+            ...execution,
+            start: (executionId: string, ...rest: ReadonlyArray<unknown>) =>
+              Effect.tap(
+                // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the pinned engine declares its execution object as Record<string, unknown> (DurableObjectEngine.ts ObjectImpl), so its start is untyped.
+                Effect.suspend(() => start(executionId, ...rest)),
+                (result) =>
+                  Predicate.isString(result)
+                    ? observe({ className: OBSERVED_START, key: executionId, via: "finished-start" })
+                    : Effect.void,
+              ),
+          }
+        : execution;
+    }),
+  ),
+  // oxlint-enable effecttsgo/any-unknown-in-error-context
+});
+
+const ObservedWorker = Layer.effect(
+  Cloudflare.Worker.Self,
+  Effect.gen(function* () {
+    const worker = yield* Cloudflare.Worker;
+    const { observe } = yield* Recorder;
+
+    const observedExport: typeof worker.export = (name, value) =>
+      worker.export(
+        name,
+        name === OBSERVED_START && Cloudflare.isDurableObjectExport(value) ? withObservedStart(value, observe) : value,
+      );
+
+    return new Proxy(worker, {
+      get: (target, property, receiver) =>
+        // oxlint-disable-next-line anti-slop/no-reflect-get -- a Proxy forwards every other Worker field to the real Worker unchanged.
+        property === "export" ? observedExport : Reflect.get(target, property, receiver),
+    });
+  }),
+);
+
+export const observedPlatform = <E, R>(factory: Layer.Layer<Platform | WorkflowEngine.WorkflowEngine, E, R>) =>
+  Layer.merge(ObservedPlatform, ObservedEngine).pipe(
+    Layer.provide(factory.pipe(Layer.provide(ObservedWorker), Layer.provideMerge(Recorder.layer))),
+  );

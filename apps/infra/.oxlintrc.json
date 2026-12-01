@@ -1,0 +1,62 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "jsPlugins": [{ "name": "pourover-drizzle", "specifier": "../../tools/oxlint/pourover/drizzle.ts" }],
+  "rules": {
+    "pourover-drizzle/enforce-delete-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }],
+    "pourover-drizzle/enforce-update-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }],
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["**/auth/recording/worker", "**/auth/recording/worker.ts", "**/auth/recording/worker.js"],
+            "message": "The recording auth Worker belongs to the test stack under apps/infra/test. Deployed stages compose SendingAuthWorker."
+          },
+          {
+            "group": [
+              "**/onboarding/recording/worker",
+              "**/onboarding/recording/worker.ts",
+              "**/onboarding/recording/worker.js"
+            ],
+            "message": "The recording Onboarding Worker belongs to the test stack under apps/infra/test. Deployed stages compose SendingOnboardingWorker."
+          },
+          {
+            "group": ["@pourover/backend/test/**"],
+            "message": "Every @pourover/backend/test export is test code, such as EmulatedRestore, which rewrites Durable Object storage, and CookieActorLookup, which takes any session=<userId> cookie as that client. No deployed stage may load it."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    // Alchemy runs src once per deploy in Node; no Worker or browser loads it.
+    {
+      "files": ["src/**"],
+      "rules": {
+        "pourover-module-state/no-module-level-mutable-state": "off",
+        "pourover-module-state/shared-waiters": "off"
+      }
+    },
+    { "files": ["test/**"], "rules": { "no-restricted-imports": "off" } },
+    // Playwright's test, fixture and page callbacks are async functions by its API.
+    { "files": ["test/browser/**"], "rules": { "effecttsgo/async-function": "off" } },
+    // Each file waits on a real workerd alarm or deadline, a real browser, a workerd request held open, or Cloudflare's
+    // edge (root AGENTS.md, "Waits in workerd, browser and deployed tests"). Add a file only on purpose; a timing-only
+    // case belongs on the in-process host.
+    {
+      "files": [
+        "test/auth.test.ts",
+        "test/auth-hyperdrive-rotation.test.ts",
+        "test/client-maintenance.test.ts",
+        "test/onboarding.test.ts",
+        "test/browser/onboarding/worker.ts",
+        "test/local/backoffice.test.ts",
+        "test/local/backoffice/auth/worker.ts",
+        "test/local/backoffice/keys/worker.ts",
+        "test/local/queue-faults/worker.ts",
+        "test/local/redelivery/worker.ts"
+      ],
+      "rules": { "no-restricted-properties": "off" }
+    }
+  ]
+}

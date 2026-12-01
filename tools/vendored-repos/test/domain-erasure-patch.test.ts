@@ -1,0 +1,398 @@
+import * as Array from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+
+import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
+
+const review =
+  "The vendored Domain host, platform contract or backfill now mentions erasing, restoring or unlisting stored " +
+  "history, so a release may " +
+  "ship its own. Do not delete the patch on this signal. Compare the upstream API with DomainErasure in the Domain " +
+  "patch: one storage transaction per object, Behind below `through`, kept version and seen markers, versioned " +
+  "schedule cancels by exact name that also drop each job's token and arming, a seen high-water per source over every policy of " +
+  "the model that reads it, a version that only moves up and keeps live consumers live, a read of the last stored " +
+  "event at or below a seq, an instance taken out of its backfill directory in a named state, a view key's input " +
+  "log erased and its state seeded from its aggregate, and the platform's " +
+  "own jurisdiction. Then run `pnpm --filter @pourover/infra exec " +
+  "vitest run test/local/domain-erasure.test.ts --maxWorkers=2` against it, and remove only the erasure hunks.";
+
+const unlisting =
+  "The vendored Domain backfill no longer lists, forwards or registers an instance the way the Domain patch's " +
+  "`unlistInState` assumes. Re-derive `listedKey` and `childOf` beside `directoryObject`, and the `bf:id` delete in " +
+  "the aggregate's `eraseHistory`, from the new source, then run `pnpm --filter @pourover/infra exec vitest run " +
+  "test/local/domain-erasure.test.ts` and `test/local/account-deletion.test.ts`.";
+
+const backfillListing = [
+  "const enc = encodeURIComponent;",
+  "const refKey = (ref: SourceRef) => `${enc(ref.source)}:${enc(ref.id)}`;",
+  "const key = `i:${refKey(ref)}`;",
+  'if (yield* storage.get("split")) return childFor(path, ref);',
+  "`${ref.source}:${hashOf(ref).slice(0, digitsOf(path).length + 1)}`",
+  "`${ref.source}:${hashOf(ref).slice(0, depth)}`",
+  'const digitsOf = (path: string) => path.slice(path.indexOf(":") + 1);',
+];
+
+const hostRegistration = [
+  'const ID_KEY = "bf:id";',
+  'if (yield* state.storage.get<boolean>("registered")) return;',
+  "yield* net.node.register(Backfill.leafOf(ref), ref);",
+];
+
+const viewsFirst =
+  "The vendored Domain kernel or host may no longer deliver an aggregate event to its views before its policies. " +
+  "The Domain patch's view erase relies on that order: CaseErasure erases a client's ClientProgress input log only " +
+  "after the view's delivery of the same seq left the aggregate's outbox. If a policy row can drain first, an erase " +
+  "deletes the view's undelivered outbox row, eraseView answers Behind on every redelivery, the client's CaseErasure " +
+  "inbox stays held, and a deletion never reaches DeleteAuthUser. Re-derive the order from Kernel.ts (each view's " +
+  '`subscribe` call before `subscribeConsumer("policy", …)`, `subscribe` appending, `fanOut` in subscriber order) and the host\'s `queue` (rows staged ' +
+  "in that order and drained in key order, stopping at a failed row). Before relaxing this guard, add a " +
+  "domain-erasure.test.ts case that fails a view delivery mid-erase and recovers.";
+
+const viewSubscription = '        subscribe(name, tag, {\n          kind: "view",';
+
+const policySubscription = '    subscribeConsumer("policy", owner,';
+
+const kernelOrder = [
+  viewSubscription,
+  policySubscription,
+  "    list.push(subscriber);",
+  "    for (const subscriber of subscribers.get(delivery.origin)?.get(delivery.tag) ?? []) {",
+];
+
+const queueOrder = [
+  "          entries[`${prefix}${pad(last - rows.length + index + 1)}`] = row;",
+  "        for (const [key, row] of rows) {\n          yield* process(row);\n          yield* state.storage.delete(key);",
+];
+
+const erasingWords = [
+  "erase",
+  "purge",
+  "forget",
+  "compact",
+  "redact",
+  "prune",
+  "truncate",
+  "restore",
+  "rewind",
+  "advanceVersion",
+  "seenThrough",
+  "lastEventThrough",
+  "unlist",
+  "unregister",
+];
+
+const atWordStart = (words: ReadonlyArray<string>) => new RegExp(`\\b(${Array.join(words, "|")})`, "iu");
+
+// Upstream's Platform.ts already says `seed` for a Story's given history, so it is matched only as `seedView` there.
+const hostErasure = atWordStart([...erasingWords, "seed"]);
+
+const contractErasure = atWordStart([...erasingWords, "seedView"]);
+
+const keyWrites =
+  "The vendored Domain host no longer writes a storage key exactly where the Domain patch's erase reads it. The " +
+  "patch's DomainErasure lists and deletes rows by these prefixes, and the lines below are outside every hunk, so " +
+  "the patch still applies after a rename while the erase silently finds nothing: it cancels no timer, purges no " +
+  "inbox row or erases no input log, and reports success. For each erase call listed, re-derive the key it reads in " +
+  "the Domain patch from the new source, then run `pnpm --filter @pourover/infra exec vitest run " +
+  "test/local/domain-erasure.test.ts`, `test/local/case-erasure-ledger.test.ts` and " +
+  "`test/local/account-deletion.test.ts` and `pnpm --filter @pourover/backend exec vitest run " +
+  "test/onboarding/case-erasure-ledger.test.ts`, and update the anchors here.";
+
+// The upstream lines that write each key the patch's DomainErasure reads or deletes, by the erase call that reads it.
+const storageKeyWrites: globalThis.Record<string, ReadonlyArray<string>> = {
+  "eraseHistory and lastEventThrough (event:<seq>)": [
+    "for (const event of result.events) events[`event:${pad(event.envelope.seq)}`] = event;",
+  ],
+  "eraseHistory (receipt:<command id>)": ["yield* state.storage.put(`receipt:${meta.commandId}`, sent);"],
+  "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
+    "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });",
+    "yield* state.storage.put(`scheduled:${name}`, token);",
+  ],
+  "eraseHistory and purgeInbox (outbox:<seq> and inbox:<seq>)": [
+    "const prefix = `${name}:`;",
+    'const outbox = yield* queue<Delivery>("outbox", kit.deliver);\n    const currentMeta = state.storage',
+    'const inbox = yield* queue<Delivery>("inbox", kit.run);',
+  ],
+  "purgeInbox and seenThrough (seen:<source>:<seq>)": [
+    "const id = `${delivery.source}:${delivery.seq}`;",
+    "yield* state.storage.put(`seen:${id}`, true);",
+  ],
+  "eraseView (in:<position>)": ["log[`in:${pad(inputs + index + 1)}`] = delivery;"],
+};
+
+/** Each erase call whose key-writing lines the host no longer holds, with those lines, and every ambiguous anchor. */
+const keyWriteGaps = (host: string) => ({
+  missing: Record.filter(
+    Record.map(storageKeyWrites, (anchors) => Array.filter(anchors, (anchor) => !String.includes(anchor)(host))),
+    Array.isReadonlyArrayNonEmpty,
+  ),
+  ambiguous: ambiguousAnchors(host, Array.flatten(Record.values(storageKeyWrites))),
+});
+
+const idWriters =
+  "The vendored Domain host writes the backfill id (`bf:id`, `ID_KEY`) on a line the Domain patch has not reviewed. " +
+  "The patch's unlisting erase deletes `bf:id` and sets the id-free `bf:unlisted` mark, so a deleted user's id " +
+  "never returns; a writer that does not check that mark stores the id again after a deletion (Alchemy main adds " +
+  "two: a view key saving it on delivery and `ensureRegistered` after the directory answers). For each new or " +
+  "changed writer, decide in the registration and erasure hunks whether it must check `bf:unlisted`, add a " +
+  "`domain-erasure.test.ts` case that redelivers to an unlisted instance or key and finds no `bf:id`, run it with " +
+  "`test/local/account-deletion.test.ts`, and only then update this list.";
+
+// Every line of the unpatched host that writes the backfill id, in source order: the aggregate's `ensureRegistered`
+// and the view's `filled`, `bfStart`, `bfPush`, `bfConsumerReady` and `keep`.
+const reviewedIdWriters = [
+  "DurableObjects.ts: yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });",
+  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
+  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
+  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
+  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
+  "DurableObjects.ts: const keep = (key: string) => state.storage.put(ID_KEY, key);",
+];
+
+// The id's key in any spelling: the constant, or `bf:id` in single, double or backtick quotes.
+const idKey = /ID_KEY|bf:id/u;
+
+const readsTheId = /storage\.get(<[^>]*>)?\((ID_KEY|["'`]bf:id["'`])\)/u;
+
+const writesStorage = /\.put\b/u;
+
+/** Every line, by file, that names the backfill id but neither declares it nor only reads it. */
+const backfillIdWriters = (files: globalThis.Record<string, string>) =>
+  Array.flatMap(Record.toEntries(files), ([file, source]) =>
+    Function.pipe(
+      String.split(source, "\n"),
+      Array.map(String.trim),
+      Array.filter((line) => idKey.test(line)),
+      Array.filter(
+        (line) => line !== 'const ID_KEY = "bf:id";' && (!readsTheId.test(line) || writesStorage.test(line)),
+      ),
+      Array.map((line) => `${file}: ${line}`),
+    ),
+  );
+
+const domainSource = Effect.gen(function* () {
+  const path = yield* Path.Path;
+
+  return yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/domain/src/", import.meta.url));
+});
+
+/** The vendored host's files: `DurableObjects.ts` and every TypeScript file under `Cloudflare/`. */
+const hostFileNames = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const source = yield* domainSource;
+  const adapterEntries = yield* fs.readDirectory(path.join(source, "Cloudflare"), { recursive: true });
+
+  const adapterFiles = Array.filter(adapterEntries, (entry) => String.endsWith(".ts")(entry));
+
+  return ["DurableObjects.ts", ...Array.map(adapterFiles, (entry) => path.join("Cloudflare", entry))];
+});
+
+/** The files the erasure guards read, by path under `domain/src`: the host's, the platform contract and the backfill. */
+const vendoredDomainFiles = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const source = yield* domainSource;
+  const hostFiles = yield* hostFileNames;
+
+  const files = yield* Effect.forEach(
+    [...hostFiles, "Platform.ts", "Backfill.ts"],
+    (file) => Effect.map(fs.readFileString(path.join(source, file)), (text) => [file, text] as const),
+    { concurrency: 1 },
+  );
+
+  return Record.fromEntries(files);
+});
+
+const vendoredHost = Effect.gen(function* () {
+  const files = yield* vendoredDomainFiles;
+
+  return yield* Effect.fromOption(Record.get(files, "DurableObjects.ts"));
+});
+
+describe("@alchemy.run/domain erasure patch", () => {
+  it.layer(NodeServices.layer)((withFiles) => {
+    withFiles.effect("is still needed: the vendored host, platform and backfill have no erase or restore", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
+        const source = yield* domainSource;
+        const hostFiles = yield* hostFileNames;
+
+        const erasingHostFiles = yield* Effect.filter(hostFiles, (file) =>
+          Effect.map(fs.readFileString(path.join(source, file)), (text) => hostErasure.test(text)),
+        );
+
+        const platform = yield* fs.readFileString(path.join(packages, "domain/src/Platform.ts"));
+        const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
+
+        expect(
+          {
+            host: erasingHostFiles,
+            platform: contractErasure.test(platform),
+            backfill: contractErasure.test(backfill),
+          },
+          review,
+        ).toStrictEqual({ host: [], platform: false, backfill: false });
+      }),
+    );
+
+    withFiles.effect("unlists as the vendored backfill lists: directory rows, split forwarding and registration", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
+        const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
+        const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+
+        expect(
+          {
+            backfill: Array.filter(backfillListing, (line) => !String.includes(line)(backfill)),
+            host: Array.filter(hostRegistration, (line) => !String.includes(line)(host)),
+          },
+          unlisting,
+        ).toStrictEqual({ backfill: [], host: [] });
+      }),
+    );
+
+    withFiles.effect(
+      "relies on the vendored kernel staging an event's view deliveries before its policy deliveries",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+
+          const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
+          const kernel = yield* fs.readFileString(path.join(packages, "domain/src/Kernel.ts"));
+          const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+
+          expect(
+            { kernel: ambiguousAnchors(kernel, kernelOrder), queue: ambiguousAnchors(host, queueOrder) },
+            ambiguity,
+          ).toStrictEqual({ kernel: [], queue: [] });
+
+          // A missing subscription reads as -1, as the native indexOf answered; `kernel` above names it.
+          const positionInKernel = (line: string) => Option.getOrElse(String.indexOf(line)(kernel), () => -1);
+
+          expect(
+            {
+              kernel: Array.filter(kernelOrder, (line) => !String.includes(line)(kernel)),
+              viewsBeforePolicies: positionInKernel(viewSubscription) < positionInKernel(policySubscription),
+              queue: Array.filter(queueOrder, (line) => !String.includes(line)(host)),
+            },
+            viewsFirst,
+          ).toStrictEqual({ kernel: [], viewsBeforePolicies: true, queue: [] });
+        }),
+    );
+    withFiles.effect("finds, in the vendored host, every line that writes a key the erase reads", () =>
+      Effect.gen(function* () {
+        const host = yield* vendoredHost;
+
+        expect(keyWriteGaps(host), keyWrites).toStrictEqual({ missing: {}, ambiguous: [] });
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the host whose `armed:` key is renamed", () =>
+      Effect.gen(function* () {
+        const host = yield* vendoredHost;
+
+        const renamed = String.replaceAll("`armed:", "`arming:")(host);
+
+        expect(keyWriteGaps(renamed).missing).toStrictEqual({
+          "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
+            "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });",
+          ],
+        });
+      }),
+    );
+
+    withFiles.effect("finds no line of the vendored host that writes the backfill id beyond the reviewed ones", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        expect(backfillIdWriters(files), idWriters).toStrictEqual(reviewedIdWriters);
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the host with one more line that writes the backfill id", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(
+            files,
+            "DurableObjects.ts",
+            String.replace(
+              'const ID_KEY = "bf:id";',
+              'const ID_KEY = "bf:id";\nconst save = (id: string) => state.storage.put({ [ID_KEY]: id });',
+            ),
+          ),
+        );
+
+        expect(backfillIdWriters(extended)).toStrictEqual([
+          "DurableObjects.ts: const save = (id: string) => state.storage.put({ [ID_KEY]: id });",
+          ...reviewedIdWriters,
+        ]);
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the host that writes the backfill id on a line that also reads it", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const resave = "state.storage.get(ID_KEY).pipe(Effect.andThen((id) => state.storage.put(ID_KEY, id)));";
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(
+            files,
+            "DurableObjects.ts",
+            String.replace('const ID_KEY = "bf:id";', `const ID_KEY = "bf:id";\n${resave}`),
+          ),
+        );
+
+        expect(backfillIdWriters(extended)).toStrictEqual([`DurableObjects.ts: ${resave}`, ...reviewedIdWriters]);
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the backfill that writes the backfill id under a template literal key", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const write = "yield* state.storage.put(`bf:id`, ref.id);";
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(files, "Backfill.ts", (source) => `${source}\n${write}`),
+        );
+
+        expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Backfill.ts: ${write}`]);
+      }),
+    );
+
+    withFiles.effect("fails on a copy of another host file that writes the backfill id", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const write = 'yield* state.storage.put("bf:id", ref.id);';
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(files, "Cloudflare/index.ts", (source) => `${source}\n${write}`),
+        );
+
+        expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Cloudflare/index.ts: ${write}`]);
+      }),
+    );
+  });
+});

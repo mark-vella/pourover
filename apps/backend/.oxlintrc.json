@@ -1,0 +1,27 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "jsPlugins": [{ "name": "pourover-drizzle", "specifier": "../../tools/oxlint/pourover/drizzle.ts" }],
+  "rules": {
+    "pourover-drizzle/enforce-delete-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }],
+    "pourover-drizzle/enforce-update-with-where": ["error", { "drizzleObjectName": ["db", "tx"] }]
+  },
+  "overrides": [
+    // The gateway's own modules. backoffice/auth/ runs inside the auth Worker, beside its Better Auth instance.
+    {
+      "files": ["src/backoffice/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["./auth/*", "**/backoffice/auth/*"],
+                "message": "backoffice/auth/ runs inside the auth Worker, which admits the owner against its own sessions. The BackofficeGateway reaches it only through BackofficeAuth's RPC client."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

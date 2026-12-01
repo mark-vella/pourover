@@ -1,0 +1,84 @@
+{
+  "commit": "2f1f92cbfed387dc5b31be04a718da163b3efa0e",
+  "dirty": false,
+  "startedAt": "2026-11-22T07:22:43.357Z",
+  "finishedAt": "2026-11-22T07:38:36.319Z",
+  "runs": [
+    {
+      "level": "check",
+      "suite": "pnpm check",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "exit code",
+      "startedAt": "2026-11-22T07:22:45.385Z",
+      "finishedAt": "2026-11-22T07:25:47.011Z"
+    },
+    {
+      "level": "postgres",
+      "suite": "@pourover/backend test:postgres",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-11-22T07:25:47.012Z",
+      "finishedAt": "2026-11-22T07:26:09.008Z"
+    },
+    {
+      "level": "grants",
+      "suite": "@pourover/infra test:grants-local",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-11-22T07:26:09.010Z",
+      "finishedAt": "2026-11-22T07:26:35.306Z"
+    },
+    {
+      "level": "local",
+      "suite": "@pourover/infra test:local",
+      "on": {
+        "kind": "local",
+        "runtime": "workerd"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-11-22T07:26:35.308Z",
+      "finishedAt": "2026-11-22T07:38:36.071Z"
+    }
+  ],
+  "entries": [
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "deletes nothing while every period is None",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter deletes nothing while every period is None",
+      "status": "passed",
+      "durationMs": 185.4448309999999
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "initial deploy grants exact CRUD on all four auth tables, then an unchanged deploy changes nothing",
+      "fullName": "initial deploy grants exact CRUD on all four auth tables, then an unchanged deploy changes nothing",
+      "status": "passed",
+      "durationMs": 1060.6994750000003
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "title": "a client's deletion through the gateway leaves no stored profile, one Deletion row and a deleted auth user, and reapply deletes a restored workflow again",
+      "fullName": "a client's deletion through the gateway leaves no stored profile, one Deletion row and a deleted auth user, and reapply deletes a restored workflow again",
+      "status": "passed",
+      "durationMs": 2925.2417060000007
+    }
+  ],
+  "guards": {
+    "apps/backend/test/auth/AuthRetention.postgres.test.ts": "66a1ebfce9699ff2b3ac7f39b551dc8cb93d2f1c",
+    "apps/infra/test/grants-local/auth-runtime-grants.test.ts": "c837d8170b34cc47de319eceac369be7b0e2fe73",
+    "apps/infra/test/local/account-deletion.test.ts": "63b21a814d692a64d29a314e696b1750bd61bb23"
+  },
+  "outcome": "passed"
+}

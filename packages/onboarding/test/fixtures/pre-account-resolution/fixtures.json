@@ -1,0 +1,171 @@
+{
+  "commit": "1c1f4b0196803febec596660d5e127d5cb1e66a2",
+  "states": {
+    "NotStarted": {
+      "_tag": "NotStarted",
+      "reminders": "stopped"
+    },
+    "NeedsProfile": {
+      "_tag": "NeedsProfile",
+      "startedAt": "2026-10-27T08:30:00.000Z",
+      "generation": 2,
+      "reminders": "active"
+    },
+    "NeedsTerms": {
+      "_tag": "NeedsTerms",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "generation": 2,
+      "reminders": "stopped"
+    },
+    "ReadyToSubmit": {
+      "_tag": "ReadyToSubmit",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "generation": 2,
+      "reminders": "active"
+    },
+    "Finishing": {
+      "_tag": "Finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z"
+    },
+    "Completed": {
+      "_tag": "Completed",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "completedAt": "2026-10-27T10:01:30.000Z"
+    },
+    "Churned": {
+      "_tag": "Churned",
+      "churnedAt": "2026-11-27T09:00:00.000Z",
+      "resume": {
+        "_tag": "NeedsTerms",
+        "profile": {
+          "displayName": "Sam",
+          "countryCode": "MT"
+        },
+        "generation": 2,
+        "reminders": "stopped"
+      }
+    }
+  },
+  "events": [
+    {
+      "_tag": "OnboardingStarted",
+      "at": "2026-10-27T08:30:00.000Z"
+    },
+    {
+      "_tag": "RemindersStopped",
+      "at": "2026-10-27T08:45:00.000Z"
+    },
+    {
+      "_tag": "OnboardingResumed",
+      "at": "2026-11-28T09:00:00.000Z"
+    },
+    {
+      "_tag": "ProfileSaved",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      }
+    },
+    {
+      "_tag": "TermsAccepted",
+      "at": "2026-10-27T09:00:00.000Z"
+    },
+    {
+      "_tag": "OnboardingSubmitted",
+      "at": "2026-10-27T10:00:00.000Z"
+    },
+    {
+      "_tag": "SubmissionRepeated",
+      "at": "2026-10-27T10:00:45.000Z"
+    },
+    {
+      "_tag": "OnboardingCompleted",
+      "at": "2026-10-27T10:01:30.000Z"
+    },
+    {
+      "_tag": "AccountWriteRechecked",
+      "at": "2026-10-27T11:00:00.000Z"
+    },
+    {
+      "_tag": "ReminderDue",
+      "stage": "1w",
+      "generation": 2
+    },
+    {
+      "_tag": "Churned",
+      "at": "2026-11-27T09:00:00.000Z"
+    }
+  ],
+  "replies": {
+    "NotStarted": {
+      "state": "not-started",
+      "next": ["profile"]
+    },
+    "NeedsProfile": {
+      "state": "in-progress",
+      "next": ["profile"]
+    },
+    "NeedsTerms": {
+      "state": "in-progress",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "next": ["profile", "terms"]
+    },
+    "ReadyToSubmit": {
+      "state": "in-progress",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "next": ["profile", "submit"]
+    },
+    "Finishing": {
+      "state": "finishing",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "next": ["submit"]
+    },
+    "Completed": {
+      "state": "completed",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "termsAcceptedAt": "2026-10-27T09:00:00.000Z",
+      "submittedAt": "2026-10-27T10:00:00.000Z",
+      "next": []
+    },
+    "Churned": {
+      "state": "churned",
+      "profile": {
+        "displayName": "Sam",
+        "countryCode": "MT"
+      },
+      "next": ["profile", "terms"]
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "outDir": ".tsc",
+    "rootDir": "."
+  },
+  "include": ["vitest.config.ts", "src/**/*.ts", "test/**/*.ts"],
+  "references": [
+    { "path": "../../tools/vitest-config" },
+    { "path": "../../packages/api" },
+    { "path": "../../packages/auth" },
+    { "path": "../../packages/db" },
+    { "path": "../../packages/mail" },
+    { "path": "../../packages/onboarding" }
+  ]
+}

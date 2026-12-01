@@ -1,0 +1,41 @@
+# https://lefthook.dev/configuration/
+# Requires lefthook >= 2.2.1 for git worktree fixes (#1529, #1580).
+assert_lefthook_installed: true
+rc: ./.lefthookrc
+glob_matcher: doublestar
+
+pre-commit:
+  # Sequential: formatting rewrites files in place, so it must not race the linter.
+  piped: true
+  jobs:
+    - name: lint
+      glob: "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"
+      exclude:
+        - "repos/**"
+      run: pnpm lint:write -- {staged_files}
+      stage_fixed: true
+    - name: fmt
+      exclude:
+        - "repos/**"
+      run: pnpm fmt:write -- {staged_files}
+      stage_fixed: true
+
+pre-push:
+  # CI runs no tests, so this is the test gate. Each pushed ref needs a receipt of `pnpm proof run local`, which ran
+  # `pnpm check` and the long suites on that commit or on a descendant of it pushed in the same push; only a commit
+  # that is already the tip of a ref on the destination remote ({1}) is exempt.
+  # `pnpm check` then runs again on the working tree, because a commit that changes only Markdown keeps its parent's
+  # receipt and its format still needs checking. Cheapest first: a missing receipt fails in a second
+  # (docs/guides/local-gate.md). A push that carries a tag, a production release, then runs the shared scenarios' full
+  # mode on local workerd, and a failure refuses the push; a push of branches alone skips it (local gate guide
+  # section 7).
+  piped: true
+  jobs:
+    - name: receipt
+      run: pnpm proof verify --pushed --remote {1}
+      use_stdin: true
+    - name: check
+      run: pnpm check
+    - name: full-scenarios-on-tag
+      run: pnpm proof scenarios-on-tag
+      use_stdin: true

@@ -1,0 +1,16 @@
+{
+  "extends": ["../../.oxlintrc.json"],
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["*", "!effect", "!effect/**", "!./**", "!../**", "!@pourover/auth/Identity"],
+            "message": "API contracts may only import Effect, relative modules and @pourover/auth/Identity."
+          }
+        ]
+      }
+    ]
+  }
+}

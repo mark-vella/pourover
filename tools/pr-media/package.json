@@ -1,0 +1,20 @@
+{
+  "name": "@pourover/pr-media",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:runtime",
+    "@effect/platform-node": "catalog:runtime",
+    "alchemy": "catalog:runtime",
+    "effect": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:development",
+    "@pourover/vitest-config": "workspace:*",
+    "@types/node": "catalog:development",
+    "vitest": "catalog:development"
+  }
+}

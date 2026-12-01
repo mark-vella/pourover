@@ -1,0 +1,148 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "cacheDir": ".turbo/cache",
+  "concurrency": "4",
+  "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "//#fmt": {
+      "inputs": ["$TURBO_DEFAULT$", "!repos/**"]
+    },
+    "//#lint": {
+      "cache": false
+    },
+    "//#citations": {
+      "cache": false
+    },
+    "//#knip": {
+      "inputs": ["$TURBO_DEFAULT$", "!repos/**"]
+    },
+    "//#typecheck": {
+      "cache": false
+    },
+    "auth:check": {
+      "dependsOn": ["transit"]
+    },
+    "test": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.base.json"]
+    },
+    "@pourover/oxlint-plugins#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/apps/backend/.oxlintrc.json",
+        "$TURBO_ROOT$/apps/infra/.oxlintrc.json",
+        "$TURBO_ROOT$/apps/www-app/.oxlintrc.json",
+        "$TURBO_ROOT$/apps/www-backoffice/.oxlintrc.json",
+        "$TURBO_ROOT$/packages/api/.oxlintrc.json",
+        "$TURBO_ROOT$/packages/auth/.oxlintrc.json",
+        "$TURBO_ROOT$/packages/db/.oxlintrc.json",
+        "$TURBO_ROOT$/packages/onboarding/.oxlintrc.json",
+        "$TURBO_ROOT$/**/.oxlintrc.json",
+        "$TURBO_ROOT$/**/.oxlintrc.jsonc",
+        "$TURBO_ROOT$/**/oxlint.config.ts",
+        "$TURBO_ROOT$/**/oxlint.config.mts",
+        "$TURBO_ROOT$/**/tsconfig*.json",
+        "!$TURBO_ROOT$/repos/**",
+        "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/node_modules/.pnpm/@oxlint+binding-*/node_modules/@oxlint/binding-*/*.node",
+        "$TURBO_ROOT$/node_modules/.pnpm/@tsrs+*/node_modules/@tsrs/*/tsrs",
+        "$TURBO_ROOT$/apps/*/src/**",
+        "$TURBO_ROOT$/packages/*/src/**",
+        "$TURBO_ROOT$/tools/*/src/**"
+      ]
+    },
+    "@pourover/citations#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/docs/**",
+        "$TURBO_ROOT$/AGENTS.md",
+        "$TURBO_ROOT$/.oxlintrc.json"
+      ]
+    },
+    "@pourover/proof#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/.agents/skills/**",
+        "$TURBO_ROOT$/.claude/skills/**",
+        "$TURBO_ROOT$/VISION.md",
+        "$TURBO_ROOT$/lefthook.yml",
+        "$TURBO_ROOT$/lefthook-local.yml"
+      ]
+    },
+    "@pourover/vitest-config#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/**/package.json",
+        "$TURBO_ROOT$/**/vitest.config.*",
+        "$TURBO_ROOT$/**/vite.config.*",
+        "!$TURBO_ROOT$/repos/**",
+        "!$TURBO_ROOT$/**/node_modules/**"
+      ]
+    },
+    "@pourover/suppressions#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "!$TURBO_ROOT$/repos/**",
+        "!$TURBO_ROOT$/tools/oxlint/anti-slop/**",
+        "!$TURBO_ROOT$/**/node_modules/**"
+      ]
+    },
+    "@pourover/vendored-repos#test": {
+      "cache": false
+    },
+    "proof:plan": {
+      "cache": false
+    },
+    "test:local": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "test:browser": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "test:deployed": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "plan": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "deploy": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "destroy": {
+      "cache": false,
+      "passThroughEnv": ["*"]
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    }
+  }
+}
