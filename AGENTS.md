@@ -155,14 +155,18 @@ Each app follows the guide's "Organizing an app"
   `src/worker.ts`) and `tsconfig.node.json` (`binding.ts`, `src/worker.ts` and
   the configs). Both emit declarations.
 
-No app imports Foldkit. Its pins in `pnpm-workspace.yaml`, `repos/foldkit`,
-`FOLDKIT.md` and the Domain patch's Foldkit adapter hunks ("Patched
-dependencies") remain until a later change removes them. Until then, upgrade the
-Foldkit canary in one change: every Foldkit pin in `pnpm-workspace.yaml` and the
-`repos/foldkit` subtree move to the same snapshot together.
-`minimumReleaseAgeExclude` lists `foldkit` and `@foldkit/*` by name, so a new
-canary needs no entry there. The patched Domain Foldkit adapter is built against
-that snapshot, so rerun its guard with the new one.
+No app imports Foldkit. `packages/ui/www` still lists `foldkit` as a
+devDependency: `packages/ui/www/test/Field.test.ts` holds the package's Field to
+the results of `foldkit/fieldValidation`. That comparison, the pins in
+`pnpm-workspace.yaml`, `repos/foldkit`, `FOLDKIT.md` and the Domain patch's
+Foldkit adapter hunks ("Patched dependencies") remain until a later change
+removes them. Until then, upgrade the Foldkit canary in one change: every
+Foldkit pin in `pnpm-workspace.yaml` and the `repos/foldkit` subtree move to the
+same snapshot together. `minimumReleaseAgeExclude` lists `foldkit` and
+`@foldkit/*` by name, so a new canary needs no entry there. The patched Domain
+Foldkit adapter is built against that snapshot, so rerun its guard with the new
+one, and rerun `pnpm --filter @pourover/ui-www test`, whose comparison reads the
+new snapshot.
 
 All backend Worker and Durable Object implementations live in `apps/backend`.
 This directory may contain multiple independently deployed Workers; do not

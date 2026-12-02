@@ -40,8 +40,10 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    the same snapshot together. `EFFECT_UI.md` follows the subtree; read the guide's diff in the pull and update
    `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure. Check:
    `pnpm --filter @pourover/www-app test` and `pnpm --filter @pourover/www-backoffice test`. No app imports
-   Foldkit, so a canary move rebuilds only the Domain patch's adapter hunks; read the canary paragraph under
-   "Effect UI web apps". Check: `pnpm --filter @pourover/vendored-repos exec vitest run test/domain-foldkit-patch.test.ts`.
+   Foldkit. A canary move rebuilds the Domain patch's adapter hunks and changes what `packages/ui/www`'s
+   `test/Field.test.ts` compares against, through that package's `foldkit` devDependency; read the canary paragraph
+   under "Effect UI web apps". Check: `pnpm --filter @pourover/vendored-repos exec vitest run
+   test/domain-foldkit-patch.test.ts` and `pnpm --filter @pourover/ui-www test`.
 
 6. **Read what the release changes.** For Alchemy, read its post under `repos/alchemy/website/src/content/docs/blog/`
    after step 3. Read "Contract evolution" for what a Domain release that changes the wire or the class names needs,
