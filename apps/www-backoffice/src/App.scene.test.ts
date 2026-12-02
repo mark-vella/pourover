@@ -232,7 +232,46 @@ describe("notices and problems", () => {
 
       s.given(withCreation(Creation.Created({ account })))
         .expect(holding(role("status"), "No email was sent to this address."))
+        .toExist()
+        .expect(holding(Locator.attr("aria-live", "polite"), "No email was sent to this address."))
         .toExist();
+    }),
+  );
+
+  it.effect("a refused creation is announced from the polite live region", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(withCreation(Creation.Rejected()))
+        .expect(Locator.attr("aria-live", "polite"))
+        .toHaveText("The account could not be created. Check the name and email.");
+    }),
+  );
+});
+
+describe("busy buttons", () => {
+  it.effect.each([
+    { name: "idle sign-in", model: signedOut(typedLogin), button: "Email me a sign-in link", busy: "false" },
+    {
+      name: "sending a link",
+      model: signedOut(UiStruct.evolve(typedLogin, { request: LoginRequest.Sending() })),
+      button: "Sending link\u2026",
+      busy: "true",
+    },
+    { name: "idle creation", model: signedIn(filled), button: "Create account", busy: "false" },
+    {
+      name: "creating",
+      model: withCreation(Creation.Creating({ email: "Ada@Example.test" })),
+      button: "Creating account\u2026",
+      busy: "true",
+    },
+  ] as const)("$name marks $button aria-busy=$busy", ({ model, button, busy }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model)
+        .expect(role("button", { name: button }))
+        .toHaveAttribute("aria-busy", busy);
     }),
   );
 });
