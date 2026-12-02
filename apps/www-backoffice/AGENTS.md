@@ -45,9 +45,11 @@ any code here. The www-app is still on Foldkit until its own port lands, so its
   one. A view writes no `style`, and the app mounts no kit popup while that
   policy holds.
 - **`BrowserRuntime.runMain` in `src/entry.ts`.** The entry launches the mount
-  Layer with `@effect/platform-browser`'s runner, so no new `Effect.run…` site
-  is needed (`pourover-effect-runtime/sanctioned-run-sites`). It provides only
-  the platform and the app's Service Layer; the component provides its own
-  Command Layers with `Component.provide`.
+  Layer with `@effect/platform-browser`'s runner, because `Effect.runFork` there
+  would be a new run site that `pourover-effect-runtime/sanctioned-run-sites`
+  refuses, and `runMain` logs a start-up failure's Cause
+  (`effect/src/Runtime.ts:293-297`). It provides only the platform and the app's
+  Service Layer; the component provides its own Command Layers with
+  `Component.provide`.
 - **DevTools on port 4775.** `vite.config.ts` gives `DevToolsVite.plugin` its
   own port, so the www-app's MCP server can run beside this one.
