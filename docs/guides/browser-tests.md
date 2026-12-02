@@ -52,9 +52,12 @@ the cases of that moment failed, at the Foldkit base as on Effect UI (measured
 on 2026-12-01 and 2026-12-02 by sampling the thread's state every 200 ms). On
 tmpfs the wait is gone: under a planted fsync load on `/home`, 4 of 4 runs from
 a temp folder passed and 6 of 6 from `apps/infra` failed. Where the OS temp
-folder is on disk, the wait can still happen. A host short of memory can also
-stall every workerd at once, while each waits to read its pages back from disk;
-one of 12 runs from a temp folder failed that way.
+folder is on disk, the wait can still happen. One of 12 runs from a temp folder
+still failed, with no fsync wait in any sample. In its 12 seconds of stall, at
+most four of the five workerd processes waited on a page at once, and two were
+idle in most samples. Memory read five minutes later showed 29 of 31 GB used and
+28 GB of swap. That memory pressure caused it is inferred: a page wait does not
+say whether the page came from swap or from a file.
 
 The pages carry no Effect UI DevTools: `DevToolsVite.plugin` does not apply
 while `VITEST` is set
