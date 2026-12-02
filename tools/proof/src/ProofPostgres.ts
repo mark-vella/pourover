@@ -460,7 +460,7 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
         // Uninterruptible: an interrupt that stops the Docker CLI mid-create lets the destroy look before the daemon
         // has made the container, which then stays (measured: 4 of 5 interrupts in the first 2.2 seconds). So an
         // interrupt waits for the deploy, and the finalizer then removes it. The deadline still ends a Docker call
-        // that never returns: timeoutOrElse races it in an interruptible fiber (effect/src/internal/effect.ts:1788).
+        // that never returns: timeoutOrElse races it in an interruptible fiber (effect/src/internal/effect.ts:1789).
         const output = yield* Effect.scoped(
           Effect.flatMap(Alchemist.plan({ stack, stage, operation: "deploy" }), Alchemist.apply),
         ).pipe(

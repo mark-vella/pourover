@@ -1607,39 +1607,39 @@ unchanged.
   Better Auth's `GET reset-password/:token`, which stays closed, because a token
   in a path reaches `url.path` in every span unredacted
   (`effect/src/http/internal/tracing.ts:27`): Effect redacts a path only for a
-  route that declares `redactedParams`, and no Pourover route does
-  (`effect/src/http/HttpMiddleware.ts:359`). The page's `Referrer-Policy` is
-  `strict-origin`, so no request it sends names its address, and its first
-  Command takes the token out of the tab's address and history entry; the
-  browser's history of visited addresses keeps the full link, which works until
-  it is used, a change request with the current password or a reset through
-  another live link ends it, or 30 minutes pass. The `hooks.before` in
-  `packages/auth/src/AuthOptions.ts` forces `revokeOtherSessions: true`, so a
-  change ends every other session and starts a new one, which counts as a fresh
-  sign-in for `DeleteAccount`; `revokeSessionsOnPasswordReset` ends every
-  session on a reset, which starts none. The same hook answers a reset request
-  for an account with no `credential` account, an employee's or a magic-link
-  sign-up's, as Better Auth answers an unknown address, and mails nothing,
-  because Better Auth's reset would create a password for it
-  (`better-auth/dist/utils/password.mjs:35-42` at 1.7.10); whether such accounts
-  may set one is the owner's open decision. A reset link lives 30 minutes
-  (`passwordResetLinkLifetime`). A reset through a live link and a change that
-  carries the right current password delete the user's other pending reset links
-  with one adapter `deleteMany` in that hook, before Better Auth writes
-  anything, so a failed delete refuses a change whole and leaves the password
-  and sessions as they were; a second request leaves the first valid until one
-  is used. The hook checks the current password with Better Auth's own account
-  read and `password.verify`, so a session cookie without the password ends no
-  link, and it answers 401 when it reads no session. Each of Better Auth's
-  grouped writes, a reset's, a change's and a sign-up's, is one transaction:
-  Alchemy's `Drizzle` layer gives the adapter none, so `authDatabase`
-  (`apps/backend/src/auth/authDatabase.ts`) builds it with `transaction: true`,
-  and a failed step undoes its group (measured on local Postgres through
-  node-postgres on a one-connection pool; inferred through Hyperdrive until the
-  owner's cloud session checks it). The hook's link delete commits before the
-  transaction, and a magic-link verify, the email verify and
-  `revokeUnprovenAccountAccess` stay outside one (authentication guide section
-  13). The redacting logger drops Better Auth's
+  route that declares `redactedParams`
+  (`effect/src/http/HttpMiddleware.ts:359`), and no Pourover route does. The
+  page's `Referrer-Policy` is `strict-origin`, so no request it sends names its
+  address, and its first Command takes the token out of the tab's address and
+  history entry; the browser's history of visited addresses keeps the full link,
+  which works until it is used, a change request with the current password or a
+  reset through another live link ends it, or 30 minutes pass. The
+  `hooks.before` in `packages/auth/src/AuthOptions.ts` forces
+  `revokeOtherSessions: true`, so a change ends every other session and starts a
+  new one, which counts as a fresh sign-in for `DeleteAccount`;
+  `revokeSessionsOnPasswordReset` ends every session on a reset, which starts
+  none. The same hook answers a reset request for an account with no
+  `credential` account, an employee's or a magic-link sign-up's, as Better Auth
+  answers an unknown address, and mails nothing, because Better Auth's reset
+  would create a password for it (`better-auth/dist/utils/password.mjs:35-42` at
+  1.7.10); whether such accounts may set one is the owner's open decision. A
+  reset link lives 30 minutes (`passwordResetLinkLifetime`). A reset through a
+  live link and a change that carries the right current password delete the
+  user's other pending reset links with one adapter `deleteMany` in that hook,
+  before Better Auth writes anything, so a failed delete refuses a change whole
+  and leaves the password and sessions as they were; a second request leaves the
+  first valid until one is used. The hook checks the current password with
+  Better Auth's own account read and `password.verify`, so a session cookie
+  without the password ends no link, and it answers 401 when it reads no
+  session. Each of Better Auth's grouped writes, a reset's, a change's and a
+  sign-up's, is one transaction: Alchemy's `Drizzle` layer gives the adapter
+  none, so `authDatabase` (`apps/backend/src/auth/authDatabase.ts`) builds it
+  with `transaction: true`, and a failed step undoes its group (measured on
+  local Postgres through node-postgres on a one-connection pool; inferred
+  through Hyperdrive until the owner's cloud session checks it). The hook's link
+  delete commits before the transaction, and a magic-link verify, the email
+  verify and `revokeUnprovenAccountAccess` stay outside one (authentication
+  guide section 13). The redacting logger drops Better Auth's
   `Reset Password: User not found`, so a request whose mail goes out logs alike
   for every address; a failed send logs a line, without the address, and only a
   held address has one to fail. `apps/backend/test/auth/password.test.ts` and
@@ -3983,21 +3983,23 @@ or report a test result.
   records what was taken, what was left off and why. Narrow an `any` from a
   foreign type before it reaches a typed binding; a suppression names the
   foreign type.
-- **Every Effect language service rule is on but four.** `anti-slop`'s own setup
+- **Every Effect language service rule is on but five.** `anti-slop`'s own setup
   turns every `@effect/tsgo` rule to `error` except
   `missing-pipeable-signature`. Here the `strict` preset's 100 rules, but for
   `unstable-api-usage`, and 51 named ones are on. 42 of the named ones were
   turned on on 2026-11-15: 17 had no finding, and 25 had 1,972 findings, all
-  cleared (`tools/oxlint/anti-slop/UPSTREAM.md:89-91`). Three outside the preset
+  cleared (`tools/oxlint/anti-slop/UPSTREAM.md:89-91`). Four outside the preset
   stay off. `api-stability-leak` reports every exported type that names an
   `effect/unstable/*` API, which the HTTP API, RPC and platform layers here all
   do, 1,262 findings on 2026-11-15; it stays off by the owner's decision.
   `missing-pipeable-signature` stays off, as in the fork. `prefer-barrel-import`
-  is the opposite of namespace imports. `unstable-api-usage`, which the preset
-  holds, stays off in oxlint ("Lint warnings fail" below).
-  `apps/infra/.oxlintrc.json` turns `async-function` off for `test/browser/**`,
-  because Playwright's test, fixture and page callbacks are async functions by
-  its API. The rules ask for these forms:
+  is the opposite of namespace imports. `prefer-schema-over-json` is deprecated
+  for `global-json` and `global-json-in-effect`
+  (`node_modules/@effect/tsgo/README.md`, the rule table), which are on.
+  `unstable-api-usage`, which the preset holds, stays off in oxlint ("Lint
+  warnings fail" below). `apps/infra/.oxlintrc.json` turns `async-function` off
+  for `test/browser/**`, because Playwright's test, fixture and page callbacks
+  are async functions by its API. The rules ask for these forms:
   - Effect's `Array` and `String` functions instead of native array and string
     methods (`prefer-effect-array`, `prefer-effect-string`), data-first, as
     `Array.map(xs, f)`, and a chain as

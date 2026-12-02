@@ -117,7 +117,7 @@ export type DestroyerService = {
    * Turns PlanetScale's protection of the database `deletion` confirmed back on: `"on"`, `"gone"` once it is deleted,
    * or `"none"` when the deletion names no database. PlanetScale that has not answered by `deadline` is
    * `ProtectionUnconfirmed`: the call is interrupted, even when this runs where interruption is masked, because the
-   * deadline races it in a fiber of its own (`repos/effect/packages/effect/src/internal/effect.ts:1788`, `:3936-3955`).
+   * deadline races it in a fiber of its own (`repos/effect/packages/effect/src/internal/effect.ts:1789`, `:3936-3955`).
    */
   readonly protectDatabase: (input: {
     readonly deletion: Deletion<ProductionScope>;

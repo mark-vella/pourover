@@ -124,7 +124,9 @@ it, `sql-tagged-row-type-to-sql-schema`, turned on at `error` in the root
 `.oxlintrc.json` the same day with no finding. `missed-pipeable-opportunity` no
 longer reports a call whose assertion signature narrows its argument, such as
 `assert(Exit.isFailure(exit))`, so the 24 directives that suppressed it there
-went.
+went. At this version the schema names 155 rules and five are off: the three
+above, `unstable-api-usage`, and `prefer-schema-over-json`, which upstream
+deprecates for `global-json` and `global-json-in-effect`, both on here.
 
 Each of the 25 rules turned on on 2026-11-15 raised these findings in one
 `pnpm lint` run with it set to `error` that day: `prefer-effect-array` 798,

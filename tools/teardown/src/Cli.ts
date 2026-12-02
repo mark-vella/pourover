@@ -83,7 +83,7 @@ const teardownCommand = <E, W>(options: DeletingOptions<E, W>) => {
   );
 };
 
-// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1925-1940, :2223-2229).
+// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1925-1940, :2231-2237).
 // Alchemy's plan and apply lines go through Console.log too (`alchemy/src/Cli/Present.ts:15-35`), so standard output
 // carries only the command's own report.
 const logToStderr = (current: Console.Console): Console.Console =>
