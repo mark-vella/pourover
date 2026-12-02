@@ -1,0 +1,140 @@
+import * as Array from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as String from "effect/String";
+
+import * as InMemory from "@alchemy.run/domain/InMemory";
+import * as BrowserHost from "@effect/ui/html/BrowserHost";
+import * as Html from "@effect/ui/html/Html";
+import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
+import * as Router from "@effect/ui/Router";
+import * as TestHost from "@effect/ui/testing/TestHost";
+import * as UiSchema from "@effect/ui/UiSchema";
+import { expect, it, vi } from "@effect/vitest";
+
+import { ApplicationRoute, LoggedInRoute } from "../../routes.ts";
+import { Onboarding } from "../../service/Onboarding.ts";
+import { clientOnInMemory, sam, signedInAsSam, signedInAt } from "../../testing/hostedOnboarding.ts";
+import { OnboardingPage } from "./OnboardingPage.ts";
+
+const { label, role } = HtmlLocator;
+
+const atOnboarding = LoggedInRoute.Onboarding();
+
+const atAccount = LoggedInRoute.Account();
+
+/** The real onboarding model on a platform of its own, built for each test. */
+const hosted = Layer.unwrap(
+  Effect.sync(() =>
+    Layer.effect(Onboarding, Onboarding.make).pipe(
+      Layer.provideMerge(clientOnInMemory(signedInAsSam, InMemory.make({ now: () => signedInAt + 60_000 }))),
+    ),
+  ),
+);
+
+const atOnboardingRouter = Router.memory({ routes: ApplicationRoute, url: ApplicationRoute.print(atOnboarding) });
+
+const ShellMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: LoggedInRoute }, LeftOnboarding: {} });
+
+/** The logged-in shell's part this test needs: the page kept alive and written only on the onboarding route. */
+const Shell = Html.component({
+  name: "Shell",
+  props: Schema.Struct({ route: LoggedInRoute }),
+  model: LoggedInRoute,
+  message: ShellMessage,
+  restore: false,
+}).make({
+  init: ($) => $.props.route,
+  update: ($, message) =>
+    ShellMessage.match(message, {
+      ChangedRoute: ({ route }) => route,
+      LeftOnboarding: () => $.model,
+    }),
+  view: (h, route) =>
+    h.div.children(
+      ApplicationRoute.guards.Onboarding(route)
+        ? h.keepAlive((s) =>
+            OnboardingPage(s, {
+              props: { initialRoute: route, userId: sam },
+              onEmit: {
+                LostSession: () => ShellMessage.LeftOnboarding(),
+                DeletedAccount: () => ShellMessage.LeftOnboarding(),
+              },
+            }),
+          )
+        : h.p.children("Account page"),
+    ),
+  subscriptions: ({ model }) => [
+    Router.subscription(LoggedInRoute, model, (route) => ShellMessage.ChangedRoute({ route })),
+  ],
+});
+
+const shows = (container: Element, text: string) =>
+  Effect.promise(() => vi.waitFor(() => expect(container.textContent).toContain(text)));
+
+it.layer(Layer.mergeAll(hosted, atOnboardingRouter, TestHost.layer()), { buildPerTest: true })(
+  "onboarding page over the real onboarding model, in a Play",
+  (test) => {
+    test.effect("starts the workflow, saves a profile, and the watch moves the page to the terms", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+
+        yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
+        yield* play.type(label("Display name"), "Sam");
+        yield* play.change(label("Country"), "MT");
+        yield* play.submit(role("form"));
+        yield* play.expect(role("heading", { name: "Accept the terms" })).toExist();
+        yield* play.expect(role("button", { name: "I accept the terms" })).toHaveAttribute("aria-disabled", false);
+      }),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(hosted, atOnboardingRouter), { buildPerTest: true, excludeTestServices: true })(
+  "onboarding page over the real onboarding model, in the browser host",
+  (test) => {
+    test.effect("returning to the page commits no screen from before it left: loading shows first", () =>
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const element = document.createElement("div");
+            document.body.append(element);
+
+            return element;
+          }),
+          (element) => Effect.sync(() => element.remove()),
+        );
+
+        yield* BrowserHost.mountEffect(Shell, { route: atOnboarding }, container);
+        yield* shows(container, "Tell us about you");
+
+        const router = yield* Router.Router;
+
+        yield* router.push(atAccount);
+        yield* shows(container, "Account page");
+
+        // Every microtask checkpoint after a DOM change, which comes before any paint, records what the page shows.
+        const seen: globalThis.Array<string> = [];
+        const observer = new MutationObserver(() => seen.push(container.textContent));
+
+        observer.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
+        yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()));
+
+        yield* router.push(atOnboarding);
+        yield* shows(container, "Tell us about you");
+
+        const shownOnReturn = Array.map(seen, (text) =>
+          String.includes("Tell us about you")(text)
+            ? "profile"
+            : String.includes("Loading your onboarding...")(text)
+              ? "loading"
+              : "other",
+        );
+
+        expect(Array.dedupeAdjacent(shownOnReturn)).toStrictEqual(["loading", "profile"]);
+      }).pipe(Effect.scoped),
+    );
+  },
+);
