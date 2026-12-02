@@ -12,6 +12,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Invalid, NotValidated, Valid, Validating } from "@pourover/ui-www/Field";
 
 import { redactPassword } from "../../domain/Password.ts";
+import { LoginPage } from "./LoginPage.ts";
 import { LoginPageModel, Submission, initModel } from "./model.ts";
 
 const marker = "marker-c2-preserved-password";
@@ -41,30 +42,28 @@ const forms = {
 };
 
 describe("login model in records", () => {
-  it.effect(
-    "the recorded page carries no password and does not decode back, so no record restores a page, held or not",
-    () =>
-      Effect.gen(function* () {
-        const recorded = yield* Effect.forEach(
-          Record.toEntries(forms),
-          ([state, form]) =>
-            Effect.gen(function* () {
-              const payload = yield* record(form);
-              const restored = yield* Effect.exit(restore(payload));
+  it.effect("the message log's record of the page carries no password and does not decode back, held or not", () =>
+    Effect.gen(function* () {
+      const recorded = yield* Effect.forEach(
+        Record.toEntries(forms),
+        ([state, form]) =>
+          Effect.gen(function* () {
+            const payload = yield* record(form);
+            const restored = yield* Effect.exit(restore(payload));
 
-              return { state, carriesPassword: String.includes(marker)(payload), restores: Exit.isSuccess(restored) };
-            }),
-          { concurrency: 1 },
-        );
+            return { state, carriesPassword: String.includes(marker)(payload), restores: Exit.isSuccess(restored) };
+          }),
+        { concurrency: 1 },
+      );
 
-        expect(recorded).toStrictEqual([
-          { state: "notValidated", carriesPassword: false, restores: false },
-          { state: "validating", carriesPassword: false, restores: false },
-          { state: "valid", carriesPassword: false, restores: false },
-          { state: "invalid", carriesPassword: false, restores: false },
-          { state: "held", carriesPassword: false, restores: false },
-        ]);
-      }),
+      expect(recorded).toStrictEqual([
+        { state: "notValidated", carriesPassword: false, restores: false },
+        { state: "validating", carriesPassword: false, restores: false },
+        { state: "valid", carriesPassword: false, restores: false },
+        { state: "invalid", carriesPassword: false, restores: false },
+        { state: "held", carriesPassword: false, restores: false },
+      ]);
+    }),
   );
 
   it.effect("the recorded page keeps every field, with the password's value as a placeholder", () =>
@@ -84,4 +83,10 @@ describe("login model in records", () => {
       });
     }),
   );
+});
+
+describe("login page in history", () => {
+  it("saves nothing of the page to history, so no restore brings back a held sign-in or a typed password", () => {
+    expect(LoginPage.definition.restore).toBe(false);
+  });
 });

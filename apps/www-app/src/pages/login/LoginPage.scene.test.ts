@@ -1,11 +1,15 @@
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { describe, expect } from "vitest";
 
 import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
 import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
 import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
 import * as Router from "@effect/ui/Router";
 import * as Locator from "@effect/ui/testing/Locator";
+import * as TestHost from "@effect/ui/testing/TestHost";
 import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
@@ -13,9 +17,10 @@ import { Valid } from "@pourover/ui-www/Field";
 
 import { redactPassword } from "../../domain/Password.ts";
 import { redactResetToken } from "../../domain/ResetToken.ts";
-import { LoginPageRoute } from "../../routes.ts";
+import { ApplicationRoute, LoginPageRoute } from "../../routes.ts";
+import { AuthSession, InvalidCredentials, PasswordRejected } from "../../service/AuthSession.ts";
 import { EmailField, PasswordField, RequestPasswordReset, ResetPassword, SendMagicLink, SignIn } from "./command.ts";
-import { LoginPageNoDeps } from "./LoginPage.ts";
+import { LoginPage, LoginPageNoDeps } from "./LoginPage.ts";
 import { LoginPageMessage } from "./message.ts";
 import { AuthProblem, initModel } from "./model.ts";
 
@@ -229,5 +234,65 @@ describe("password reset", () => {
         .expect(role("button", { name: "Set new password" }))
         .toHaveAttribute(ariaDisabled, false);
     }),
+  );
+});
+
+/** The whole page with its Commands, on Effect UI's test host, which runs a focus as a browser would. */
+const onTestHost =
+  (route: LoginPageRoute, session: Partial<typeof AuthSession.Service>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(
+      Layer.build(
+        Layer.mergeAll(
+          Layer.mock(AuthSession, session),
+          Router.memory({ routes: ApplicationRoute, url: ApplicationRoute.print(route) }),
+        ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
+      (context) => Effect.provideContext(effect, context),
+    );
+
+const atResetLink = LoginPageRoute.ResetPassword({ search: { token: [redactResetToken("t0ken")] } });
+
+describe("the login page's fields on the test host", () => {
+  it.effect("focuses the Email field after a refused sign-in", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(LoginPage, { initialRoute: LoginPageRoute.Login() });
+
+      yield* play.type(label("Email"), "sam@example.com");
+      yield* play.type(label("Password"), "correct horse");
+      yield* play.click(signInButton);
+      yield* play.expect(role("alert")).toHaveText("Invalid email or password");
+      yield* play.expect(label("Email")).toBeFocused();
+    }).pipe(onTestHost(LoginPageRoute.Login(), { signIn: () => Effect.fail(InvalidCredentials.make({})) })),
+  );
+
+  it.effect("focuses the New password field after the auth Worker refuses the new password", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(LoginPage, { initialRoute: atResetLink });
+
+      yield* play.type(label("New password"), "a fresh password");
+      yield* play.click(role("button", { name: "Set new password" }));
+      yield* play.expect(role("alert")).toExist();
+      yield* play.expect(label("New password")).toBeFocused();
+    }).pipe(onTestHost(atResetLink, { resetPassword: () => Effect.fail(PasswordRejected.make({})) })),
+  );
+
+  it.effect("sends what is typed in each sign-up field to that field of the Model", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(LoginPage, { initialRoute: LoginPageRoute.Login() });
+
+      yield* play.click(role("button", { name: "Create an account" }));
+      yield* play.type(label("Name"), "Sam");
+      yield* play.type(label("Email"), "sam@example.com");
+      yield* play.type(label("Password"), "correct horse");
+
+      const model = play.root.model();
+
+      expect({
+        name: model?.name.value,
+        email: model?.email.value,
+        password: model === undefined ? undefined : Redacted.value(model.password.value),
+      }).toStrictEqual({ name: "Sam", email: "sam@example.com", password: "correct horse" });
+    }).pipe(onTestHost(LoginPageRoute.Login(), {})),
   );
 });
