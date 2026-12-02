@@ -14,9 +14,8 @@ engineStrict: true
 overrides:
   "@effect/platform-node@4.1.7>@effect/platform-node-shared": 4.1.7
 
-# Alchemy, Effect and Foldkit are intentionally ignored so we can adopt the latest versions, Foldkit's canaries
-# (foldkit/foldkit#1655) included. `@distilled.cloud/*` is published by alchemy-run and pinned exactly by
-# `@alchemy.run/*`, so it moves with Alchemy.
+# Alchemy and Effect are intentionally ignored so we can adopt the latest versions. `@distilled.cloud/*` is
+# published by alchemy-run and pinned exactly by `@alchemy.run/*`, so it moves with Alchemy.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   - effect
@@ -24,8 +23,6 @@ minimumReleaseAgeExclude:
   - alchemy
   - "@alchemy.run/*"
   - "@distilled.cloud/*"
-  - foldkit
-  - "@foldkit/*"
 
 catalogs:
   runtime:
@@ -41,14 +38,13 @@ catalogs:
     "@alchemy.run/planetscale": 2.0.0-beta.87
     "@alchemy.run/sql": 2.0.0-beta.87
     "@effect/platform-browser": 4.1.7
-    # Effect UI, the successor of Foldkit, is not on npm: these are pkg.pr.new snapshots of the archived Effect-TS/ui
+    # Effect UI is not on npm: these are pkg.pr.new snapshots of the archived Effect-TS/ui
     # at its last commit, 9a74c8278e18 (repos/effect-ui), with @effect/ui-kit and @effect/ui-devtools in the
     # development catalog. Move all three to effect/ui with the first Effect release that ships it.
     "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
     "@effect/platform-node": 4.1.7
     "@effect/sql-pg": 4.1.7
     "@effect/sql-sqlite-do": 4.1.7
-    "@foldkit/ui": 0.170.0-canary.54f8bcd443b4
     "@better-auth/drizzle-adapter": 1.7.10
     "@distilled.cloud/cloudflare": 1.0.0-rc.20
     "@distilled.cloud/planetscale": 1.0.0-rc.20
@@ -58,7 +54,6 @@ catalogs:
     # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
     drizzle-orm: 1.0.0-rc.5-ab785fc
     effect: 4.1.7
-    foldkit: 0.170.0-canary.54f8bcd443b4
     jose: 6.2.12
     pg: 8.23.1
     # better-auth's plugin types reference zod; @pourover/auth names them in its emitted declarations.
@@ -71,10 +66,6 @@ catalogs:
     # Effect UI's devtools and their peer, the kit; see @effect/ui in the runtime catalog.
     "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82
     "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82
-    "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
-    "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
-    "@foldkit/oxlint-plugin": 0.15.4-canary.54f8bcd443b4
-    "@foldkit/vite-plugin": 0.29.0-canary.54f8bcd443b4
     "@oxlint/plugins": 1.94.0
     "@playwright/test": 1.64.1
     "@tailwindcss/vite": 4.3.3
