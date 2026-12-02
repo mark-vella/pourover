@@ -15,12 +15,13 @@ import * as TestHost from "@effect/ui/testing/TestHost";
 import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
+import { ReauthenticationRequired } from "@pourover/onboarding/Client/ReauthenticationRequired.rejection";
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { UserId } from "@pourover/onboarding/UserId";
 
 import { redactPassword } from "../../domain/Password.ts";
 import { ApplicationRoute, LoggedInRoute, stopRemindersSearch } from "../../routes.ts";
-import { AuthSession, AuthenticationUnavailable } from "../../service/AuthSession.ts";
+import { AuthSession, AuthenticationUnavailable, InvalidCredentials } from "../../service/AuthSession.ts";
 import { Onboarding } from "../../service/Onboarding.ts";
 import { AccountPage, AccountPageNoDeps } from "./AccountPage.ts";
 import {
@@ -1054,5 +1055,49 @@ describe("the account page on the test host", () => {
         expect(reads.count).toBe(1);
       }).pipe(onTestHost(expiredLink, { signedInEmail }));
     },
+  );
+
+  it.effect("coming back to /account while the read of who is signed in runs does not read again", () => {
+    const { reads, signedInEmail } = countedReads(() => Effect.never);
+
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AccountPage, { userId, initialRoute: atAccount });
+
+      yield* play.expect(Locator.text("Loading your account details...")).toExist();
+
+      const navigation = yield* Router.Router;
+
+      yield* Effect.forEach(
+        [LoggedInRoute.Onboarding(), atAccount],
+        (route) => Effect.andThen(navigation.push(route), TestHost.settle),
+        { concurrency: 1 },
+      );
+
+      yield* play.expect(Locator.text("Loading your account details...")).toExist();
+
+      expect(reads.count).toBe(1);
+    }).pipe(onTestHost(atAccount, { signedInEmail }));
+  });
+
+  it.effect("a refused password returns focus to the password field", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AccountPage, { userId, initialRoute: atAccount });
+
+      yield* play.type(confirmation, "sam@example.com");
+      yield* play.click(deleteButton);
+      yield* play.expect(confirmHeading).toExist();
+      yield* play.type(passwordField, "wrong horse");
+      yield* play.click(confirmWithPassword);
+      yield* play
+        .expect(holding(role("alert"), "That password is not right. If you have no password, use the email link."))
+        .toExist();
+      yield* play.expect(passwordField).toBeFocused();
+    }).pipe(
+      onTestHost(
+        atAccount,
+        { signedInEmail: samSignedIn, signIn: () => Effect.fail(InvalidCredentials.make({})) },
+        { deleteAccount: () => Effect.fail(ReauthenticationRequired.make({})) },
+      ),
+    ),
   );
 });
