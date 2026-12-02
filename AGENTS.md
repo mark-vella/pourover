@@ -160,8 +160,8 @@ Each app copies the layout of that commit's workspace example,
   API takes the app origin, `layerAt(origin)`, and builds absolute URLs. An
   origin prefix on the shared `HttpClient` breaks the RPC protocol's own path
   prefix, because `HttpClient.mapRequest` runs after the client's existing
-  preprocess (`effect/src/http/HttpClient.ts:825`,
-  `effect/src/rpc/RpcClient.ts:1200`; measured as `RpcClientError` on every
+  preprocess (`effect/src/http/HttpClient.ts:837`,
+  `effect/src/rpc/RpcClient.ts:1232`; measured as `RpcClientError` on every
   onboarding call).
 - Each app has two TypeScript projects: `tsconfig.app.json` (DOM, `src/**` but
   `src/worker.ts`) and `tsconfig.node.json` (`binding.ts`, `src/worker.ts` and
@@ -397,7 +397,7 @@ reads its model already declares, so a domain's endpoints need no
   `static readonly make` in the class body instead, whose returned object ends
   with `satisfies <Alias>`. The option's type,
   `(...args: Args) => Effect<Shape, E, R>`, fixes `Args` and `R` once
-  (`repos/effect/packages/effect/src/Context.ts:217-232`), so a generic function
+  (`repos/effect/packages/effect/src/Context.ts:218-233`), so a generic function
   loses its type parameters there and the class has no `make` (TS2339). A
   variant layer keeps a descriptive name, such as `layerAt`, `layerOf` or
   `layerWith`, and builds on `this.make`. A `Context.Service` has no separate
@@ -873,7 +873,7 @@ page shows with no command sent. The recheck fires later and records nothing in
 Failures:
 
 - The RPC server answers 200 for every command and read outcome, and carries the
-  result in the encoded `Exit` (`effect/src/rpc/RpcServer.ts:1399-1430` sets no
+  result in the encoded `Exit` (`effect/src/rpc/RpcServer.ts:1398-1429` sets no
   status). Those status codes carry no meaning; clients match tags. The
   exceptions are the gateway's own 503 below, its empty 426 for a `GET` without
   `Upgrade: websocket`, and a live read's upgrade, which answers 400 or 501
@@ -886,12 +886,12 @@ Failures:
   defect, not a typed error (inferred; no test fails the storage).
 - A gateway that cannot reach the Onboarding Worker answers an empty 503, which
   the client sees as `RpcClientError`. The HTTP protocol ignores the status and
-  fails an empty answer (`effect/src/rpc/RpcClient.ts:1116`, `:1157-1167`).
+  fails an empty answer (`effect/src/rpc/RpcClient.ts:1148`, `:1189-1199`).
 - A command or one-off read with no complete answer within 20 seconds fails with
   `OnboardingUnavailable`, as a lost reply does, so the page keeps the intent
   and its command id (`CALL_DEADLINE` in
   `apps/www-app/src/service/Onboarding.ts`, `Effect.timeoutOrElse` at
-  `effect/src/Effect.ts:4862`, which interrupts the call). The www-app's
+  `effect/src/Effect.ts:5054`, which interrupts the call). The www-app's
   `AuthSession` bounds each of its calls the same way, reading the response body
   included, and fails with `AuthenticationUnavailable`. The watch has no
   deadline: a silent open socket stays open
@@ -1292,7 +1292,7 @@ unchanged.
   (`@alchemy.run/cloudflare/src/Fetcher.ts:144-162`), but it wraps the answer in
   `HttpServerResponse.fromWeb` (`:171`), which strips every `Set-Cookie` and
   re-serialises it through `Cookies.fromSetCookie`
-  (`effect/src/http/HttpServerResponse.ts:1520-1529`). Its `HttpClientRequest`
+  (`effect/src/http/HttpServerResponse.ts:1542-1551`). Its `HttpClientRequest`
   path also rebuilds the request (`Fetcher.ts:120-127`). Only the raw `fetch`
   returns Better Auth's `Response` byte for byte (inferred from source, not
   measured).
@@ -1604,7 +1604,9 @@ unchanged.
   section 13). The mail links to the www-app's `/reset-password?token=…`, not to
   Better Auth's `GET reset-password/:token`, which stays closed, because a token
   in a path reaches `url.path` in every span unredacted
-  (`effect/src/http/internal/tracing.ts:24`). The page's `Referrer-Policy` is
+  (`effect/src/http/internal/tracing.ts:27`): Effect redacts a path only for a
+  route that declares `redactedParams`, and no Pourover route does
+  (`effect/src/http/HttpMiddleware.ts:359`). The page's `Referrer-Policy` is
   `strict-origin`, so no request it sends names its address, and its first
   Command takes the token out of the tab's address and history entry; the
   browser's history of visited addresses keeps the full link, which works until
@@ -2385,7 +2387,7 @@ decisions shape the next changes:
   404, `transport`, exit 4. An older Onboarding Worker behind a current ingress
   routes the paths to `ClientOnboardingApi`, which answers the JSON preview with
   415 (`transport`) and an NDJSON deletion with an `Unknown request tag` defect
-  (`effect/src/rpc/RpcServer.ts:992-998`), so the CLI reports
+  (`effect/src/rpc/RpcServer.ts:991-997`), so the CLI reports
   `Unconfirmed (defect)`, exit 4 (traced, not measured). Either way nothing is
   recorded, and only deploying the current release lets a rerun succeed. Proven
   in `DeleteAccount.story.test.ts`, `clientMaintenanceReceiver.test.ts`, the
@@ -2778,21 +2780,21 @@ decisions shape the next changes:
   points, not UTF-16 units, so an emoji counts once. Not graphemes either: a
   joined emoji or a combining mark counts per code point, because Effect Schema
   has no grapheme check at the pin (`isMaxCodePoints`,
-  `effect/src/Schema.ts:8751-8766`) and a grapheme count would not bound the
+  `effect/src/Schema.ts:8700-8715`) and a grapheme count would not bound the
   body. A longer name fails the RPC payload decode, so the server answers a
   defect before `Session` or `decide` runs
-  (`effect/src/rpc/RpcServer.ts:1003-1020`). Only a client built before the
-  limit can send one; its call dies (`effect/src/rpc/RpcClient.ts:783-790`,
+  (`effect/src/rpc/RpcServer.ts:1002-1019`). Only a client built before the
+  limit can send one; its call dies (`effect/src/rpc/RpcClient.ts:790-797`,
   inferred for the www-app). `withRequestBounds`
   (`apps/backend/src/onboarding/RequestBounds.ts`) wraps
   `ClientOnboardingApi.fetch` in `onboarding/worker.ts`, because the RPC server
-  reads the whole body (`RpcServer.ts:1327-1329`). Since Effect 4.1 a Web
+  reads the whole body (`RpcServer.ts:1326-1328`). Since Effect 4.1 a Web
   request's `text` honours `MaxBodySize` when it is set
   (`effect/src/http/HttpServerRequest.ts:601-603`, `:661-686`), but it is unset
   by default (`effect/src/http/HttpIncomingMessage.ts:142-145`) and the
   Onboarding Worker sets none. A `POST` without `application/x-ndjson`, the type
   `Domain.protocolHttp` sends (`@alchemy.run/domain/src/Api.ts:1279-1282`,
-  `effect/src/rpc/RpcSerialization.ts:165`), gets an empty 415. One whose body
+  `effect/src/rpc/RpcSerialization.ts:171`), gets an empty 415. One whose body
   passes 2048 bytes gets 413, read no further than the chunk that passes it, and
   one with an empty or missing body gets 400: Effect 4.1 reads a missing body as
   an empty stream, so the two answer alike
@@ -2828,7 +2830,7 @@ decisions shape the next changes:
   a Domain Api has no Api-level middleware (`ApiClass`,
   `@alchemy.run/domain/src/Api.ts:367-439`); each command and read declares its
   own (`Command.ts:261-265`). Effect's RPC server wraps each middleware around
-  the previous ones in insertion order (`effect/src/rpc/RpcServer.ts:621-624`),
+  the previous ones in insertion order (`effect/src/rpc/RpcServer.ts:620-623`),
   so a later entry in a command's `middleware: [...]` runs first, against
   `Middleware.ts:5-7`, which says the first runs first (inferred from the same
   source). The maintenance commands therefore declare `MaintenanceCommandId`
@@ -3020,7 +3022,7 @@ Object and its Worker, with or without gradual deployments
   `ClientOnboardingApi`, and the page reads the `ClientProgress` View instead. A
   www-app tab from before it names reads the new server does not serve: a
   one-off read gets the RPC server's `Unknown request tag` defect
-  (`effect/src/rpc/RpcServer.ts:992-998`), and a watch's upgrade gets 400
+  (`effect/src/rpc/RpcServer.ts:991-997`), and a watch's upgrade gets 400
   `Unknown live read` (`@alchemy.run/domain/src/Api.ts:846`; both inferred, not
   measured). A new client finds no View on an older server. So the Workers and
   the www-app deploy from one head again, and an open tab must reload.
@@ -3088,7 +3090,7 @@ Object and its Worker, with or without gradual deployments
   without a generation, including a `Churned` state's nested `resume`, and no
   running Worker writes one; keep both fixture sets in the test until then. The
   test also shows that a client built before `churned` cannot decode it, so its
-  call dies (`effect/src/rpc/RpcClient.ts:783-790`). `churned` skipped the
+  call dies (`effect/src/rpc/RpcClient.ts:790-797`). `churned` skipped the
   expand step because no client app existed before it; the www-app was built
   with it. Every stage now deploys the www-app, and an open tab keeps the bundle
   it loaded, so a new `ProgressState` value needs the expand step. Reminder mail
@@ -3145,7 +3147,7 @@ Object and its Worker, with or without gradual deployments
   stage without `DeleteAccount`'s freshness rejection,
   `ReauthenticationRequired`, and a www-app that decodes it. Without the
   rejection an old session can delete the account, and a www-app built before
-  the tag gets a defect for it (`effect/src/rpc/RpcClient.ts:783-790`). The
+  the tag gets a defect for it (`effect/src/rpc/RpcClient.ts:790-797`). The
   stack deploys from its head, so the release that first serves `DeleteAccount`
   carries `ReauthenticationRequired` and its www-app reader too. The release
   after it is the churn expiry writer: `Reminders` armed `expire:<g>` from each
@@ -3232,7 +3234,7 @@ Object and its Worker, with or without gradual deployments
 - **`DeleteAuthUser` ships on the auth Worker before any caller.** The callee
   deploys first, as "Readers deploy before writers" orders. An Onboarding Worker
   that calls it before its auth Worker serves it gets the RPC server's
-  `Unknown request tag` defect (`effect/src/rpc/RpcServer.ts:992-998`), so the
+  `Unknown request tag` defect (`effect/src/rpc/RpcServer.ts:991-997`), so the
   delivery dies and the policy redelivers it after the switch (inferred).
 - **Password change and reset ship in one deploy.** The auth Worker opens the
   three routes and the www-app starts calling them in the same release. Every
@@ -3968,11 +3970,11 @@ or report a test result.
     `Array.map(xs, f)`, and a chain as
     `Function.pipe(xs, Array.filter(p), Array.map(f))`. `String`'s functions are
     curried, as `String.includes(token)(text)`
-    (`repos/effect/packages/effect/src/String.ts:494`). A lookup returns an
+    (`repos/effect/packages/effect/src/String.ts:532`). A lookup returns an
     `Option`: `Array.findFirst` and `Array.findFirstIndex`
     (`repos/effect/packages/effect/src/Array.ts:1724-1809`), and
     `String.indexOf`, `String.lastIndexOf`, `String.match` and `String.charAt`
-    (`repos/effect/packages/effect/src/String.ts:615-727`).
+    (`repos/effect/packages/effect/src/String.ts:653-765`).
   - `effect/Function` as a namespace import too,
     `import * as Function from "effect/Function"` (`prefer-namespace-import`).
   - A service key that is its module's path under the workspace's package name,
@@ -3982,8 +3984,8 @@ or report a test result.
   - JSON through Schema:
     `Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))` and its decode,
     with `{ space: 2 }` for indented output (`fromJsonString`,
-    `repos/effect/packages/effect/src/Schema.ts:9918-9927`).
-    `Schema.UnknownFromJsonString` is `@internal` (`:9928-9929`); do not use it.
+    `repos/effect/packages/effect/src/Schema.ts:9832-9841`).
+    `Schema.UnknownFromJsonString` is `@internal` (`:9842-9843`); do not use it.
   - `DateTime` for time; a fixed `Date` that a foreign interface needs is
     `DateTime.toDate(DateTime.makeUnsafe(…))`. A random id is the `SecureRandom`
     service's `uuidV4()` (`effect/crypto/SecureRandom`), which Alchemy's Worker
@@ -4546,7 +4548,7 @@ is missing.
   `tools/oxlint/pourover/` import `node:path` under an
   `effecttsgo/node-builtin-import` suppression, as `effect-tests.ts:7-8` does,
   and `import-boundaries.ts` also imports `node:url`, because oxlint calls a
-  rule's visitors synchronously and Effect 4.1.4 exposes its POSIX `Path`, file
+  rule's visitors synchronously and Effect 4.1.7 exposes its POSIX `Path`, file
   URL conversion included, only through `Path.layer` (`effect/src/Path.ts:931`),
   which needs an Effect runtime.
 - Read environment variables through Effect `Config`, never `process.env`.
@@ -4566,7 +4568,7 @@ is missing.
   also rejects native `Uint8Array` construction, constructor references, and
   `from`/`of` operations. Preserve existing buffers through Effect HTTP
   body/stream helpers and use Effect encoding or Schema codecs for encoded
-  bytes. Effect 4.1.4 has no general `effect/Uint8Array` module; do not invent
+  bytes. Effect 4.1.7 has no general `effect/Uint8Array` module; do not invent
   that import. Byte type annotations remain valid. Where an Effect import
   shadows a native type, write `globalThis.Array<T>`.
   `pourover-effect-globals/shadowed-native-type` fails a bare `Array<T>`,

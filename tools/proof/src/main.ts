@@ -164,7 +164,7 @@ const proof = Command.make("proof").pipe(
   Command.withDescription("The local test gate: run the long suites once per commit, and check their receipt at push."),
 );
 
-// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1917-1932, :2223-2229).
+// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1925-1940, :2223-2229).
 const logToStderr = (current: Console.Console): Console.Console =>
   // oxlint-disable-next-line typescript/no-unsafe-return -- Object.create is typed `any`; the object inherits every Console method from `current`, and only `log` is replaced.
   Object.assign(Object.create(current), { log: (...args: ReadonlyArray<unknown>) => current.error(...args) });

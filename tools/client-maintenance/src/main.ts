@@ -12,7 +12,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import { MaintenanceHttpClient, clientMaintenanceCommand } from "./ClientMaintenance.ts";
 
-// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1917-1932, :2223-2229).
+// effect/cli's default presenter prints help with Console.log, also after a parse failure (repos/effect/packages/effect/src/cli/CliOutput.ts:377-391, Command.ts:1925-1940, :2223-2229).
 const logToStderr = (current: Console.Console): Console.Console =>
   // oxlint-disable-next-line typescript/no-unsafe-return -- Object.create is typed `any`; the object inherits every Console method from `current`, and only `log` is replaced.
   Object.assign(Object.create(current), { log: (...args: ReadonlyArray<unknown>) => current.error(...args) });
@@ -20,7 +20,7 @@ const logToStderr = (current: Console.Console): Console.Console =>
 const settled = MutableRef.make(Option.none<Exit.Exit<unknown, unknown>>());
 
 // A SIGINT or SIGTERM interrupts this fiber, and the runtime replaces the program's own outcome, success or failure,
-// with that interrupt when an uninterruptible region exits (repos/effect/packages/effect/src/internal/effect.ts:4671-4677). So the program runs
+// with that interrupt when an uninterruptible region exits (repos/effect/packages/effect/src/internal/effect.ts:4619-4625). So the program runs
 // uninterruptibly, its waits opt in, and the exit code comes from the program's own outcome.
 Command.run(clientMaintenanceCommand, { version: "0.0.0" }).pipe(
   Effect.updateService(Console.Console, logToStderr),

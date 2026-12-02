@@ -53,7 +53,7 @@ export const placementEntry = Effect.gen(function* () {
       }
 
       // A socket opens `/echoes`; the HTTP protocol posts to `/echoes/`, because `prependUrl` joins the protocol's URL
-      // with the request's empty path through a slash (`effect/src/http/HttpClientRequest.ts:804-813`, `:852-862`).
+      // with the request's empty path through a slash (`effect/src/http/HttpClientRequest.ts:827-836`, `:875-885`).
       if (path === "/echoes" || path === "/echoes/") {
         return yield* echoes.fetch;
       }

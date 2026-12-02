@@ -89,7 +89,7 @@ const ownerDeletion = MaintenanceDeletionGate.of((effect, { payload }) =>
   ),
 );
 
-/** The pinned RPC HTTP client posts to its url plus a slash (effect src/rpc/RpcClient.ts:1100, src/http/HttpClientRequest.ts:607-617). */
+/** The pinned RPC HTTP client posts to its url plus a slash (effect src/rpc/RpcClient.ts:1100, src/http/HttpClientRequest.ts:630-640). */
 const isRpcPath = (path: string) => (url: string) => url === path || url === `${path}/`;
 
 const isResolutionPath = isRpcPath(CLIENT_MAINTENANCE_PATH);

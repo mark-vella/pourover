@@ -77,7 +77,7 @@ const untilWarm = (times: number) => ({ while: isColdStart, schedule: Schedule.s
 
 const Entries = Schema.Array(DrillEntry);
 
-/** Effect redacts the `cookie` header (`effect/src/http/Headers.ts:450-458`), so the capability travels in it. */
+/** Effect redacts the `cookie` header (`effect/src/http/Headers.ts:492-500`), so the capability travels in it. */
 const drillCookie = (capability: Redacted.Redacted, userId?: string) => {
   const session = Array.map(Array.fromNullishOr(userId), (id) => `session=${id}`);
 

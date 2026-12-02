@@ -437,13 +437,15 @@ paths. The auth Worker closes them as follows:
   Alchemy builds a request's context only from those
   (`alchemy/src/Telemetry.ts:94-100`).
 - Neither mechanism touches a path: Effect records `url.path` as it is
-  (`effect/src/http/internal/tracing.ts:24`). So no token may sit in a path.
-  Better Auth's own reset link carries its token as a path segment
+  (`effect/src/http/internal/tracing.ts:27`), unless the route declares
+  `redactedParams` (`effect/src/http/HttpMiddleware.ts:359`), and no Pourover
+  route does. So no token may sit in a path. Better Auth's own reset link
+  carries its token as a path segment
   (`better-auth/dist/api/routes/password.mjs:81` at 1.7.10), so the mail names
   the www-app's page instead, with the token in its query, and Better Auth's
   `GET /api/auth/reset-password/:token` stays closed (section 13). Effect's
   server span records no request header unless a `TracerHeaderFilter` asks for
-  one (`effect/src/http/HttpMiddleware.ts:193-198`), and no Worker sets one, so
+  one (`effect/src/http/HttpMiddleware.ts:194-199`), and no Worker sets one, so
   neither a `Referer` nor a body reaches a span. `RedactedQueryNames.test.ts`
   serves the reset page's address, the reset `POST` with the token in its body
   and a `Referer` that names the token, and finds the token in no attribute.
