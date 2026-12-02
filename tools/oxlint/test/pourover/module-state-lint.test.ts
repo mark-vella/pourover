@@ -24,7 +24,7 @@ const WORKSPACE = {
     "packages/ui/www/.oxlintrc.json",
   ],
   // Only the plugins are linked, so a fixture under tools/ is written into the temporary workspace, not the checkout.
-  linked: ["node_modules", "tools/oxlint", "apps/www-app/node_modules"],
+  linked: ["node_modules", "tools/oxlint"],
   tsconfig: {
     compilerOptions: {
       strict: true,
@@ -38,9 +38,6 @@ const WORKSPACE = {
 };
 
 const STATE = "pourover-module-state(no-module-level-mutable-state)";
-
-// Foldkit's own rule also rejects a top-level `let` or `var` in the www-app (apps/www-app/.oxlintrc.json).
-const FOLDKIT = "foldkit(no-module-level-mutable-state)";
 
 const WAITER = "pourover-module-state(shared-waiters)";
 
@@ -59,12 +56,7 @@ const fiber = 'import * as Effect from "effect/Effect";\n\nexport const fiber = 
 // One module let in each in-scope workspace's src, linted under that workspace's own config.
 const perWorkspace: ReadonlyArray<Rejection> = [
   { name: "a module let in apps/backend", file: "apps/backend/src/counter.ts", source: counter, codes: [STATE] },
-  {
-    name: "a module let in apps/www-app",
-    file: "apps/www-app/src/counter.ts",
-    source: counter,
-    codes: [FOLDKIT, STATE],
-  },
+  { name: "a module let in apps/www-app", file: "apps/www-app/src/counter.ts", source: counter, codes: [STATE] },
   {
     name: "a module let in apps/www-backoffice",
     file: "apps/www-backoffice/src/counter.ts",

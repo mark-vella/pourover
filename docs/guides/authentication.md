@@ -360,7 +360,7 @@ which adds that host to `authBaseUrl`; otherwise it leaves the optional host out
 the auth Worker reads both URLs, so they form a cycle. Alchemy accepts it
 because each Worker publishes its URL before it is created (section 7 lists the
 sources; the Website is a Worker,
-`@alchemy.run/cloudflare/src/Website/Foldkit.ts:215`).
+`@alchemy.run/cloudflare/src/Website/Vite.ts:295`).
 
 ## 4 Know how mail behaves
 
@@ -856,7 +856,7 @@ export const WwwApp = (
   gateway: Cloudflare.Worker,
   compatibility: { readonly date: string },
 ) =>
-  Cloudflare.Website.Foldkit("WwwApp", {
+  Cloudflare.Website.Vite("WwwApp", {
     ...wwwAppSite,
     compatibility,
     observability: {
@@ -1454,15 +1454,16 @@ link that opens nothing. A link works for 30 minutes
 P8), in the mail, in the page's address until the page reads it, in the
 browser's history of visited addresses, and in the reset `POST`'s body. The
 Website runs its Worker first only for `/api` and `/api/*`
-(`apps/www-app/binding.ts:14`), so a navigation to the page is served from its
+(`apps/www-app/binding.ts:7`), so a navigation to the page is served from its
 assets; that Cloudflare invokes no Worker for it is inferred, and a deploy must
 show it. A request that does reach the www-app Worker meets only Cloudflare's
-`redactQueryString` (`binding.ts:11`): that Worker is a plain module with no
+`redactQueryString` (`binding.ts:17`): that Worker is a plain module with no
 Effect tracer (`apps/www-app/src/worker.ts`), so `RedactedQueryNames` does not
 apply to it. The page keeps the token in its Model as a `Redacted` value, so the
-reset Command's span shows `<redacted:reset token>`. Its first Command replaces
-its address with `/reset-password` (`RedirectToResetPassword`, from
-`signedOutLanding` in `apps/www-app/src/Landing.ts`), so the tab's address, its
+reset Command's span shows `<redacted:reset token>`. The root's first Command
+replaces its address with `/reset-password` (`Router.replace` with the
+`redirect` that `signedOutLanding` in `apps/www-app/src/Landing.ts` gives, from
+the root's `init` in `apps/www-app/src/App.ts`), so the tab's address, its
 history entry, a reload and a copied address lack it. The browser's history of
 visited addresses keeps the full link, on that device and in any history sync it
 has, until the person clears it. No page script removes a visited address, and a
@@ -1472,20 +1473,23 @@ showed `/reset-password`, and the profile's `History` database held
 `/reset-password?token=…` beside it. That copy resets the password until the
 link is used, another of the user's live links is presented for a reset, a
 change request carries the right current password, or 30 minutes pass. The
-stylesheet, the script and the session check at start
-(`apps/www-app/src/flags.ts`) are fetched before that Command runs, so the
-page's `Referrer-Policy`, `strict-origin` (`apps/www-app/index.html`), is what
-keeps the token out of their `Referer`: every request the page sends names only
-its origin. It loads nothing from another origin. Under Vite's dev server, its
-injected client and inline-script proxy come before the meta and send the full
-address to that local server; a built page has the meta first. The `POST` passes
-the www-app Worker, the gateway and the auth Worker with the token in its body,
-which no span or log line records. The auth Worker logs only Better Auth's known
-messages, with every value redacted, and no reset message carries the token.
-`apps/backend/test/auth/password.test.ts` ("no log line holds a reset token")
-captures every line of a request, a refused short password, a reset and a reuse.
-Cloudflare's own invocation logs of the three Workers are not measured: a
-deployed run must show they hold no body and the Website none for the page.
+stylesheet, the script and the session check at start (`appProps` in
+`apps/www-app/src/App.ts`) are fetched before that Command runs, so the page's
+`Referrer-Policy`, `strict-origin` (`apps/www-app/index.html`), is what keeps
+the token out of their `Referer`: every request the page sends names only its
+origin. It loads nothing from another origin. Under Vite's dev server, its
+injected client and the DevTools overlay's module script, which the plugin puts
+at the head's start
+(`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:433-439`), come
+before the meta and send the full address to that local server; a built page has
+the meta first. The `POST` passes the www-app Worker, the gateway and the auth
+Worker with the token in its body, which no span or log line records. The auth
+Worker logs only Better Auth's known messages, with every value redacted, and no
+reset message carries the token. `apps/backend/test/auth/password.test.ts` ("no
+log line holds a reset token") captures every line of a request, a refused short
+password, a reset and a reuse. Cloudflare's own invocation logs of the three
+Workers are not measured: a deployed run must show they hold no body and the
+Website none for the page.
 
 **Old links stop working.** A reset through a live link and a change that proves
 the current password each end every reset link the user still holds, through
@@ -1580,15 +1584,15 @@ reset request with 429, and its reset and change writes after it. `AGENTS.md`,
 
 **The www-app.** The sign-in form has a "Forgot your password?" link to a
 request form, and `/reset-password` is the page a link opens, with a
-new-password form; both are modes of the login Block
-(`apps/www-app/src/blocks/loggedOut/blocks/login/`). The page cannot tell a
-spent or expired link until the reset answers; then it shows the request form
-with the reason. The page without a token, as after a reload, shows the request
-form. After a reset the page replaces its address with `/login` and asks the
-client to sign in. A signed-in client who opens a reset link lands on `/account`
-instead (`Landing.ts`), because a reset would end that session too, and the link
-is left unspent. `/account` has a change-password form, current and new, above
-the delete form. Each form shows a wrong current password, a spent link, a
+new-password form; both are modes of the login page
+(`apps/www-app/src/pages/login/`). The page cannot tell a spent or expired link
+until the reset answers; then it shows the request form with the reason. The
+page without a token, as after a reload, shows the request form. After a reset
+the page replaces its address with `/login` and asks the client to sign in. A
+signed-in client who opens a reset link lands on `/account` instead
+(`Landing.ts`), because a reset would end that session too, and the link is left
+unspent. `/account` has a change-password form, current and new, above the
+delete form. Each form shows a wrong current password, a spent link, a
 passwordless account, the 429 ("Wait a minute") and an unreachable auth Worker.
 `AuthSession` gains `requestPasswordReset`, `resetPassword` and
 `changePassword`, each within the 20-second deadline its other calls have, and

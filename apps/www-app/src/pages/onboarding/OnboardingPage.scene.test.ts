@@ -92,7 +92,7 @@ const notWatching = <S extends HtmlScene.Steps.Any>(s: S): S =>
 
 const announcer = Locator.attr("id", "onboarding-announcer");
 
-// `@pourover/ui-www`'s Button marks a disabled button with `aria-disabled`, as Foldkit's did; Effect UI's
+// `@pourover/ui-www`'s Button marks a disabled button with `aria-disabled`, as the app's buttons did before Effect UI;
 // `toBeDisabled` reads only the `disabled` attribute and a disabled fieldset.
 const ariaDisabled = "aria-disabled";
 

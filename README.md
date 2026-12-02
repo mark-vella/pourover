@@ -1,21 +1,22 @@
 # Pourover
 
 Pourover is a starter for the C.A.F.E. stack: Cloudflare Workers and Durable
-Objects, Alchemy for the infrastructure, Foldkit for the web apps, and Effect
-for all of it. It ships one working product slice. A client signs in by email
-through Better Auth on PlanetScale Postgres, then walks a durable onboarding
-workflow on Alchemy Domain, with reminders, churn, retention of unresolved cases
-and account deletion. A Foldkit web app is the client's screen, and an optional
-backoffice behind Cloudflare Access lets the owner create employee accounts. The
-Postgres database runs in Frankfurt, and the Durable Objects are created in the
-`eu` jurisdiction. Not every service's region is known: section 4 of
-`docs/guides/personal-data.md` lists each processor and its region.
+Objects, Alchemy for the infrastructure, and Effect for all of it, with Effect
+UI for the web apps. It ships one working product slice. A client signs in by
+email through Better Auth on PlanetScale Postgres, then walks a durable
+onboarding workflow on Alchemy Domain, with reminders, churn, retention of
+unresolved cases and account deletion. An Effect UI web app is the client's
+screen, and an optional backoffice behind Cloudflare Access lets the owner
+create employee accounts. The Postgres database runs in Frankfurt, and the
+Durable Objects are created in the `eu` jurisdiction. Not every service's region
+is known: section 4 of `docs/guides/personal-data.md` lists each processor and
+its region.
 
 ```text
 apps/       the web apps, the backend Workers, and the Alchemy stacks (infra)
-packages/   contracts and domain models: api, auth, db, mail, onboarding
+packages/   contracts, domain models and shared web UI: api, auth, db, mail, onboarding, ui/www
 tools/      repository tooling: lint rules and the local test gate
-repos/      read-only vendored sources: alchemy, effect, drizzle-orm, foldkit
+repos/      read-only vendored sources: alchemy, effect, effect-ui, drizzle-orm, foldkit
 docs/       guides, one per system, an index and a glossary
 ```
 

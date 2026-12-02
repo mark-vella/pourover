@@ -583,7 +583,9 @@ top-level `Subscription.make`, with `{ key }` as its dependencies and
 `Domain watch defect` at ERROR with the Cause before `onDefect` maps a defect
 (`:490-538`). `events` is unchanged, because nothing uses it. The emit of the
 unpatched `src/Foldkit.ts` reproduces the published `lib` byte for byte, apart
-from the map line (measured).
+from the map line (measured). No app imports the adapter: the www-app watches
+the View with its own Subscription
+(`apps/www-app/src/pages/onboarding/watchClientProgress.ts`).
 
 ## 6. Retirement conditions
 
