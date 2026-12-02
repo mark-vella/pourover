@@ -23,7 +23,9 @@ No deployed suite has run since pull request #105 (cab8c2d80d, 2026-11-15), whic
 
 `pnpm proof run local --record` writes a record into `docs/proof/runs/`. No person edits one, and `pnpm check` fails on a record that does not decode.
 
-No run record yet, so every deployed cell says not run, and why.
+| Record | Commit | Started | Suites | Tests | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| `2026-12-01-a9402f68bb-check-postgres-grants-local.json` | `a9402f68bb` | 2026-12-01T23:51:02.953Z | check (local), postgres (local), grants (local), local (local) | 145 | passed |
 
 ## Areas not yet in the plan
 

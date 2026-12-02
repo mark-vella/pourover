@@ -61,3 +61,8 @@ here.
   onboarding's so far, and for each test level the tests that prove each one
   there, or why none does. Generated from `tools/proof/src/ProofPlan.ts` by
   `pnpm proof plan write`; do not edit it by hand.
+- [Local run at `a9402f68bb`](proof/runs/2026-12-01-a9402f68bb-check-postgres-grants-local.json):
+  the run record `pnpm proof run local --record` wrote for `pnpm check`,
+  `test:postgres`, `test:grants-local` and `test:local` on 2026-12-01, with each
+  Vitest file's hook timings. The runner writes and removes run records; do not
+  edit one by hand.

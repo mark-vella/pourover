@@ -1,0 +1,1505 @@
+{
+  "commit": "a9402f68bbf0021dc9ecb86a0e75fd304514c27f",
+  "dirty": false,
+  "startedAt": "2026-12-01T23:51:02.953Z",
+  "finishedAt": "2026-12-02T00:04:04.241Z",
+  "runs": [
+    {
+      "level": "check",
+      "suite": "pnpm check",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "exit code",
+      "startedAt": "2026-12-01T23:51:08.573Z",
+      "finishedAt": "2026-12-01T23:54:24.397Z"
+    },
+    {
+      "level": "postgres",
+      "suite": "@pourover/backend test:postgres",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-12-01T23:54:24.397Z",
+      "finishedAt": "2026-12-01T23:54:35.852Z"
+    },
+    {
+      "level": "grants",
+      "suite": "@pourover/infra test:grants-local",
+      "on": {
+        "kind": "local",
+        "runtime": "node"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-12-01T23:54:35.854Z",
+      "finishedAt": "2026-12-01T23:55:04.706Z"
+    },
+    {
+      "level": "local",
+      "suite": "@pourover/infra test:local",
+      "on": {
+        "kind": "local",
+        "runtime": "workerd"
+      },
+      "judgedBy": "test results",
+      "startedAt": "2026-12-01T23:55:04.707Z",
+      "finishedAt": "2026-12-02T00:04:04.037Z"
+    }
+  ],
+  "entries": [
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "deletes nothing while every period is None",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter deletes nothing while every period is None",
+      "status": "passed",
+      "durationMs": 235.68057799999997
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "deletes sessions and links expired past the grace, and keeps those within it and live ones",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter deletes sessions and links expired past the grace, and keeps those within it and live ones",
+      "status": "passed",
+      "durationMs": 157.6221989999999
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "with no grace, deletes a session and a link expired one second ago, and keeps those expiring now or later",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter with no grace, deletes a session and a link expired one second ago, and keeps those expiring now or later",
+      "status": "passed",
+      "durationMs": 126.47975400000018
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "deletes an old unverified self sign-up with its account and sessions, keeps young, invited and verified users, and finds nothing more on a second run",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter deletes an old unverified self sign-up with its account and sessions, keeps young, invited and verified users, and finds nothing more on a second run",
+      "status": "passed",
+      "durationMs": 419.19530499999996
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "pages past more than a page of old invites to reach a sign-up that sorts after them",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter pages past more than a page of old invites to reach a sign-up that sorts after them",
+      "status": "passed",
+      "durationMs": 122.97379600000022
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "keeps an old sign-up claimed by a magic link: it is verified and has no credential account left",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter keeps an old sign-up claimed by a magic link: it is verified and has no credential account left",
+      "status": "passed",
+      "durationMs": 164.3592239999998
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "keeps a sign-up that verifies by magic link after the sweep reads its page, with its new session",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter keeps a sign-up that verifies by magic link after the sweep reads its page, with its new session",
+      "status": "passed",
+      "durationMs": 149.7761700000001
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "title": "leaves a sign-up whole when its delete fails, and deletes it with its account and sessions on the next run",
+      "fullName": "runAuthRetention on Postgres through Better Auth's Drizzle adapter leaves a sign-up whole when its delete fails, and deletes it with its account and sessions on the next run",
+      "status": "passed",
+      "durationMs": 139.71365400000013
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "deletes a client with its sessions and accounts, leaves another client whole, and answers a repeat as deleted",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter deletes a client with its sessions and accounts, leaves another client whole, and answers a repeat as deleted",
+      "status": "passed",
+      "durationMs": 477.853108
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "refuses a superadmin and keeps its user, sessions and accounts",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter refuses a superadmin and keeps its user, sessions and accounts",
+      "status": "passed",
+      "durationMs": 164.795259
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "deletes the address's pending magic links in any case, and keeps every other address's, wildcards and near names included",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter deletes the address's pending magic links in any case, and keeps every other address's, wildcards and near names included",
+      "status": "passed",
+      "durationMs": 170.24442899999985
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "deletes the address's pending magic link behind more than a page of other addresses' links that name it",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter deletes the address's pending magic link behind more than a page of other addresses' links that name it",
+      "status": "passed",
+      "durationMs": 236.51494700000012
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "keeps a superadmin's pending magic links when it refuses to delete the superadmin",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter keeps a superadmin's pending magic links when it refuses to delete the superadmin",
+      "status": "passed",
+      "durationMs": 174.11703399999988
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "leaves the user, its sessions and its accounts whole when the cascade fails",
+      "fullName": "DeleteAuthUser on Postgres through Better Auth's Drizzle adapter leaves the user, its sessions and its accounts whole when the cascade fails",
+      "status": "passed",
+      "durationMs": 186.2995109999997
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "carries when the session was signed in, keeps it across a refresh, starts later on a new sign-in, and drops it when impersonated",
+      "fullName": "GetActor on Postgres through Better Auth's Drizzle adapter carries when the session was signed in, keeps it across a refresh, starts later on a new sign-in, and drops it when impersonated",
+      "status": "passed",
+      "durationMs": 396.0822640000001
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "title": "names a client by its id or its address in any case, a superadmin as not a client, and a stranger as missing",
+      "fullName": "DescribeAuthUser on Postgres through Better Auth's Drizzle adapter names a client by its id or its address in any case, a superadmin as not a client, and a stranger as missing",
+      "status": "passed",
+      "durationMs": 248.16526299999987
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "changing the password ends every other session",
+      "fullName": "password change and reset on Postgres changing the password ends every other session",
+      "status": "passed",
+      "durationMs": 196.47765400000003
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a wrong current password changes nothing",
+      "fullName": "password change and reset on Postgres a wrong current password changes nothing",
+      "status": "passed",
+      "durationMs": 58.16863000000012
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a reset through the mailed link ends every session, once",
+      "fullName": "password change and reset on Postgres a reset through the mailed link ends every session, once",
+      "status": "passed",
+      "durationMs": 89.51678100000004
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "an expired reset link resets nothing",
+      "fullName": "password change and reset on Postgres an expired reset link resets nothing",
+      "status": "passed",
+      "durationMs": 60.94063899999992
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a completed reset ends the user's other reset links",
+      "fullName": "password change and reset on Postgres a completed reset ends the user's other reset links",
+      "status": "passed",
+      "durationMs": 92.47171000000003
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a changed password ends the user's reset links",
+      "fullName": "password change and reset on Postgres a changed password ends the user's reset links",
+      "status": "passed",
+      "durationMs": 108.83464500000014
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a change whose link delete fails changes nothing",
+      "fullName": "password change and reset on Postgres a change whose link delete fails changes nothing",
+      "status": "passed",
+      "durationMs": 67.035525
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a session without the password ends no reset link",
+      "fullName": "password change and reset on Postgres a session without the password ends no reset link",
+      "status": "passed",
+      "durationMs": 72.95158000000015
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a change whose session read fails is refused",
+      "fullName": "password change and reset on Postgres a change whose session read fails is refused",
+      "status": "passed",
+      "durationMs": 50.27341799999999
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "an account with no password gets Better Auth's own answer",
+      "fullName": "password change and reset on Postgres an account with no password gets Better Auth's own answer",
+      "status": "passed",
+      "durationMs": 49.44567800000004
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "no log line holds a reset token",
+      "fullName": "password change and reset on Postgres no log line holds a reset token",
+      "status": "passed",
+      "durationMs": 37.70228099999986
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a reset request answers and logs alike for every address",
+      "fullName": "password change and reset on Postgres a reset request answers and logs alike for every address",
+      "status": "passed",
+      "durationMs": 34.98286899999994
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a reset leaves an unverified sign-up unverified",
+      "fullName": "password change and reset on Postgres a reset leaves an unverified sign-up unverified",
+      "status": "passed",
+      "durationMs": 28.482782000000043
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a link mailed before the account was deleted resets nothing",
+      "fullName": "password change and reset on Postgres a link mailed before the account was deleted resets nothing",
+      "status": "passed",
+      "durationMs": 49.84928500000001
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a reset whose password write fails rolls back whole",
+      "fullName": "password change and reset on Postgres a reset whose password write fails rolls back whole",
+      "status": "passed",
+      "durationMs": 60.13299299999994
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a sign-up whose account write fails rolls back whole",
+      "fullName": "password change and reset on Postgres a sign-up whose account write fails rolls back whole",
+      "status": "passed",
+      "durationMs": 26.080855000000156
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "title": "a change whose new session fails rolls back whole",
+      "fullName": "password change and reset on Postgres a change whose new session fails rolls back whole",
+      "status": "passed",
+      "durationMs": 57.86635400000023
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "creates one passwordless, unverified client row with no other rows or mail, and answers a retry as a duplicate",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter creates one passwordless, unverified client row with no other rows or mail, and answers a retry as a duplicate",
+      "status": "passed",
+      "durationMs": 146.48279000000002
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "answers a public signup's email, under another name, as a duplicate and leaves its row unchanged",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter answers a public signup's email, under another name, as a duplicate and leaves its row unchanged",
+      "status": "passed",
+      "durationMs": 147.7326489999998
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "lets exactly one of several concurrent creations of one address win, and answers the rest with its id",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter lets exactly one of several concurrent creations of one address win, and answers the rest with its id",
+      "status": "passed",
+      "durationMs": 64.12089300000002
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "keeps a different unique constraint a defect, and a cancelled insert unavailable, without leaking either",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter keeps a different unique constraint a defect, and a cancelled insert unavailable, without leaking either",
+      "status": "passed",
+      "durationMs": 574.377778
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "answers a role that may not insert users as unavailable, writes nothing and leaks neither the input nor the role's password",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter answers a role that may not insert users as unavailable, writes nothing and leaks neither the input nor the role's password",
+      "status": "passed",
+      "durationMs": 44.95719600000007
+    },
+    {
+      "level": "postgres",
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "title": "tells an admission store outage apart from Better Auth's own session read failing after admission, and writes nothing in either",
+      "fullName": "CreateEmployeeAccount on Postgres through Better Auth's Drizzle adapter tells an admission store outage apart from Better Auth's own session read failing after admission, and writes nothing in either",
+      "status": "passed",
+      "durationMs": 41.18398100000013
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "initial deploy grants exact CRUD on all four auth tables, then an unchanged deploy changes nothing",
+      "fullName": "initial deploy grants exact CRUD on all four auth tables, then an unchanged deploy changes nothing",
+      "status": "passed",
+      "durationMs": 775.4161169999998
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a removed policy grant is revoked and stays refused",
+      "fullName": "a removed policy grant is revoked and stays refused",
+      "status": "passed",
+      "durationMs": 644.472244
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "manual drift fails the read-only verifier, survives an unchanged deploy, and a schema-only change repairs it",
+      "fullName": "manual drift fails the read-only verifier, survives an unchanged deploy, and a schema-only change repairs it",
+      "status": "passed",
+      "durationMs": 572.4099190000002
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "every access path beyond the table ACL fails the verifier and refuses a deploy",
+      "fullName": "every access path beyond the table ACL fails the verifier and refuses a deploy",
+      "status": "passed",
+      "durationMs": 4295.291561
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "access the public table ACLs do not show fails the verifier, refuses a deploy and stays untouched",
+      "fullName": "access the public table ACLs do not show fails the verifier, refuses a deploy and stays untouched",
+      "status": "passed",
+      "durationMs": 2162.8233230000005
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "an observer that cannot read the role catalog fails rather than reporting absence",
+      "fullName": "an observer that cannot read the role catalog fails rather than reporting absence",
+      "status": "passed",
+      "durationMs": 40.56097100000079
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a foreign grant is a conflict: it stays untouched and the downstream consumer is not updated",
+      "fullName": "a foreign grant is a conflict: it stays untouched and the downstream consumer is not updated",
+      "status": "passed",
+      "durationMs": 722.5880210000014
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a new unclassified relation fails before any grant changes",
+      "fullName": "a new unclassified relation fails before any grant changes",
+      "status": "passed",
+      "durationMs": 333.0392749999992
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a failure after a revoke rolls the whole transaction back",
+      "fullName": "a failure after a revoke rolls the whole transaction back",
+      "status": "passed",
+      "durationMs": 5289.458174999998
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a transaction whose connection dies keeps the body's failure and reports the failed rollback beside it",
+      "fullName": "a transaction whose connection dies keeps the body's failure and reports the failed rollback beside it",
+      "status": "passed",
+      "durationMs": 10.209301999999298
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a lost state write after a committed revoke converges on the next deploy",
+      "fullName": "a lost state write after a committed revoke converges on the next deploy",
+      "status": "passed",
+      "durationMs": 728.2324340000014
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a lost state write after a committed grant is refused, and the owner releases exactly the reported grant",
+      "fullName": "a lost state write after a committed grant is refused, and the owner releases exactly the reported grant",
+      "status": "passed",
+      "durationMs": 1119.6190350000034
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a lost state write after the first create's committed grants is refused as someone else's at the engine",
+      "fullName": "a lost state write after the first create's committed grants is refused as someone else's at the engine",
+      "status": "passed",
+      "durationMs": 1808.4796320000023
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "deleting grants for a runtime role that is already gone converges",
+      "fullName": "deleting grants for a runtime role that is already gone converges",
+      "status": "passed",
+      "durationMs": 881.3042180000011
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "the composed grants wait for migrations: a failed run withholds them, and a new revision verifies again",
+      "fullName": "the composed grants wait for migrations: a failed run withholds them, and a new revision verifies again",
+      "status": "passed",
+      "durationMs": 1364.1985200000017
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "a new role ID replaces the resource: B is granted, then A's recorded grants are revoked",
+      "fullName": "a new role ID replaces the resource: B is granted, then A's recorded grants are revoked",
+      "status": "passed",
+      "durationMs": 365.47188000000097
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "the stack's providers register the grants provider, and the platform providers fixtures build on do not",
+      "fullName": "the stack's providers register the grants provider, and the platform providers fixtures build on do not",
+      "status": "passed",
+      "durationMs": 29.376391000001604
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "AuthHyperdrive on main: the connection takes the restricted login only after its grants verified",
+      "fullName": "AuthHyperdrive on main: the connection takes the restricted login only after its grants verified",
+      "status": "passed",
+      "durationMs": 3099.138207
+    },
+    {
+      "level": "grants",
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "title": "AuthHyperdrive on a branch: the grants verify again when the branch's migrations change",
+      "fullName": "AuthHyperdrive on a branch: the grants verify again when the branch's migrations change",
+      "status": "passed",
+      "durationMs": 1102.608945
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "title": "a client's deletion through the gateway leaves no stored profile, one Deletion row and a deleted auth user, and reapply deletes a restored workflow again",
+      "fullName": "a client's deletion through the gateway leaves no stored profile, one Deletion row and a deleted auth user, and reapply deletes a restored workflow again",
+      "status": "passed",
+      "durationMs": 1343.7265650000008
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "title": "reapply expires again a churned workflow restored to before its expiry, so its profile is erased again",
+      "fullName": "reapply expires again a churned workflow restored to before its expiry, so its profile is erased again",
+      "status": "passed",
+      "durationMs": 26171.272212
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "title": "reapply finishes a deletion whose erase never ran, with no ledger row, and deletes the auth user",
+      "fullName": "reapply finishes a deletion whose erase never ran, with no ledger row, and deletes the auth user",
+      "status": "passed",
+      "durationMs": 867.095306999996
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "title": "a signed-in client's rejected command and read for another id store that id nowhere, and the id's first accepted command lists it",
+      "fullName": "a signed-in client's rejected command and read for another id store that id nowhere, and the id's first accepted command lists it",
+      "status": "passed",
+      "durationMs": 389.95401900000434
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/account-resolution.test.ts",
+      "title": "records an account the auth Worker cannot onboard once through the gateway and the record binding, keeps it across requests, shows it on the watch, and old clients still decode it",
+      "fullName": "records an account the auth Worker cannot onboard once through the gateway and the record binding, keeps it across requests, shows it on the watch, and old clients still decode it",
+      "status": "passed",
+      "durationMs": 1513.9184399999976
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/auth-rate-limit.test.ts",
+      "title": "answers a client's 11th auth write in a minute with 429, an IPv6 client by its /64, a /48's 101st, and leaves other clients, reads and onboarding alone",
+      "fullName": "answers a client's 11th auth write in a minute with 429, an IPv6 client by its /64, a /48's 101st, and leaves other clients, reads and onboarding alone",
+      "status": "passed",
+      "durationMs": 1069.5823329999985
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-gateway.test.ts",
+      "title": "serves the owner's identity and employee creation through the private gateway, and nothing else",
+      "fullName": "serves the owner's identity and employee creation through the private gateway, and nothing else",
+      "status": "passed",
+      "durationMs": 6513.869785000003
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-gateway.test.ts",
+      "title": "resets a password through the gateway from the mailed link, ends every session, and signs in with the new one",
+      "fullName": "resets a password through the gateway from the mailed link, ends every session, and signs in with the new one",
+      "status": "passed",
+      "durationMs": 958.5034879999948
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-invalid-url.test.ts",
+      "title": "a non-web website URL disables the gateway while valid Access settings and ordinary auth remain usable",
+      "fullName": "a non-web website URL disables the gateway while valid Access settings and ordinary auth remain usable",
+      "status": "passed",
+      "durationMs": 576.5629220000046
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-unconfigured.test.ts",
+      "title": "without usable backoffice configuration, refuses the owner as unavailable while ordinary auth keeps working",
+      "fullName": "without usable backoffice configuration, refuses the owner as unavailable while ordinary auth keeps working",
+      "status": "passed",
+      "durationMs": 975.6514020000031
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-website-unconfigured.test.ts",
+      "title": "with every Access input but no backoffice URL, the Website's API paths are unavailable and client sign-up still works",
+      "fullName": "with every Access input but no backoffice URL, the Website's API paths are unavailable and client sign-up still works",
+      "status": "passed",
+      "durationMs": 583.934835
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice-website.test.ts",
+      "title": "the real Website serves its app and forwards login, identity, creation and sign-out to the private gateway",
+      "fullName": "the real Website serves its app and forwards login, identity, creation and sign-out to the private gateway",
+      "status": "passed",
+      "durationMs": 1722.843630000003
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice.test.ts",
+      "title": "admits only the owner's two credentials, closes admin HTTP, follows key rotation and fails closed on key outages",
+      "fullName": "admits only the owner's two credentials, closes admin HTTP, follows key rotation and fails closed on key outages",
+      "status": "passed",
+      "durationMs": 14092.944731999996
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice.test.ts",
+      "title": "creates an employee account through the real auth binding only for a freshly admitted owner, and keeps admin HTTP closed",
+      "fullName": "creates an employee account through the real auth binding only for a freshly admitted owner, and keeps admin HTTP closed",
+      "status": "passed",
+      "durationMs": 1179.5432419999997
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice.test.ts",
+      "title": "in workerd, answers the closure 404 for every served Better Auth route but the public ones, through the gateway and the binding",
+      "fullName": "in workerd, answers the closure 404 for every served Better Auth route but the public ones, through the gateway and the binding",
+      "status": "passed",
+      "durationMs": 1174.5362840000016
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/backoffice.test.ts",
+      "title": "the auth Worker's hourly cron at minute 17 deletes sessions expired past the grace, and keeps those within it and live ones",
+      "fullName": "the auth Worker's hourly cron at minute 17 deletes sessions expired past the grace, and keeps those within it and live ones",
+      "status": "passed",
+      "durationMs": 562.7402980000043
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/case-erasure-ledger.test.ts",
+      "title": "refuses a live events read of a client's progress to another client and to no session",
+      "fullName": "refuses a live events read of a client's progress to another client and to no session",
+      "status": "passed",
+      "durationMs": 909.878858
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/case-erasure-ledger.test.ts",
+      "title": "(a) re-expires a workflow restored to before its case opened above every seen seq, so CaseErasure erases and confirms it",
+      "fullName": "(a) re-expires a workflow restored to before its case opened above every seen seq, so CaseErasure erases and confirms it",
+      "status": "passed",
+      "durationMs": 7504.982216
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/case-erasure-ledger.test.ts",
+      "title": "(a) a client restored to before its profile, who starts over and submits after reapply, reaches AccountWrite and Reminders",
+      "fullName": "(a) a client restored to before its profile, who starts over and submits after reapply, reaches AccountWrite and Reminders",
+      "status": "passed",
+      "durationMs": 7600.7269019999985
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/case-erasure-ledger.test.ts",
+      "title": "deletes a ledger entry once its retention window has passed",
+      "fullName": "deletes a ledger entry once its retention window has passed",
+      "status": "passed",
+      "durationMs": 12465.511244000001
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/churn-expiry.test.ts",
+      "title": "arms the expiry at the churn, erases the profile from storage after the period, and lets the client start again",
+      "fullName": "arms the expiry at the churn, erases the profile from storage after the period, and lets the client start again",
+      "status": "passed",
+      "durationMs": 7505.2262900000005
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "prepare, inspect and send a retry and an abandon through the real ingress, and save literal 0600 receipts",
+      "fullName": "prepare, inspect and send a retry and an abandon through the real ingress, and save literal 0600 receipts",
+      "status": "passed",
+      "durationMs": 2713.5222509999985
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "restart phase 1: a retry is decided, and its request and receipt files are kept for a later runtime",
+      "fullName": "restart phase 1: a retry is decided, and its request and receipt files are kept for a later runtime",
+      "status": "passed",
+      "durationMs": 1127.4968870000012
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "restart phase 2: the unchanged request file resent to a later runtime returns the identical receipt and records nothing",
+      "fullName": "restart phase 2: the unchanged request file resent to a later runtime returns the identical receipt and records nothing",
+      "status": "passed",
+      "durationMs": 64.20449000000372
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "an answer lost after the commit is unconfirmed, and the unchanged resend gets the original receipt with no second decision",
+      "fullName": "an answer lost after the commit is unconfirmed, and the unchanged resend gets the original receipt with no second decision",
+      "status": "passed",
+      "durationMs": 2065.297280000006
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "the same request id with another action or attempt is a conflict carrying the first decision, and records nothing",
+      "fullName": "the same request id with another action or attempt is a conflict carrying the first decision, and records nothing",
+      "status": "passed",
+      "durationMs": 49.62456100000418
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "a Defect frame, a deadline and a transport failure are unconfirmed and print nothing they carry; a resend reconciles a committed one",
+      "fullName": "a Defect frame, a deadline and a transport failure are unconfirmed and print nothing they carry; a resend reconciles a committed one",
+      "status": "passed",
+      "durationMs": 6066.674333999996
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "a stale attempt and a missing target are not applied, a wrong key is refused at the entry, a missing key is refused before sending, and none records anything",
+      "fullName": "a stale attempt and a missing target are not applied, a wrong key is refused at the entry, a missing key is refused before sending, and none records anything",
+      "status": "passed",
+      "durationMs": 1342.1839370000016
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "writers off and an expired key are refused at the entry, also for a committed request, a confirmed deletion is admitted with writers off after its preview, a rotated key refuses the old one, and the replaced runtime returns the original receipts",
+      "fullName": "writers off and an expired key are refused at the entry, also for a committed request, a confirmed deletion is admitted with writers off after its preview, a rotated key refuses the old one, and the replaced runtime returns the original receipts",
+      "status": "passed",
+      "durationMs": 19819.964930000002
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "title": "no CLI output, request or receipt file holds the key, the profile or the email, which the credential, state and fault held",
+      "fullName": "no CLI output, request or receipt file holds the key, the profile or the email, which the credential, state and fault held",
+      "status": "passed",
+      "durationMs": 29.108419000003778
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "the real ingress carries an admitted retry, abandon and inspect into the recording Onboarding entry",
+      "fullName": "the real ingress carries an admitted retry, abandon and inspect into the recording Onboarding entry",
+      "status": "passed",
+      "durationMs": 3203.671803999998
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "the ingress refuses every near spelling, other method, upgrade and oversized body before the hop, and records nothing",
+      "fullName": "the ingress refuses every near spelling, other method, upgrade and oversized body before the hop, and records nothing",
+      "status": "passed",
+      "durationMs": 1227.9732999999978
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "inspect through the ingress refuses a missing, wrong or non-bearer key, and discloses nothing",
+      "fullName": "inspect through the ingress refuses a missing, wrong or non-bearer key, and discloses nothing",
+      "status": "passed",
+      "durationMs": 983.3032410000014
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "a Defect frame from the Onboarding entry reaches the client through the ingress unchanged, with its status",
+      "fullName": "a Defect frame from the Onboarding entry reaches the client through the ingress unchanged, with its status",
+      "status": "passed",
+      "durationMs": 24.369670000000042
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "the credential id schema the Onboarding Worker decodes refuses misshaped ids, and composition types require it",
+      "fullName": "the credential id schema the Onboarding Worker decodes refuses misshaped ids, and composition types require it",
+      "status": "passed",
+      "durationMs": 5.379592000004777
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "the resolved graph binds the ingress to the Onboarding Worker alone, and nothing to the ingress",
+      "fullName": "the resolved graph binds the ingress to the Onboarding Worker alone, and nothing to the ingress",
+      "status": "passed",
+      "durationMs": 6.726797000002989
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps",
+      "fullName": "under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps",
+      "status": "passed",
+      "durationMs": 3411.288085
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+      "fullName": "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+      "status": "passed",
+      "durationMs": 2270.462391000001
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "title": "without a capability the ingress reaches an entry that answers maintenance 503 and serves clients, and without record it refuses commands 403 and still inspects",
+      "fullName": "without a capability the ingress reaches an entry that answers maintenance 503 and serves clients, and without record it refuses commands 403 and still inspects",
+      "status": "passed",
+      "durationMs": 9873.577773999998
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "erases events and receipts through the version, keeps the version, and cancels only the named jobs while open",
+      "fullName": "erases events and receipts through the version, keeps the version, and cancels only the named jobs while open",
+      "status": "passed",
+      "durationMs": 596.8764640000009
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "a repeated erase cancels only the erased case's own job ids, not a newer case's",
+      "fullName": "a repeated erase cancels only the erased case's own job ids, not a newer case's",
+      "status": "passed",
+      "durationMs": 324.05567599999995
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "cancels every scheduled job when the stored state is the erasable one",
+      "fullName": "cancels every scheduled job when the stored state is the erasable one",
+      "status": "passed",
+      "durationMs": 327.64286199999697
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "takes an instance out of the backfill directory only in the named state, and a later send does not list it again",
+      "fullName": "takes an instance out of the backfill directory only in the named state, and a later send does not list it again",
+      "status": "passed",
+      "durationMs": 363.68866000000344
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "an erase that unlists an instance wins over that instance's listing still in flight",
+      "fullName": "an erase that unlists an instance wins over that instance's listing still in flight",
+      "status": "passed",
+      "durationMs": 253.7157960000004
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "a later accepted command does not list an unlisted instance whose own listing failed",
+      "fullName": "a later accepted command does not list an unlisted instance whose own listing failed",
+      "status": "passed",
+      "durationMs": 208.80919299999732
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "erases undelivered outbox rows at or below through and keeps the later ones",
+      "fullName": "erases undelivered outbox rows at or below through and keeps the later ones",
+      "status": "passed",
+      "durationMs": 336.62268799999947
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "purges a policy's inbox for one source through the seq and keeps its seen markers",
+      "fullName": "purges a policy's inbox for one source through the seq and keeps its seen markers",
+      "status": "passed",
+      "durationMs": 949.3493680000029
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "answers Behind and changes nothing when the version is below through",
+      "fullName": "answers Behind and changes nothing when the version is below through",
+      "status": "passed",
+      "durationMs": 570.2119190000012
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "refuses through 0 as an invalid seq and cancels nothing",
+      "fullName": "refuses through 0 as an invalid seq and cancels nothing",
+      "status": "passed",
+      "durationMs": 368.67318499999965
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "erases 300 events and their receipts in one call, past the 128-key delete limit",
+      "fullName": "erases 300 events and their receipts in one call, past the 128-key delete limit",
+      "status": "passed",
+      "durationMs": 3433.4322409999986
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "without a jurisdiction, erasure addresses the unrestricted namespaces the platform routes with",
+      "fullName": "without a jurisdiction, erasure addresses the unrestricted namespaces the platform routes with",
+      "status": "passed",
+      "durationMs": 483.5058939999981
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "advances the version past a gap, keeping state, events, receipts and jobs, and a resend, the next event and its policy work across it",
+      "fullName": "advances the version past a gap, keeping state, events, receipts and jobs, and a resend, the next event and its policy work across it",
+      "status": "passed",
+      "durationMs": 415.0893150000011
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "reads the seen high-water from the policies' markers, not the version, and advances an instance that never started",
+      "fullName": "reads the seen high-water from the policies' markers, not the version, and advances an instance that never started",
+      "status": "passed",
+      "durationMs": 721.6582190000008
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "reads the seen high-water of a policy whose from is an array that lists the aggregate",
+      "fullName": "reads the seen high-water of a policy whose from is an array that lists the aggregate",
+      "status": "passed",
+      "durationMs": 259.545398000002
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "reads the last stored event at or below a seq: the event itself, an earlier one across an advance gap, and none after an erase",
+      "fullName": "reads the last stored event at or below a seq: the event itself, an earlier one across an advance gap, and none after an erase",
+      "status": "passed",
+      "durationMs": 330.4487970000009
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "refuses at layer build a platform that layerDurableObjects did not build",
+      "fullName": "refuses at layer build a platform that layerDurableObjects did not build",
+      "status": "passed",
+      "durationMs": 5.768758999998681
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "erases a view key's input log through the seq with the history, keeps its state, and a repeat erases nothing",
+      "fullName": "erases a view key's input log through the seq with the history, keeps its state, and a repeat erases nothing",
+      "status": "passed",
+      "durationMs": 641.2457899999972
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "answers Behind and erases nothing while the view key has not applied the seq, and refuses a view that emits",
+      "fullName": "answers Behind and erases nothing while the view key has not applied the seq, and refuses a view that emits",
+      "status": "passed",
+      "durationMs": 546.1145660000002
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "takes a view key out of the directory only in the named state, keeping only its checkpoint's stream name",
+      "fullName": "takes a view key out of the directory only in the named state, keeping only its checkpoint's stream name",
+      "status": "passed",
+      "durationMs": 1065.927857999999
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "title": "reads the seen high-water from the views keyed by the aggregate, and seeds a view to the advanced instance",
+      "fullName": "reads the seen high-water from the views keyed by the aggregate, and seeds a view to the advanced instance",
+      "status": "passed",
+      "durationMs": 643.0003269999979
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-jurisdiction.test.ts",
+      "title": "the published default entry exposes the factories, and the same options return the same Layer",
+      "fullName": "the published default entry exposes the factories, and the same options return the same Layer",
+      "status": "passed",
+      "durationMs": 7.345402999999351
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-jurisdiction.test.ts",
+      "title": "without an option, every path works on the unrestricted namespaces and nothing asks for a jurisdiction",
+      "fullName": "without an option, every path works on the unrestricted namespaces and nothing asks for a jurisdiction",
+      "status": "passed",
+      "durationMs": 3499.6764669999975
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-jurisdiction.test.ts",
+      "title": "with the EU option on local workerd, every declared class asks for eu once, falls back, and every path still works",
+      "fullName": "with the EU option on local workerd, every declared class asks for eu once, falls back, and every path still works",
+      "status": "passed",
+      "durationMs": 2980.0365719999972
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-jurisdiction.test.ts",
+      "title": "a restriction failure other than local workerd's own is not swallowed: the Worker does not start",
+      "fullName": "a restriction failure other than local workerd's own is not swallowed: the Worker does not start",
+      "status": "passed",
+      "durationMs": 50.65116100000159
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/domain-placement-smoke.test.ts",
+      "title": "every declared class reports its native id from inside the object",
+      "fullName": "every declared class reports its native id from inside the object",
+      "status": "passed",
+      "durationMs": 5251.385668000001
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/onboarding-entry.test.ts",
+      "title": "the real recording Onboarding entry boots and answers a read and a command as RPC through the gateway",
+      "fullName": "the real recording Onboarding entry boots and answers a read and a command as RPC through the gateway",
+      "status": "passed",
+      "durationMs": 793.2681999999986
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/queue-faults.test.ts",
+      "title": "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake",
+      "fullName": "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake",
+      "status": "passed",
+      "durationMs": 3729.922437000001
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/queue-faults.test.ts",
+      "title": "lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit",
+      "fullName": "lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit",
+      "status": "passed",
+      "durationMs": 61405.223375999994
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/redelivery.test.ts",
+      "title": "redelivers a fast-failing account write until the workflow completes, with the callback backoff",
+      "fullName": "redelivers a fast-failing account write until the workflow completes, with the callback backoff",
+      "status": "passed",
+      "durationMs": 45327.126882
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/redelivery.test.ts",
+      "title": "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit",
+      "fullName": "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit",
+      "status": "passed",
+      "durationMs": 92323.478057
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/redelivery.test.ts",
+      "title": "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command",
+      "fullName": "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command",
+      "status": "passed",
+      "durationMs": 61242.933754
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/redelivery.test.ts",
+      "title": "crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance",
+      "fullName": "crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance",
+      "status": "passed",
+      "durationMs": 12074.279614
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/security-headers.test.ts",
+      "title": "the built www-app answers its page, a deep link and its entry script with the security headers",
+      "fullName": "the built www-app answers its page, a deep link and its entry script with the security headers",
+      "status": "passed",
+      "durationMs": 36.824947000000975
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/security-headers.test.ts",
+      "title": "the built backoffice answers its page, a deep link and its entry script with the security headers",
+      "fullName": "the built backoffice answers its page, a deep link and its entry script with the security headers",
+      "status": "passed",
+      "durationMs": 40.6092209999988
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/security-headers.test.ts",
+      "title": "serves the page, a deep link and the entry script from the asset layer, and only /api from the Worker",
+      "fullName": "serves the page, a deep link and the entry script from the asset layer, and only /api from the Worker",
+      "status": "passed",
+      "durationMs": 23.605587999998534
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/security-headers.test.ts",
+      "title": "hands GET /api/health on the built app's origin to the gateway and returns the gateway's own answer",
+      "fullName": "hands GET /api/health on the built app's origin to the gateway and returns the gateway's own answer",
+      "status": "passed",
+      "durationMs": 16.268708999996306
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "serves the Foldkit shell, its entry module and a deep link on local workerd",
+      "fullName": "serves the Foldkit shell, its entry module and a deep link on local workerd",
+      "status": "passed",
+      "durationMs": 1180.6867990000028
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "stores the Website with query strings redacted from its logs",
+      "fullName": "stores the Website with query strings redacted from its logs",
+      "status": "passed",
+      "durationMs": 11.099547999998322
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "answers GET /api/health on the app origin with the gateway's ok",
+      "fullName": "answers GET /api/health on the app origin with the gateway's ok",
+      "status": "passed",
+      "durationMs": 110.56865100000141
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "hands /api/auth/* to the auth Worker with the app's URL, and returns its status, Location and every Set-Cookie",
+      "fullName": "hands /api/auth/* to the auth Worker with the app's URL, and returns its status, Location and every Set-Cookie",
+      "status": "passed",
+      "durationMs": 39.29710399999749
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "the app's AuthSession reads the signed-in actor through the app origin and the gateway's /api/me",
+      "fullName": "the app's AuthSession reads the signed-in actor through the app origin and the gateway's /api/me",
+      "status": "passed",
+      "durationMs": 23.133406000000832
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "the app's Onboarding Service reports a refused step, a foreign workflow and a missing session by tag",
+      "fullName": "the app's Onboarding Service reports a refused step, a foreign workflow and a missing session by tag",
+      "status": "passed",
+      "durationMs": 818.8858290000062
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "the app's Onboarding Service stops reminders through the app origin, safely twice, and only for the signed-in client",
+      "fullName": "the app's Onboarding Service stops reminders through the app origin, safely twice, and only for the signed-in client",
+      "status": "passed",
+      "durationMs": 592.7973350000029
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "the app's ClientProgress watch, open when the client deletes the account, receives the Deleted state",
+      "fullName": "the app's ClientProgress watch, open when the client deletes the account, receives the Deleted state",
+      "status": "passed",
+      "durationMs": 757.8908720000036
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "a watch through the app origin follows one workflow from StartOnboarding to Completed, and a resent step adds nothing",
+      "fullName": "a watch through the app origin follows one workflow from StartOnboarding to Completed, and a resent step adds nothing",
+      "status": "passed",
+      "durationMs": 908.5086889999948
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "a watch through the gateway and through the app refuses a missing session and a foreign workflow by tag",
+      "fullName": "a watch through the gateway and through the app refuses a missing session and a foreign workflow by tag",
+      "status": "passed",
+      "durationMs": 102.92990799999825
+    },
+    {
+      "level": "local",
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "title": "a plain GET on the live-read path is answered 426 by the gateway and through the app",
+      "fullName": "a plain GET on the live-read path is answered 426 by the gateway and through the app",
+      "status": "passed",
+      "durationMs": 11.367505999995046
+    }
+  ],
+  "guards": {
+    "apps/backend/src/api/Forward.ts": "37aaec38ca349595942cbf118801f003eb9dfe5c",
+    "apps/backend/src/api/OnboardingRoutes.ts": "1aa93110287d20fa2ab9c16724094b0efc608697",
+    "apps/backend/src/auth/Session.ts": "4fa6c27ba125c45833fe483d90e461280bf61a44",
+    "apps/backend/src/onboarding/AccountStatus.ts": "d8f9eb63c22e3dba23599657f7a2ffcf26f00d86",
+    "apps/backend/src/onboarding/CaseStore.ts": "416b663c2c5cc2ecce2d81d70c67c61218716561",
+    "apps/backend/src/onboarding/ReminderMail.ts": "4c2dac9a2215b0a41baa1dc611ea358995e5d150",
+    "apps/backend/src/onboarding/RequestBounds.ts": "a8cdd8192d4eff6825d4958fb1a431ebac9c8804",
+    "apps/backend/src/onboarding/Session.ts": "6061ed29b906f4d0376cfb5d824623fa08094921",
+    "apps/backend/src/onboarding/composeOnboarding.ts": "7bb4a5ddea941aeb366905fb8f218a4c5197b8f7",
+    "apps/backend/src/onboarding/ledger/ledgerEntries.ts": "5aea78176cbed23f8a1a9c355f3a57fdfc347935",
+    "apps/backend/src/onboarding/maintenance/clientMaintenanceReceiver.ts": "69e0970c54d7c0767e6a7346dd3075456d70aac2",
+    "apps/backend/src/onboarding/worker.ts": "89c3ad72ffc8e213f7fca6a1208841524503b441",
+    "apps/backend/test/auth/AuthRetention.postgres.test.ts": "66a1ebfce9699ff2b3ac7f39b551dc8cb93d2f1c",
+    "apps/backend/test/auth/Session.postgres.test.ts": "a4c76e8f62ecded837bf2a07dba945a499c8f9d3",
+    "apps/backend/test/auth/password.postgres.test.ts": "001e2d7922d875293def7f1ad911e48c2d3b1be2",
+    "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts": "083b624c12bcfda70d6dd12693ceb1b6f1f68d16",
+    "apps/infra/test/grants-local/auth-runtime-grants.test.ts": "1d65df6d2ed7969fce0d91b2eb3d849975f784ec",
+    "apps/infra/test/local/account-deletion.test.ts": "3fdd8f326f81a1ae52f24cd4990f3760e8280715",
+    "apps/infra/test/local/account-resolution.test.ts": "681080be640b0e586f7b3e41b189b3d5a2f644d4",
+    "apps/infra/test/local/auth-rate-limit.test.ts": "cc631288a7b0b24f6f98ffc994925df6368ce611",
+    "apps/infra/test/local/backoffice-gateway.test.ts": "a6cef3916e3800b276f19752a4bf67b2c04f7a3f",
+    "apps/infra/test/local/backoffice-invalid-url.test.ts": "c02efeda5e095a33170cb06076e5c95bbff065a9",
+    "apps/infra/test/local/backoffice-unconfigured.test.ts": "4771427d7234970a7098fcc47e6450030907d16a",
+    "apps/infra/test/local/backoffice-website-unconfigured.test.ts": "513c13239cc6c64a2c2982dfe21aac8f6e9e970b",
+    "apps/infra/test/local/backoffice-website.test.ts": "a66c5917a01e12c0baa6e16cdbfe67fa51fec2e9",
+    "apps/infra/test/local/backoffice.test.ts": "0744b854c3274665b71f864c3c34fdc148e7b25c",
+    "apps/infra/test/local/case-erasure-ledger.test.ts": "44f0dae6aa6f608b0e06360d21ba043a56046414",
+    "apps/infra/test/local/churn-expiry.test.ts": "35ec69472bc915828cb1f5652d0e3139b62ea594",
+    "apps/infra/test/local/client-maintenance-cli.test.ts": "725e6ebfdfcbd147f6f15f912abc9d2b30a36345",
+    "apps/infra/test/local/client-maintenance.test.ts": "164db2c3ce571a9dcc713bcd40c5a1fe1c6362c0",
+    "apps/infra/test/local/domain-erasure.test.ts": "b595b782868fab4d97fcd3fbf95da493a1ae30f0",
+    "apps/infra/test/local/domain-jurisdiction.test.ts": "0ecec3e3c7e83be81b7e45fc0c7da35f26ce8e96",
+    "apps/infra/test/local/domain-placement-smoke.test.ts": "224a10edcf1b7ffc30792767ea01a853e4dd0e16",
+    "apps/infra/test/local/onboarding-entry.test.ts": "4b64c67d2b873a3342c8412fe02175d38de7bdc1",
+    "apps/infra/test/local/queue-faults.test.ts": "e76657dbb211a81510b2454cfdf00e5342a09dc0",
+    "apps/infra/test/local/redelivery.test.ts": "3f48a26ddd197e861fee27a135689f0276076ff2",
+    "apps/infra/test/local/security-headers.test.ts": "f0874c22088d6943c0a6e83f978d180f010b4e76",
+    "apps/infra/test/local/www-app.test.ts": "0a6835be8affa6a5abf05f88226f71ea59944299",
+    "apps/www-app/src/blocks/loggedIn/blocks/account/update.ts": "66500494c86d4e63de2a7d70a235095c6f46882b",
+    "apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts": "725ac04e5b157ac2e8f36d18b922c33c3e35fdc1",
+    "apps/www-app/src/blocks/loggedIn/blocks/onboarding/update.ts": "e8c1ee8b3248cca0c124cda03684018f2f96a0e1",
+    "packages/onboarding/src/Client/AccountCaseRetention.policy.ts": "8aec23ac04fdfdae54f684238c59c7473d1312b9",
+    "packages/onboarding/src/Client/AccountWrite.policy.ts": "2dff270634dfb83ee108f9958222ac855718747a",
+    "packages/onboarding/src/Client/CaseErasure.policy.ts": "528ca4e7281ad3cf9565ab5d0c767d9ee5320721",
+    "packages/onboarding/src/Client/ClientOnboarding.aggregate.ts": "6eea738aac1b5dbe9ab3e3800e87e3b307dff67c",
+    "packages/onboarding/src/Client/ClientProgress.view.ts": "0ee795d0471244713adb48b4b98bc5d4c811fb82",
+    "packages/onboarding/src/Client/ReminderDelivery.policy.ts": "4e2bcc80362b2b8e2be4b7fc8f038d22fa6ed7a7",
+    "packages/onboarding/src/Client/Reminders.policy.ts": "a10c59a2929aaf7b508b3dc93fbd8c68497c6959",
+    "packages/onboarding/src/Client/ownWorkflow.ts": "e06e63c5a1f041a4d50f0329f827b9c08861c6e3",
+    "packages/onboarding/src/ClientCommandId.ts": "4e1826b33e9d3287f1660120c53e7e6c0dbfdfcf",
+    "patches/@alchemy.run__domain@2.0.0-beta.86.patch": "012bfea19152cbab0284a1c665b7f9a77b3747dd",
+    "tools/client-maintenance/src/main.ts": "c362f0fc7073390657084684341fc8ab6a433cac"
+  },
+  "outcome": "passed",
+  "fileTimings": [
+    {
+      "file": "apps/backend/test/auth/AuthRetention.postgres.test.ts",
+      "startTs": 1796169269986,
+      "endTs": 1796169271504.593,
+      "collectMs": 957.830807,
+      "beforeAllMs": 1,
+      "testMs": 1515.80078125,
+      "afterAllMs": 0.87939453125
+    },
+    {
+      "file": "apps/backend/test/auth/Session.postgres.test.ts",
+      "startTs": 1796169266820,
+      "endTs": 1796169268877.8457,
+      "collectMs": 1416.971969,
+      "beforeAllMs": 1,
+      "testMs": 2054.071533203125,
+      "afterAllMs": 2.08447265625
+    },
+    {
+      "file": "apps/backend/test/auth/password.postgres.test.ts",
+      "startTs": 1796169272559,
+      "endTs": 1796169273702.9106,
+      "collectMs": 918.0520610000001,
+      "beforeAllMs": 2,
+      "testMs": 1141.214111328125,
+      "afterAllMs": 0.08642578125
+    },
+    {
+      "file": "apps/backend/test/backoffice/auth/EmployeeAccounts.postgres.test.ts",
+      "startTs": 1796169274772,
+      "endTs": 1796169275792.9717,
+      "collectMs": 937.8953509999999,
+      "beforeAllMs": 1,
+      "testMs": 1018.85546875,
+      "afterAllMs": 0.78759765625
+    },
+    {
+      "file": "apps/infra/test/grants-local/auth-runtime-grants.test.ts",
+      "startTs": 1796169278967,
+      "endTs": 1796169304640.5745,
+      "collectMs": 2180.922626,
+      "beforeAllMs": 106,
+      "testMs": 25344.6982421875,
+      "afterAllMs": 219.965576171875
+    },
+    {
+      "file": "apps/infra/test/local/account-deletion.test.ts",
+      "startTs": 1796169500639,
+      "endTs": 1796169546262.0164,
+      "collectMs": 1722.490493,
+      "beforeAllMs": 16369,
+      "testMs": 28772.048095703125,
+      "afterAllMs": 481.062255859375
+    },
+    {
+      "file": "apps/infra/test/local/account-resolution.test.ts",
+      "startTs": 1796169771863,
+      "endTs": 1796169800815.0366,
+      "collectMs": 2967.525632,
+      "beforeAllMs": 27065,
+      "testMs": 1513.91845703125,
+      "afterAllMs": 373.1181640625
+    },
+    {
+      "file": "apps/infra/test/local/auth-rate-limit.test.ts",
+      "startTs": 1796169632664,
+      "endTs": 1796169654002.889,
+      "collectMs": 2282.031377,
+      "beforeAllMs": 19876,
+      "testMs": 1069.582275390625,
+      "afterAllMs": 393.306640625
+    },
+    {
+      "file": "apps/infra/test/local/backoffice-gateway.test.ts",
+      "startTs": 1796169590689,
+      "endTs": 1796169630171.5815,
+      "collectMs": 2412.583429,
+      "beforeAllMs": 31104,
+      "testMs": 7472.373291015625,
+      "afterAllMs": 905.078125
+    },
+    {
+      "file": "apps/infra/test/local/backoffice-invalid-url.test.ts",
+      "startTs": 1796169722441,
+      "endTs": 1796169768759.689,
+      "collectMs": 2032.7171799999999,
+      "beforeAllMs": 45096,
+      "testMs": 576.56298828125,
+      "afterAllMs": 646.1259765625
+    },
+    {
+      "file": "apps/infra/test/local/backoffice-unconfigured.test.ts",
+      "startTs": 1796169452147,
+      "endTs": 1796169498789.688,
+      "collectMs": 2880.396734,
+      "beforeAllMs": 45063,
+      "testMs": 975.6513671875,
+      "afterAllMs": 604.03662109375
+    },
+    {
+      "file": "apps/infra/test/local/backoffice-website-unconfigured.test.ts",
+      "startTs": 1796169611417,
+      "endTs": 1796169655971.6807,
+      "collectMs": 2938.882281,
+      "beforeAllMs": 43356,
+      "testMs": 583.934814453125,
+      "afterAllMs": 614.745849609375
+    },
+    {
+      "file": "apps/infra/test/local/backoffice-website.test.ts",
+      "startTs": 1796169697094,
+      "endTs": 1796169733892.0508,
+      "collectMs": 2723.181467,
+      "beforeAllMs": 34509,
+      "testMs": 1722.84375,
+      "afterAllMs": 566.20703125
+    },
+    {
+      "file": "apps/infra/test/local/backoffice.test.ts",
+      "startTs": 1796169536027,
+      "endTs": 1796169588149.0908,
+      "collectMs": 1715.650885,
+      "beforeAllMs": 34613,
+      "testMs": 17009.7646484375,
+      "afterAllMs": 499.3505859375
+    },
+    {
+      "file": "apps/infra/test/local/case-erasure-ledger.test.ts",
+      "startTs": 1796169655863,
+      "endTs": 1796169694152.417,
+      "collectMs": 1744.996098,
+      "beforeAllMs": 9372,
+      "testMs": 28481.09912109375,
+      "afterAllMs": 435.90576171875
+    },
+    {
+      "file": "apps/infra/test/local/churn-expiry.test.ts",
+      "startTs": 1796169829575,
+      "endTs": 1796169843885.87,
+      "collectMs": 2090.0851399999997,
+      "beforeAllMs": 6410,
+      "testMs": 7505.226318359375,
+      "afterAllMs": 395.643798828125
+    },
+    {
+      "file": "apps/infra/test/local/client-maintenance-cli.test.ts",
+      "startTs": 1796169308571,
+      "endTs": 1796169369681.513,
+      "collectMs": 2969.49522,
+      "beforeAllMs": 27134,
+      "testMs": 33278.076904296875,
+      "afterAllMs": 697.404541015625
+    },
+    {
+      "file": "apps/infra/test/local/client-maintenance.test.ts",
+      "startTs": 1796169548135,
+      "endTs": 1796169608286.8604,
+      "collectMs": 1762.023466,
+      "beforeAllMs": 38318,
+      "testMs": 21006.7529296875,
+      "afterAllMs": 827.282470703125
+    },
+    {
+      "file": "apps/infra/test/local/domain-erasure.test.ts",
+      "startTs": 1796169803670,
+      "endTs": 1796169831500.1494,
+      "collectMs": 2722.475681,
+      "beforeAllMs": 14589,
+      "testMs": 12845.3828125,
+      "afterAllMs": 394.149169921875
+    },
+    {
+      "file": "apps/infra/test/local/domain-jurisdiction.test.ts",
+      "startTs": 1796169736369,
+      "endTs": 1796169767339.2708,
+      "collectMs": 2368.250436,
+      "beforeAllMs": 23894,
+      "testMs": 6537.709716796875,
+      "afterAllMs": 537.61962890625
+    },
+    {
+      "file": "apps/infra/test/local/domain-placement-smoke.test.ts",
+      "startTs": 1796169810332,
+      "endTs": 1796169827357.4753,
+      "collectMs": 1888.792418,
+      "beforeAllMs": 11406,
+      "testMs": 5251.3857421875,
+      "afterAllMs": 368.089599609375
+    },
+    {
+      "file": "apps/infra/test/local/onboarding-entry.test.ts",
+      "startTs": 1796169658199,
+      "endTs": 1796169684003.665,
+      "collectMs": 2128.4719280000004,
+      "beforeAllMs": 24643,
+      "testMs": 793.268310546875,
+      "afterAllMs": 368.396728515625
+    },
+    {
+      "file": "apps/infra/test/local/queue-faults.test.ts",
+      "startTs": 1796169372020,
+      "endTs": 1796169449091.213,
+      "collectMs": 2170.7117470000003,
+      "beforeAllMs": 11484,
+      "testMs": 65135.145751953125,
+      "afterAllMs": 451.989501953125
+    },
+    {
+      "file": "apps/infra/test/local/redelivery.test.ts",
+      "startTs": 1796169308067,
+      "endTs": 1796169534210.838,
+      "collectMs": 2465.970541,
+      "beforeAllMs": 14715,
+      "testMs": 210967.818359375,
+      "afterAllMs": 460.558349609375
+    },
+    {
+      "file": "apps/infra/test/local/security-headers.test.ts",
+      "startTs": 1796169685977,
+      "endTs": 1796169720308.9497,
+      "collectMs": 1872.362628,
+      "beforeAllMs": 33848,
+      "testMs": 117.308349609375,
+      "afterAllMs": 366.680908203125
+    },
+    {
+      "file": "apps/infra/test/local/www-app.test.ts",
+      "startTs": 1796169770528,
+      "endTs": 1796169808335.221,
+      "collectMs": 2954.136854,
+      "beforeAllMs": 32797,
+      "testMs": 4557.16552734375,
+      "afterAllMs": 451.853515625
+    }
+  ]
+}
