@@ -3715,8 +3715,9 @@ or report a test result.
   - **Where tests live.** The skill's rule holds since 2026-11-15: every test,
     fake and test helper lives in its workspace's `test/` directory ("File
     naming"). Two things stay where they are. `apps/www-*` keep their tests
-    beside the code, as `EFFECT_UI.md` prescribes, with `src/testing/**`. The
-    recording Worker entries (`auth/recording/worker.ts`,
+    beside the code, as Effect UI's testing guide puts them
+    (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`), with
+    `src/testing/**`. The recording Worker entries (`auth/recording/worker.ts`,
     `onboarding/recording/worker.ts`) are deployable entries for the test
     stacks, not fakes, and `apps/infra/.oxlintrc.json` keeps them out of every
     stage. Pinned: `pourover-test-placement/in-test-folder` refuses a test file
