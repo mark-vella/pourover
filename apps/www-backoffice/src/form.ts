@@ -1,9 +1,9 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
-import { Rule, allValid, makeRules, validate } from "foldkit/fieldValidation";
 
 import { EmployeeEmail, EmployeeName } from "@pourover/auth/BackofficeRpcs";
+import { Rule, allValid, makeRules, validate } from "@pourover/ui-www/Field";
 
 import type { EmployeeForm, Login } from "./model.ts";
 

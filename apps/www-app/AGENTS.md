@@ -22,6 +22,18 @@ This file and the root `AGENTS.md` are Pourover's. Where they disagree with
 `apps/www-*` app; another app's `AGENTS.md` points here rather than copying
 them.
 
+## Effect UI migration in progress
+
+The Foldkit Blocks under `src/blocks/` still run the app: `src/entry.ts` starts
+them, and everything else in this file binds them. The Effect UI port is built
+beside them and reached only from tests until the root moves: `src/routes.ts`,
+the route union and its helpers; `src/pages/**`, one folder per route with each
+page's role files and tests; and `src/components/**`, view functions that more
+than one page uses. Those follow [`EFFECT_UI.md`](../../EFFECT_UI.md) with the
+departures `apps/www-backoffice/AGENTS.md` lists, not `FOLDKIT.md` or the
+overrides below. A page's golden test compares it with the Foldkit app's
+recorded markup through `src/testing/goldenPage.ts`.
+
 ## Overrides of `FOLDKIT.md`
 
 - **Step helpers stay with their Block.** `FOLDKIT.md` "File organization" has a

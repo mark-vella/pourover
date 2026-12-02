@@ -1,23 +1,21 @@
 import * as Schema from "effect/Schema";
-import { defineMessageUnion } from "foldkit/message";
-import { UrlRequest } from "foldkit/navigation";
-import { defineTaggedUnion } from "foldkit/schema";
-import { Url } from "foldkit/url";
+
+import * as UiSchema from "@effect/ui/UiSchema";
 
 import { BackofficeIdentity, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
 
-export const IdentityProblem = defineTaggedUnion({
+export const IdentityProblem = UiSchema.TaggedEnum({
   SignedOut: {},
   Denied: {},
   Unavailable: {},
 });
 
-export const LoginProblem = defineTaggedUnion({
+export const LoginProblem = UiSchema.TaggedEnum({
   Refused: {},
   Unavailable: {},
 });
 
-export const CreationProblem = defineTaggedUnion({
+export const CreationProblem = UiSchema.TaggedEnum({
   Duplicate: { userId: Schema.String },
   Rejected: {},
   Uncertain: {},
@@ -25,11 +23,7 @@ export const CreationProblem = defineTaggedUnion({
   Denied: {},
 });
 
-export const Message = defineMessageUnion({
-  ClickedLink: { request: UrlRequest },
-  ChangedUrl: { url: Url },
-  CompletedNavigateInternal: {},
-  CompletedLoadExternal: {},
+export const Message = UiSchema.TaggedEnum({
   SucceededLoadIdentity: { identity: BackofficeIdentity },
   FailedLoadIdentity: { problem: IdentityProblem },
   ClickedRetry: {},

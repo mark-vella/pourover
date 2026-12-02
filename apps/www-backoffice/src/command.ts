@@ -1,110 +1,98 @@
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
-import { load, pushUrl } from "foldkit/navigation";
 
-import { ApplicationBlock } from "./block.ts";
+import * as Command from "@effect/ui/Command";
+
 import { CreationProblem, IdentityProblem, LoginProblem, Message } from "./message.ts";
 import { BackofficeSession } from "./service/BackofficeSession.ts";
 
-export const NavigateInternal = ApplicationBlock.makeCommand("NavigateInternal", {
-  args: { url: Schema.String },
-  messages: [Message.CompletedNavigateInternal],
-  handler: function* () {
-    return ({ url }) => pushUrl(url).pipe(Effect.as(Message.CompletedNavigateInternal()));
-  },
-});
+export class LoadIdentity extends Command.Service<LoadIdentity>()("@pourover/www-backoffice/command/LoadIdentity", {
+  success: Message,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* BackofficeSession;
 
-export const LoadExternal = ApplicationBlock.makeCommand("LoadExternal", {
-  args: { href: Schema.String },
-  messages: [Message.CompletedLoadExternal],
-  handler: function* () {
-    return ({ href }) => load(href).pipe(Effect.as(Message.CompletedLoadExternal()));
-  },
-});
+      return () =>
+        session.identity.pipe(
+          Effect.map((identity) => Message.SucceededLoadIdentity({ identity })),
+          Effect.catchTags({
+            BackofficeUnauthorized: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.SignedOut() })),
+            BackofficeForbidden: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.Denied() })),
+            BackofficeUnavailable: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.Unavailable() })),
+          }),
+        );
+    }),
+  );
+}
 
-export const LoadIdentity = ApplicationBlock.makeCommand("LoadIdentity", {
-  messages: [Message.SucceededLoadIdentity, Message.FailedLoadIdentity],
-  handler: function* () {
-    const session = yield* BackofficeSession;
-
-    return () =>
-      session.identity.pipe(
-        Effect.map((identity) => Message.SucceededLoadIdentity({ identity })),
-        Effect.catch((error) =>
-          Effect.succeed(
-            Message.FailedLoadIdentity({
-              problem: Match.valueTags(error, {
-                BackofficeUnauthorized: () => IdentityProblem.SignedOut(),
-                BackofficeForbidden: () => IdentityProblem.Denied(),
-                BackofficeUnavailable: () => IdentityProblem.Unavailable(),
-              }),
-            }),
-          ),
-        ),
-      );
-  },
-});
-
-export const SendMagicLink = ApplicationBlock.makeCommand("SendMagicLink", {
+export class SendMagicLink extends Command.Service<SendMagicLink>()("@pourover/www-backoffice/command/SendMagicLink", {
   args: { email: Schema.String },
-  messages: [Message.SucceededSendMagicLink, Message.FailedSendMagicLink],
-  handler: function* () {
-    const session = yield* BackofficeSession;
+  success: Message,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* BackofficeSession;
 
-    return ({ email }) =>
-      session.sendMagicLink({ email }).pipe(
-        Effect.as(Message.SucceededSendMagicLink({ email })),
-        Effect.catch((error) =>
-          Effect.succeed(
-            Message.FailedSendMagicLink({
-              problem: Match.valueTags(error, {
-                BackofficeForbidden: () => LoginProblem.Refused(),
-                BackofficeUnavailable: () => LoginProblem.Unavailable(),
-              }),
-            }),
-          ),
-        ),
-      );
+      return ({ email }) =>
+        session.sendMagicLink({ email }).pipe(
+          Effect.as(Message.SucceededSendMagicLink({ email })),
+          Effect.catchTags({
+            BackofficeForbidden: () => Effect.succeed(Message.FailedSendMagicLink({ problem: LoginProblem.Refused() })),
+            BackofficeUnavailable: () =>
+              Effect.succeed(Message.FailedSendMagicLink({ problem: LoginProblem.Unavailable() })),
+          }),
+        );
+    }),
+  );
+}
+
+export class CreateEmployee extends Command.Service<CreateEmployee>()(
+  "@pourover/www-backoffice/command/CreateEmployee",
+  {
+    args: { name: Schema.String, email: Schema.String },
+    success: Message,
   },
-});
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* BackofficeSession;
 
-export const CreateEmployee = ApplicationBlock.makeCommand("CreateEmployee", {
-  args: { name: Schema.String, email: Schema.String },
-  messages: [Message.SucceededCreateEmployee, Message.FailedCreateEmployee],
-  handler: function* () {
-    const session = yield* BackofficeSession;
+      return ({ name, email }) =>
+        session.createEmployee({ name, email }).pipe(
+          Effect.map((account) => Message.SucceededCreateEmployee({ email, account })),
+          Effect.catchTags({
+            EmployeeAlreadyExists: ({ userId }) =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Duplicate({ userId }) })),
+            EmployeeInputInvalid: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Rejected() })),
+            EmployeeCreationUnavailable: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Uncertain() })),
+            BackofficeUnauthorized: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.SignedOut() })),
+            BackofficeForbidden: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Denied() })),
+          }),
+        );
+    }),
+  );
+}
 
-    return ({ name, email }) =>
-      session.createEmployee({ name, email }).pipe(
-        Effect.map((account) => Message.SucceededCreateEmployee({ email, account })),
-        Effect.catch((error) =>
-          Effect.succeed(
-            Message.FailedCreateEmployee({
-              email,
-              problem: Match.valueTags(error, {
-                EmployeeAlreadyExists: ({ userId }) => CreationProblem.Duplicate({ userId }),
-                EmployeeInputInvalid: () => CreationProblem.Rejected(),
-                EmployeeCreationUnavailable: () => CreationProblem.Uncertain(),
-                BackofficeUnauthorized: () => CreationProblem.SignedOut(),
-                BackofficeForbidden: () => CreationProblem.Denied(),
-              }),
-            }),
-          ),
-        ),
-      );
-  },
-});
+export class SignOut extends Command.Service<SignOut>()("@pourover/www-backoffice/command/SignOut", {
+  success: Message,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* BackofficeSession;
 
-export const SignOut = ApplicationBlock.makeCommand("SignOut", {
-  messages: [Message.SucceededSignOut, Message.FailedSignOut],
-  handler: function* () {
-    const session = yield* BackofficeSession;
-
-    return () =>
-      session.signOut.pipe(
-        Effect.as(Message.SucceededSignOut()),
-        Effect.catchTag("BackofficeUnavailable", () => Effect.succeed(Message.FailedSignOut())),
-      );
-  },
-});
+      return () =>
+        session.signOut.pipe(
+          Effect.as(Message.SucceededSignOut()),
+          Effect.catchTag("BackofficeUnavailable", () => Effect.succeed(Message.FailedSignOut())),
+        );
+    }),
+  );
+}

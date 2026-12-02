@@ -12,7 +12,7 @@ export const WwwBackoffice = (
   compatibility: { readonly date: string },
   access: Cloudflare.WorkerAccessConfig,
 ) =>
-  Cloudflare.Website.Foldkit("WwwBackoffice", {
+  Cloudflare.Website.Vite("WwwBackoffice", {
     ...wwwBackofficeSite,
     compatibility,
     observability: {

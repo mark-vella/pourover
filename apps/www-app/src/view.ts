@@ -3,7 +3,7 @@ import * as Match from "effect/Match";
 import { ApplicationComposition, LoggedInBinding, LoggedOutBinding } from "./composition/index.ts";
 import type { Model } from "./model.ts";
 
-const title = (model: typeof Model.Type): string =>
+export const title = (model: typeof Model.Type): string =>
   Match.value(model.route).pipe(
     Match.tag("Home", () => "Pourover"),
     Match.orElse(({ _tag }) => `${_tag} | Pourover`),

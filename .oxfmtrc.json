@@ -15,6 +15,7 @@
   "ignorePatterns": [
     "repos/**",
     "FOLDKIT.md",
+    "EFFECT_UI.md",
     ".agent/**",
     ".agents/**",
     ".claude/**",
@@ -28,6 +29,7 @@
     ".windsurf/**",
     "tools/oxlint/anti-slop/**",
     "docs/proof/**",
-    "packages/onboarding/openapi/**"
+    "packages/onboarding/openapi/**",
+    "apps/www-*/src/testing/golden/**"
   ]
 }

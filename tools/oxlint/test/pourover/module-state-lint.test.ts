@@ -21,9 +21,10 @@ const WORKSPACE = {
     "packages/auth/.oxlintrc.json",
     "packages/db/.oxlintrc.json",
     "packages/onboarding/.oxlintrc.json",
+    "packages/ui/www/.oxlintrc.json",
   ],
   // Only the plugins are linked, so a fixture under tools/ is written into the temporary workspace, not the checkout.
-  linked: ["node_modules", "tools/oxlint", "apps/www-app/node_modules", "apps/www-backoffice/node_modules"],
+  linked: ["node_modules", "tools/oxlint", "apps/www-app/node_modules"],
   tsconfig: {
     compilerOptions: {
       strict: true,
@@ -38,7 +39,7 @@ const WORKSPACE = {
 
 const STATE = "pourover-module-state(no-module-level-mutable-state)";
 
-// Foldkit's own rule also rejects a top-level `let` or `var` in a www-* app (apps/www-app/.oxlintrc.json).
+// Foldkit's own rule also rejects a top-level `let` or `var` in the www-app (apps/www-app/.oxlintrc.json).
 const FOLDKIT = "foldkit(no-module-level-mutable-state)";
 
 const WAITER = "pourover-module-state(shared-waiters)";
@@ -68,7 +69,7 @@ const perWorkspace: ReadonlyArray<Rejection> = [
     name: "a module let in apps/www-backoffice",
     file: "apps/www-backoffice/src/counter.ts",
     source: counter,
-    codes: [FOLDKIT, STATE],
+    codes: [STATE],
   },
   { name: "a module let in packages/api", file: "packages/api/src/counter.ts", source: counter, codes: [STATE] },
   { name: "a module let in packages/auth", file: "packages/auth/src/counter.ts", source: counter, codes: [STATE] },
@@ -80,6 +81,7 @@ const perWorkspace: ReadonlyArray<Rejection> = [
     source: counter,
     codes: [STATE],
   },
+  { name: "a module let in packages/ui/www", file: "packages/ui/www/src/counter.ts", source: counter, codes: [STATE] },
 ];
 
 const lint = (fixture: Fixture) => lintFixture(WORKSPACE, fixture);
