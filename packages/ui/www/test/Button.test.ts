@@ -29,7 +29,7 @@ const Clicks = Html.component({ name: "Clicks", props: Props, model: Schema.Stri
 const button = Locator.tag("button");
 
 describe("Button", () => {
-  it.effect("writes @foldkit/ui's attributes on an enabled button, and its click sends the message", () =>
+  it.effect("writes the button attributes on an enabled button, and its click sends the message", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Clicks, { isDisabled: false, type: "submit" });
 
