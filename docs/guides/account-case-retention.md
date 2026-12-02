@@ -682,15 +682,15 @@ alone: every census, every deploy and every change to a row.
      Worker, which selects `eu` through the same call as the deployable entries
      (`apps/infra/test/account-case-retention/worker.ts:380`): the aggregate,
      `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`.
-     The beta.87 release re-created the patch with the same hunks as
-     `patches/@alchemy.run__domain@2.0.0-beta.87.patch` (`c18af836…`), so the
-     hash asks for a rerun of the gate and the drill before this step. Whenever
-     the hash in `domain-jurisdiction-patch.md` section 2, or
+     Whenever the hash in `domain-jurisdiction-patch.md` section 2, or
      `sha256sum patches/@alchemy.run__domain@2.0.0-beta.87.patch`, differs from
      the one they last passed under, rerun them before this step. Pull request
      #105 then rewrote both tests' code without changing the patch, and neither
-     has run on Cloudflare since. The gate observes the model host's aggregate,
-     view, projection, stream and policy objects
+     has run on Cloudflare since. The beta.87 release then re-created the patch
+     with the same hunks as `patches/@alchemy.run__domain@2.0.0-beta.87.patch`
+     (`c18af836…`), so the hash asks for a rerun of the gate and the drill
+     before this step. The gate observes the model host's aggregate, view,
+     projection, stream and policy objects
      (`apps/infra/test/domain-placement/NativeObservation.ts:118-177`), the
      fixture's `Counters.CounterTotalView` among them
      (`apps/infra/test/local/domain-jurisdiction/model.ts:201`), but not the run

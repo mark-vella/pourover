@@ -3650,11 +3650,11 @@ Drizzle patch, the last bullet of this section.
   (`DurableObjects`, `Foldkit` and `Cloudflare/index`). The `lib` files are
   tsrs's emit of the patched `src`, which reproduces the published `lib` from
   the unpatched `src` byte for byte, apart from the trailing `sourceMappingURL`
-  line (measured on 2026-11-12 for each file).
-  `docs/guides/domain-jurisdiction-patch.md` gives the build (section 2), the
-  erasure, registration, read-validation and adapter hunks and the beta.86
-  layout they follow (section 5), each retirement condition (section 6) and the
-  patch hash (section 2).
+  line (measured on 2026-11-12 for each file, and again on beta.87 on
+  2026-12-01). `docs/guides/domain-jurisdiction-patch.md` gives the build
+  (section 2), the erasure, registration, read-validation and adapter hunks and
+  the beta.86 layout they follow (section 5), each retirement condition
+  (section 6) and the patch hash (section 2).
 - The hunk groups retire separately. The Domain patch is keyed by the exact
   version, and pnpm refuses to install an unused patch, so every
   `@alchemy.run/domain` bump must re-create or delete it.
