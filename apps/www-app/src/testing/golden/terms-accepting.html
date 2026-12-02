@@ -1,0 +1,35 @@
+<div class="bg-gray-100 min-h-screen">
+  <div class="min-h-screen">
+    <nav class="bg-blue-600 p-4 text-white">
+      <div class="flex items-center justify-between max-w-4xl mx-auto">
+        <a class="font-medium hover:bg-blue-700 px-3 py-1 rounded transition" href="/onboarding">
+          "Pourover"
+        </a>
+        <div class="flex gap-2 items-center">
+          <a class="font-medium hover:bg-blue-700 px-3 py-1 rounded transition" href="/account">
+            "Account"
+          </a>
+          <button class="bg-blue-700 cursor-pointer font-medium hover:bg-blue-800 px-4 py-1 rounded transition" tabindex="0" type="button">
+            "Sign Out"
+          </button>
+        </div>
+      </div>
+    </nav>
+    <main class="py-8">
+      <div class="max-w-4xl mx-auto px-4">
+        <p class="sr-only" id="onboarding-announcer" role="status"></p>
+        <div class="bg-white p-8 rounded-xl shadow-lg">
+          <h1 class="focus:outline-none font-bold mb-6 text-3xl text-gray-800" id="onboarding-screen-heading" tabindex="-1">
+            "Accept the terms"
+          </h1>
+          <p class="mb-6 text-gray-600">
+            "Pourover keeps your profile to run your account. You can ask us to delete it at any time."
+          </p>
+          <button aria-disabled="true" class="bg-gray-300 cursor-not-allowed font-medium py-3 rounded-lg text-gray-500 transition w-full" data-disabled="" tabindex="0" type="button">
+            "Accepting..."
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>

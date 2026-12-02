@@ -1,0 +1,65 @@
+<div class="bg-gray-100 min-h-screen">
+  <div class="min-h-screen">
+    <nav class="bg-blue-600 p-4 text-white">
+      <div class="flex items-center justify-between max-w-4xl mx-auto">
+        <a class="font-medium hover:bg-blue-700 px-3 py-1 rounded transition" href="/onboarding">
+          "Pourover"
+        </a>
+        <div class="flex gap-2 items-center">
+          <a class="font-medium hover:bg-blue-700 px-3 py-1 rounded transition" href="/account">
+            "Account"
+          </a>
+          <button class="bg-blue-700 cursor-pointer font-medium hover:bg-blue-800 px-4 py-1 rounded transition" tabindex="0" type="button">
+            "Sign Out"
+          </button>
+        </div>
+      </div>
+    </nav>
+    <main class="py-8">
+      <div class="max-w-md mx-auto px-4">
+        <div class="bg-white p-8 rounded-xl shadow-lg">
+          <h1 class="font-bold mb-2 text-3xl text-gray-800">
+            "Your account"
+          </h1>
+          <p class="break-words mb-8 text-gray-600">
+            "Signed in as sam@example.com"
+          </p>
+          <section aria-labelledby="confirm-identity-heading">
+            <h2 class="font-semibold mb-3 text-gray-800 text-xl" id="confirm-identity-heading">
+              "Confirm it's you"
+            </h2>
+            <p class="mb-6 text-gray-600">
+              "To delete your account, sign in again first. This stops someone who has your device or session from deleting it."
+            </p>
+            <div class="bg-red-50 border border-red-200 flex gap-4 items-center justify-between mb-6 p-3 rounded-lg text-red-700 text-sm" role="alert">
+              <p>
+                "That took longer than 10 minutes. Sign in again to confirm."
+              </p>
+            </div>
+            <form aria-label="Confirm it's you" class="space-y-6">
+              <input autocomplete="username" hidden="" name="username" type="text" value="sam@example.com">
+              <div>
+                <label class="block font-medium mb-1 text-gray-700 text-sm" for="reauthentication-password">
+                  "Password"
+                </label>
+                <input autocomplete="current-password" class="border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 px-4 py-2 rounded-lg w-full" id="reauthentication-password" type="password" value="">
+              </div>
+              <button aria-disabled="true" class="bg-gray-300 cursor-not-allowed font-medium py-3 rounded-lg text-gray-600 transition w-full" data-disabled="" tabindex="0" type="submit">
+                "Confirm with password"
+              </button>
+            </form>
+            <p class="my-4 text-center text-gray-500 text-sm">
+              "or"
+            </p>
+            <button class="bg-white border border-blue-600 cursor-pointer font-medium hover:bg-blue-50 py-3 rounded-lg text-blue-700 transition w-full" tabindex="0" type="button">
+              "Email me a sign-in link"
+            </button>
+            <button class="cursor-pointer font-medium hover:text-gray-800 mt-4 py-2 text-gray-600 w-full" tabindex="0" type="button">
+              "Cancel"
+            </button>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>

@@ -246,6 +246,7 @@ export const areas = {
       "tools/suppressions/test/",
       "tools/vendored-repos/test/",
       "tools/vitest-config/test/",
+      "apps/www-app/src/golden.test.ts",
       "apps/infra/test/browser/www-app.test.ts",
       "apps/infra/test/browser/shot-cases.test.ts",
       "apps/infra/test/browser/StageLock.test.ts",
