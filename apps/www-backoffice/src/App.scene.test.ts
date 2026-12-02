@@ -26,7 +26,7 @@ import {
 } from "./model.ts";
 import { title } from "./view.ts";
 
-const { role } = HtmlLocator;
+const { label, role } = HtmlLocator;
 
 const scene = HtmlScene.make(AppNoDeps, {});
 
@@ -68,6 +68,79 @@ describe("document title", () => {
   ])("%j is titled %s", (session, expected) => {
     expect(title(session)).toBe(expected);
   });
+});
+
+/** The field `labelText` names is invalid: it carries `aria-invalid` and points at its description, which says `message`. */
+const showsFieldError =
+  (labelText: string, id: string, message: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": "true", "aria-describedby": `${id}-description` })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toHaveText(message);
+
+const showsNoFieldError =
+  (labelText: string, id: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": false, "aria-describedby": false })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toBeAbsent();
+
+describe("field errors", () => {
+  it.effect("an empty sign-in submit says the email is required", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(signedOut())
+        .submit(role("form"))
+        .pipe(showsFieldError("Email", "login-email", "Email is required"));
+    }),
+  );
+
+  it.effect("a sign-in email without a domain is described as invalid until it is valid", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(signedOut())
+        .type(label("Email"), "owner@")
+        .pipe(showsFieldError("Email", "login-email", "Enter a valid email address"))
+        .type(label("Email"), "owner@example.test")
+        .pipe(showsNoFieldError("Email", "login-email"));
+    }),
+  );
+
+  it.effect("an empty employee submit says both fields are required", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(signedIn())
+        .submit(role("form"))
+        .pipe(
+          showsFieldError("Name", "employee-name", "Name is required"),
+          showsFieldError("Email", "employee-email", "Email is required"),
+        );
+    }),
+  );
+
+  it.effect("a 65-character employee name and an email without a domain are described, then clear when valid", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(signedIn())
+        .type(label("Name"), String.repeat(65)("a"))
+        .type(label("Email"), "ada")
+        .pipe(
+          showsFieldError("Name", "employee-name", "Name must be at most 64 characters"),
+          showsFieldError("Email", "employee-email", "Enter a valid email address"),
+        )
+        .type(label("Name"), "Ada Lovelace")
+        .type(label("Email"), "ada@example.test")
+        .pipe(showsNoFieldError("Name", "employee-name"), showsNoFieldError("Email", "employee-email"));
+    }),
+  );
 });
 
 describe("notices and problems", () => {

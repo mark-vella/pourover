@@ -159,7 +159,7 @@ describe("onboarding view", () => {
         .type(label("Display name"), String.repeat(65)("a"))
         .change(label("Country"), "MT")
         .expect(label("Display name"))
-        .toHaveAttribute("aria-describedby", "display-name-description")
+        .toHaveAttributes({ "aria-invalid": "true", "aria-describedby": "display-name-description" })
         .expect(Locator.attr("id", "display-name-description"))
         .toHaveText("Display name must be at most 64 characters")
         .expect(role("button", { name: "Continue" }))
@@ -168,6 +168,24 @@ describe("onboarding view", () => {
         .expectNone()
         .expect(role("heading", { name: "Tell us about you" }))
         .toExist();
+    }),
+  );
+
+  it.effect("a blank display name is described as required, and a name that fits shows no error", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(loaded(needsProfile))
+        .type(label("Display name"), "   ")
+        .expect(label("Display name"))
+        .toHaveAttributes({ "aria-invalid": "true", "aria-describedby": "display-name-description" })
+        .expect(Locator.attr("id", "display-name-description"))
+        .toHaveText("Display name is required")
+        .type(label("Display name"), "Sam")
+        .expect(label("Display name"))
+        .toHaveAttributes({ "aria-invalid": false, "aria-describedby": false })
+        .expect(Locator.attr("id", "display-name-description"))
+        .toBeAbsent();
     }),
   );
 

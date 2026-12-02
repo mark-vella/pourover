@@ -237,6 +237,69 @@ describe("password reset", () => {
   );
 });
 
+/** The field `labelText` names is invalid: it carries `aria-invalid` and points at its description, which says `message`. */
+const showsFieldError =
+  (labelText: string, id: string, message: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": "true", "aria-describedby": `${id}-description` })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toHaveText(message);
+
+const showsNoFieldError =
+  (labelText: string, id: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": false, "aria-describedby": false })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toBeAbsent();
+
+describe("login field errors", () => {
+  const signUp = UiStruct.evolve(initModel(), { mode: Mode.SignUp() });
+
+  const choosing = UiStruct.evolve(initModel(), { mode: Mode.ChooseNewPassword({ token: redactResetToken("t0ken") }) });
+
+  it.effect.each([
+    { model: initModel(), field: "Email", id: "email", invalid: "", message: "Email is required" },
+    { model: initModel(), field: "Email", id: "email", invalid: "sam@", message: "Please enter a valid email" },
+    { model: initModel(), field: "Password", id: "password", invalid: "", message: "Password is required" },
+    { model: signUp, field: "Name", id: "name", invalid: "", message: "Name is required" },
+    { model: signUp, field: "Email", id: "email", invalid: "sam", message: "Please enter a valid email" },
+    { model: signUp, field: "Password", id: "password", invalid: "short", message: "Must be at least 8 characters" },
+    {
+      model: choosing,
+      field: "New password",
+      id: "password",
+      invalid: "short",
+      message: "Must be at least 8 characters",
+    },
+  ] as const)('$field given "$invalid" says $message', ({ model, field, id, invalid, message }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model)
+        .type(label(field), invalid)
+        .pipe(showsFieldError(field, id, message));
+    }),
+  );
+
+  it.effect.each([
+    { model: initModel(), field: "Email", id: "email", valid: "sam@example.com" },
+    { model: initModel(), field: "Password", id: "password", valid: "x" },
+    { model: signUp, field: "Name", id: "name", valid: "Sam" },
+    { model: signUp, field: "Password", id: "password", valid: "correct horse" },
+    { model: choosing, field: "New password", id: "password", valid: "correct horse" },
+  ] as const)('$field given "$valid" after a blank shows no error', ({ model, field, id, valid }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model).type(label(field), "").type(label(field), valid).pipe(showsNoFieldError(field, id));
+    }),
+  );
+});
+
 describe("login notices", () => {
   const typed = UiStruct.evolve(initModel(), { email: Valid({ value: "sam@example.com" }) });
 
