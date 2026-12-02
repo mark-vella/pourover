@@ -114,7 +114,7 @@
         "host": "apps/backend/src/onboarding/composeOnboarding.ts"
       }
     ],
-    // AGENTS.md "File naming": a test lives in its workspace's test/, or src/ in a Foldkit web app. The workspaces are
+    // AGENTS.md "File naming": a test lives in its workspace's test/, or src/ in an Effect UI web app. The workspaces are
     // pnpm-workspace.yaml's patterns, so a new workspace or www-* app needs no edit here.
     "pourover-test-placement/in-test-folder": [
       "error",

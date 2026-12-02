@@ -10,9 +10,10 @@ import type { BuiltWorker, BundledModule } from "./BuiltWorkers.ts";
 // until a change lists it here.
 export const betterAuthWorkers: ReadonlyArray<string> = ["Auth"];
 
-// Packages that only develop or test an app, refused in every bundle whichever manifest section lists them. Moving one
-// into `dependencies` is the mistake this catches: the Foldkit Vite plugin then bundles the DevTools overlay
-// (`AGENTS.md`, "Effect UI web apps").
+// Packages that only develop or test an app, refused in every bundle whichever manifest section lists them. None
+// belongs in what a deploy ships. `DevToolsVite.plugin` adds the DevTools client only under `vite dev`
+// (`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`), so `@effect/ui-devtools` in a bundle means
+// the app's own code imports it. Foldkit's two DevTools packages stay listed while its pins remain.
 const devToolPackages: ReadonlyArray<string> = [
   "@foldkit/devtools",
   "@foldkit/devtools-mcp",

@@ -9,8 +9,8 @@ import * as String from "effect/String";
 
 /**
  * Attributes that only a rendering framework reads. Neither a user, a stylesheet, a test locator nor assistive
- * technology sees them, so they are dropped. The renderer before Effect UI wrote none (measured on every golden state);
- * the Effect UI port adds its own here, each with the reason.
+ * technology sees them, so they are dropped. Neither the renderer that recorded the golden files nor Effect UI's writes
+ * any (measured on every golden state), so the list is empty.
  */
 const frameworkAttributes: ReadonlyArray<string> = [];
 
