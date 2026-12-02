@@ -9,7 +9,7 @@ import * as Tracer from "effect/Tracer";
 
 /**
  * The per-event tracer `Cloudflare.Telemetry()` registers (@alchemy.run/cloudflare src/Workers/Telemetry.ts:240). It is
- * internal at 2.0.0-beta.86 ("Not exported from the Cloudflare barrel", src/Workers/CloudflareTracer.ts:7) and loads
+ * internal at 2.0.0-beta.87 ("Not exported from the Cloudflare barrel", src/Workers/CloudflareTracer.ts:7) and loads
  * through the package's "./*" export. OnboardingTelemetry.test.ts fails on the tracer's outcomes if it changes.
  */
 import { layer as cloudflareTracerLayer } from "@alchemy.run/cloudflare/Workers/CloudflareTracer";

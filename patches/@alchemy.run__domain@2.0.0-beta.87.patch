@@ -1291,10 +1291,10 @@ index a907afe43f5dc41ada5a21071d39f493f47f2107..8a002cd46395aae6325afbdd2d7f06ca
  function readEvents(api, entry, name, options) {
      const keySchema = keySchemaOf(entry);
 diff --git a/lib/Watch.js b/lib/Watch.js
-index bc28d3af6d2b80ed538d8525daacfb155adaf547..fb776744616ba50a0de3ae21c23ef8a7eb7ccf76 100644
+index 66892e1920e1ace0603f8107eb335dae61a8105a..35418c745b26c52ca65a8db2fe9d021c7679467e 100644
 --- a/lib/Watch.js
 +++ b/lib/Watch.js
-@@ -71,14 +71,16 @@ const encode = (validate, entry, subscription, ref, items, cursor) => Effect.gen
+@@ -75,14 +75,16 @@ const encode = (validate, entry, subscription, ref, items, cursor) => Effect.gen
      };
  }).pipe(Effect.orDie);
  /**
@@ -1314,7 +1314,7 @@ index bc28d3af6d2b80ed538d8525daacfb155adaf547..fb776744616ba50a0de3ae21c23ef8a7
              ...items,
              {
                  state: null,
-@@ -105,7 +107,8 @@ export const viewPush = (kernel, view, validatorOf) => (key, subscription, snaps
+@@ -109,7 +111,8 @@ export const viewPush = (kernel, view, validatorOf) => (key, subscription, snaps
          value: matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
      })));
      const cursor = fresh.length > 0 ? fresh[fresh.length - 1].seq : subscription.cursor;
@@ -1324,7 +1324,7 @@ index bc28d3af6d2b80ed538d8525daacfb155adaf547..fb776744616ba50a0de3ae21c23ef8a7
      return yield* encode(validatorOf(view.viewName), view, marked.subscription, ref, marked.items, cursor);
  });
  /** What a stream key's subscriber receives after an append (or when it connects). */
-@@ -125,7 +128,8 @@ export const streamPush = (kernel, stream, validatorOf) => (key, subscription, m
+@@ -129,7 +132,8 @@ export const streamPush = (kernel, stream, validatorOf) => (key, subscription, m
          value: matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
      })));
      const cursor = fresh.length > 0 ? fresh[fresh.length - 1].seq : subscription.cursor;
@@ -1333,8 +1333,7 @@ index bc28d3af6d2b80ed538d8525daacfb155adaf547..fb776744616ba50a0de3ae21c23ef8a7
 +    const marked = markCaughtUp(subscription, current, items, cursor);
      return yield* encode(validatorOf(stream.streamName), stream, marked.subscription, ref, marked.items, cursor);
  });
- //# sourceMappingURL=Watch.js.map
-\ No newline at end of file
+ /**
 diff --git a/src/Api.ts b/src/Api.ts
 index 67b12f537fc68e1a558d103cb4b439a4f0200bd6..3cebe9b16fa6458c9794782069d8051459b30e1f 100644
 --- a/src/Api.ts
@@ -2968,10 +2967,10 @@ index 751b37cafd7dffd6fc3998120b8df5db20e7b0de..20881c563f26586ce79ec2ea99ef730e
  
  /** Callbacks for a resumable event feed. The app stores the cursor after applying each entry. */
 diff --git a/src/Watch.ts b/src/Watch.ts
-index 015ed1a08b8f1f2b4760f14849e1b8e2cc46143a..175bc7bf1d206db55dbb2358ca5de5c6814d8f1b 100644
+index efb14b1920f7812f617794e0391db9e2647b7b1b..77eb6b61d8430f57f030c71210f26101d47f842f 100644
 --- a/src/Watch.ts
 +++ b/src/Watch.ts
-@@ -129,15 +129,22 @@ const encode = (
+@@ -134,15 +134,22 @@ const encode = (
    }).pipe(Effect.orDie);
  
  /**
@@ -2997,7 +2996,7 @@ index 015ed1a08b8f1f2b4760f14849e1b8e2cc46143a..175bc7bf1d206db55dbb2358ca5de5c6
            ...items,
            {
              state: null,
-@@ -183,7 +190,8 @@ export const viewPush =
+@@ -188,7 +195,8 @@ export const viewPush =
          })),
        );
        const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
@@ -3007,7 +3006,7 @@ index 015ed1a08b8f1f2b4760f14849e1b8e2cc46143a..175bc7bf1d206db55dbb2358ca5de5c6
        return yield* encode(
          validatorOf(view.viewName),
          view,
-@@ -229,7 +237,8 @@ export const streamPush =
+@@ -234,7 +242,8 @@ export const streamPush =
          })),
        );
        const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;

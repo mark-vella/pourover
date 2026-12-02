@@ -14,7 +14,7 @@ const review =
   "the vendored drizzle-kit no longer reads each snapshot at `./${path}`. Read `upgradeFolder` in " +
   "repos/alchemy/packages/drizzle/src/Schema.ts and `validateWithReport` in " +
   "repos/drizzle-orm/drizzle-kit/src/utils/utils-node.ts. If Alchemy now passes a cwd-relative folder, or drizzle-kit " +
-  "reads the path as given, delete patches/@alchemy.run__drizzle@2.0.0-beta.86.patch and its `patchedDependencies` " +
+  "reads the path as given, delete patches/@alchemy.run__drizzle@2.0.0-beta.87.patch and its `patchedDependencies` " +
   "entry, then run `pnpm --filter @pourover/infra run plan --stage prod` with `MAIL_FROM` set: the plan must compute, " +
   "not fail with `DrizzleKitFailed` and an ENOENT on `.//tmp/alchemy-drizzle-…`. Otherwise re-derive the hunk from " +
   "the new `upgradeFolder` (docs/guides/database.md section 6).";

@@ -330,7 +330,7 @@ describe("listNamespaces", () => {
       const urls = yield* Ref.get(requested);
 
       expect(urls).toStrictEqual([
-        "https://api.cloudflare.test/client/v4/accounts/cloudflare-account/workers/durable_objects/namespaces?page=1",
+        "https://api.cloudflare.test/client/v4/accounts/cloudflare-account/workers/durable_objects/namespaces?page=1&per_page=1000",
       ]);
     }),
   );

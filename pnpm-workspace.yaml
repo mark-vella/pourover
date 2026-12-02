@@ -30,24 +30,24 @@ catalogs:
   runtime:
     # Cloudflare.providers() declares its type through @alchemy.run/acme and @alchemy.run/docker; @pourover/infra emits
     # that type, so it depends on both.
-    "@alchemy.run/acme": 2.0.0-beta.86
-    "@alchemy.run/better-auth": 2.0.0-beta.86
-    "@alchemy.run/cloudflare": 2.0.0-beta.86
-    "@alchemy.run/docker": 2.0.0-beta.86
-    "@alchemy.run/domain": 2.0.0-beta.86
-    "@alchemy.run/drizzle": 2.0.0-beta.86
-    "@alchemy.run/github": 2.0.0-beta.86
-    "@alchemy.run/planetscale": 2.0.0-beta.86
-    "@alchemy.run/sql": 2.0.0-beta.86
+    "@alchemy.run/acme": 2.0.0-beta.87
+    "@alchemy.run/better-auth": 2.0.0-beta.87
+    "@alchemy.run/cloudflare": 2.0.0-beta.87
+    "@alchemy.run/docker": 2.0.0-beta.87
+    "@alchemy.run/domain": 2.0.0-beta.87
+    "@alchemy.run/drizzle": 2.0.0-beta.87
+    "@alchemy.run/github": 2.0.0-beta.87
+    "@alchemy.run/planetscale": 2.0.0-beta.87
+    "@alchemy.run/sql": 2.0.0-beta.87
     "@effect/platform-browser": 4.1.7
     "@effect/platform-node": 4.1.7
     "@effect/sql-pg": 4.1.7
     "@effect/sql-sqlite-do": 4.1.7
     "@foldkit/ui": 0.170.0-canary.54f8bcd443b4
     "@better-auth/drizzle-adapter": 1.7.10
-    "@distilled.cloud/cloudflare": 1.0.0-rc.19
-    "@distilled.cloud/planetscale": 1.0.0-rc.19
-    alchemy: 2.0.0-beta.86
+    "@distilled.cloud/cloudflare": 1.0.0-rc.20
+    "@distilled.cloud/planetscale": 1.0.0-rc.20
+    alchemy: 2.0.0-beta.87
     better-auth: 1.7.10
     clsx: 2.1.1
     # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
@@ -59,7 +59,7 @@ catalogs:
     # better-auth's plugin types reference zod; @pourover/auth names them in its emitted declarations.
     zod: 4.6.7
   development:
-    "@alchemy.run/test": 2.0.0-beta.86
+    "@alchemy.run/test": 2.0.0-beta.87
     "@axe-core/playwright": 4.14.0
     "@effect/vitest": 4.1.7
     "@effect/tsgo": 0.74.1
@@ -97,5 +97,5 @@ allowBuilds:
   lefthook: true
   workerd: true
 patchedDependencies:
-  "@alchemy.run/domain@2.0.0-beta.86": patches/@alchemy.run__domain@2.0.0-beta.86.patch
-  "@alchemy.run/drizzle@2.0.0-beta.86": patches/@alchemy.run__drizzle@2.0.0-beta.86.patch
+  "@alchemy.run/domain@2.0.0-beta.87": patches/@alchemy.run__domain@2.0.0-beta.87.patch
+  "@alchemy.run/drizzle@2.0.0-beta.87": patches/@alchemy.run__drizzle@2.0.0-beta.87.patch

@@ -104,7 +104,7 @@ the same forward. A link carries the host the sign-up came through, so a sign-up
 through the app gets an app link (section 3, "Deploy inputs"). Better Auth
 answers 302 with the session cookie, so the click signs the user in. The gateway
 passes the redirect and every `Set-Cookie` through as they are. It does not use
-Alchemy's fetch client for this. At beta.86, as at beta.84 and beta.85, that
+Alchemy's fetch client for this. At beta.87, as at beta.84 to beta.86, that
 client forwards the incoming request, but it rebuilds the response and
 re-serialises every `Set-Cookie`, and its `HttpClientRequest` path rebuilds the
 request too (inferred from source; `AGENTS.md` cites the lines).
@@ -554,7 +554,7 @@ stack. The scenarios each use a fresh email:
     `Origin`; the watch's upgrade carries the same. `watchProgress` in
     `Scenario.ts` counts equal frames in a row once, because a `ReminderDue`
     raises the View's version with the same progress
-    (`@alchemy.run/domain/src/Watch.ts:171-183`, as patched). It waits for each
+    (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched). It waits for each
     step's state and then for `completed`. The watch moves through
     `not-started`, three `in-progress` states, `finishing` and `completed`, in
     that order; the raw frames go in the failure message. `completed` comes from
@@ -589,7 +589,7 @@ installed Alchemy packages:
 - `node_modules/alchemy/src/Apply.ts:484-488` and `:494-517`. Outside a
   dependency cycle, a downstream waits for the upstream's final deploy. Inside
   one, it waits only for the placeholder.
-- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5196-5232`. A Worker's
+- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5212-5248`. A Worker's
   placeholder step uploads a stub script and already returns its name and URL.
 
 **Timing.** The scenarios run concurrently. A link that never arrives holds the

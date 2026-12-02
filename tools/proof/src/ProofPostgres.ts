@@ -47,7 +47,7 @@ const worldLabel = "pourover.proof.world";
 const stackName = "PouroverProofPostgres";
 
 // Alchemy stamps its stack on every container it creates (createInternalTags, alchemy/src/Tags.ts:39-47, applied at
-// @alchemy.run/docker/src/Container.ts:692-700), so the sweep selects only containers this stack made.
+// @alchemy.run/docker/src/Container.ts:927-943), so the sweep selects only containers this stack made.
 const stackLabel = `alchemy::stack=${stackName}`;
 
 export class DockerUnavailable extends Schema.TaggedError<DockerUnavailable, { readonly brand: unique symbol }>()(
@@ -98,11 +98,11 @@ const messageOf = (cause: Cause.Cause<unknown>) => {
   return firstLine(Predicate.isError(error) ? error.message : Formatter.format(error));
 };
 
-// The stack of examples/docker-postgres/alchemy.run.ts:24-55 in repos/alchemy, for one run: the image, and one
+// The stack of examples/docker-postgres/alchemy.run.ts:24-56 in repos/alchemy, for one run: the image, and one
 // container with no volume or network. Its data lives in a tmpfs over the image's volume, so nothing outlives the
 // container. "127.0.0.1:" as the external port publishes it on loopback only, at a port Docker picks: the provider
-// passes it on as `-p 127.0.0.1::5432/tcp` (@alchemy.run/docker/src/Container.ts:769-776), and reports the port Docker
-// assigned (toPortAttributes, :1114-1125).
+// passes it on as `-p 127.0.0.1::5432/tcp` (@alchemy.run/docker/src/Container.ts:1059-1066), and reports the port Docker
+// assigned (toPortAttributes, :1647-1658).
 const postgresStack = ({
   container,
   stage,
@@ -429,7 +429,7 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
         // Alchemy's own destroy of the stack, from the same rows. A create cut short leaves a row without
         // attributes, whose container Alchemy looks up by its name and removes
         // (repos/alchemy/packages/alchemy/src/Apply.ts:2241-2300), and a container already gone counts as removed
-        // (@alchemy.run/docker/src/Container.ts:582-586).
+        // (@alchemy.run/docker/src/Container.ts:769-773).
         const remove = Effect.scoped(
           Effect.flatMap(Alchemist.plan({ stack, stage, operation: "destroy" }), Alchemist.apply),
         ).pipe(

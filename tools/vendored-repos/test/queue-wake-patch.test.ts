@@ -9,7 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 const review =
   "The vendored Domain Durable Object queue changed its busy return or its lease release. Upstream may now keep a wake " +
   "for a busy drain. Run `pnpm --filter @pourover/infra exec vitest run test/local/redelivery.test.ts " +
-  "test/local/queue-faults.test.ts` with the queue hunks removed from patches/@alchemy.run__domain@2.0.0-beta.86.patch. " +
+  "test/local/queue-faults.test.ts` with the queue hunks removed from patches/@alchemy.run__domain@2.0.0-beta.87.patch. " +
   "Remove only the queue hunks, and only if every queue case in both files passes without them, including view " +
   "outbox, combined failure, ended-pass kick and lost-answer restart. Keep the erasure hunks and the patch entry " +
   "until their own check retires them (docs/guides/domain-jurisdiction-patch.md).";

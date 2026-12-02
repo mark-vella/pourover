@@ -790,7 +790,7 @@ export const promises = {
       "The commands of one workflow run one at a time, because Domain's host decides each inside the Durable Object's blockConcurrencyWhile and Pourover adds no lock of its own",
     cells: {
       check: notApplicable(
-        "Domain.InMemory orders a workflow's commands with its own semaphore (@alchemy.run/domain/src/InMemory.ts:398), not the Cloudflare host's blockConcurrencyWhile (@alchemy.run/domain/src/Cloudflare/index.ts:146-150), so a test here would prove the in-memory host's order, not the deployed one's.",
+        "Domain.InMemory orders a workflow's commands with its own semaphore (@alchemy.run/domain/src/InMemory.ts:399), not the Cloudflare host's blockConcurrencyWhile (@alchemy.run/domain/src/Cloudflare/index.ts:146-150), so a test here would prove the in-memory host's order, not the deployed one's.",
       ),
       postgres: notApplicable("Commands are ordered inside the Durable Object; Postgres runs none of them."),
       grants: notApplicable("Commands are ordered inside the Durable Object; no role takes part."),
@@ -2021,7 +2021,7 @@ export const fileGuards = {
   "apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts": ["liveProgress"],
   "apps/www-app/src/blocks/loggedIn/blocks/account/update.ts": ["accountDeletionByClient"],
   "tools/client-maintenance/src/main.ts": ["ownerResolution", "accountDeletionByOwner", "restoreReapply"],
-  "patches/@alchemy.run__domain@2.0.0-beta.86.patch": [
+  "patches/@alchemy.run__domain@2.0.0-beta.87.patch": [
     "oneCommandAtATime",
     "queueRecovery",
     "liveProgress",
