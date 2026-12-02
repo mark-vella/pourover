@@ -3329,7 +3329,10 @@ that commit's full SHA:
 `git subtree add --prefix=repos/effect-ui https://github.com/Effect-TS/ui.git 9a74c8278e18ceea2ef0aa153d1b78fb69a8694a --squash`.
 The archive never moves, so the pins, the subtree and their form in the check
 below go together when Pourover moves to the first Effect release that ships
-`effect/ui`.
+`effect/ui`. The snapshot's publish step reformats the source and moves its doc
+comments, so a line number in `repos/effect-ui` is not the line in the installed
+package (measured in review on 2026-12-01: the code is the same). Cite
+`repos/effect-ui`.
 
 | Directory           | Upstream                                          | Upstream ref                                                                                                                                     | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                              |
 | ------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3352,13 +3355,14 @@ trailer of the latest squash commit for that directory. A pkg.pr.new snapshot
 pin, `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, such as
 `https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, must name the package it
 pins as `<name>`, its vendored `package.json` must read `0.0.0`, which a
-snapshot publishes, and `<sha>` must start that trailer too. That trailer comes
-from git history, so a shallow clone that ends before that commit fails with
-`SubtreeHistoryMissing`. A failed git command, such as one outside a repository,
-fails with `GitCommandFailed` and git's stderr. Run git in this package only
-through `runGit`, which clears the repository variables listed by
-`git rev-parse --local-env-vars`. Hooks in a linked worktree export `GIT_DIR`,
-which would otherwise send every git call to the pushing repository.
+snapshot publishes, and `<sha>` must start that trailer too. The check does not
+compare `<owner>/<repo>` with the subtree's upstream, so a pin edit is reviewed
+for it. That trailer comes from git history, so a shallow clone that ends before
+that commit fails with `SubtreeHistoryMissing`. A failed git command, such as
+one outside a repository, fails with `GitCommandFailed` and git's stderr. Run
+git in this package only through `runGit`, which clears the repository variables
+listed by `git rev-parse --local-env-vars`. Hooks in a linked worktree export
+`GIT_DIR`, which would otherwise send every git call to the pushing repository.
 
 ## Patched dependencies
 
