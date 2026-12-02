@@ -66,7 +66,7 @@ export const ReminderStop = UiSchema.TaggedEnum({
 
 export type ReminderStop = typeof ReminderStop.Type;
 
-/** The page's state, with the last route it heard, which decides whether the watch runs. */
+/** The page's state, with the route it holds at the last address it heard, which decides whether the watch runs. */
 export const OnboardingPageModel = Schema.Struct({
   userId: UserId,
   route: LoggedInRoute,

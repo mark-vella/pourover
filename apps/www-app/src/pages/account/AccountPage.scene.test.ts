@@ -1,13 +1,17 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
-import { describe } from "vitest";
+import { describe, expect } from "vitest";
 
 import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
 import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
 import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
+import * as Router from "@effect/ui/Router";
 import * as Locator from "@effect/ui/testing/Locator";
+import * as TestHost from "@effect/ui/testing/TestHost";
 import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
@@ -15,8 +19,10 @@ import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { UserId } from "@pourover/onboarding/UserId";
 
 import { redactPassword } from "../../domain/Password.ts";
-import { LoggedInRoute } from "../../routes.ts";
-import { AccountPageNoDeps } from "./AccountPage.ts";
+import { ApplicationRoute, LoggedInRoute, stopRemindersSearch } from "../../routes.ts";
+import { AuthSession, AuthenticationUnavailable } from "../../service/AuthSession.ts";
+import { Onboarding } from "../../service/Onboarding.ts";
+import { AccountPage, AccountPageNoDeps } from "./AccountPage.ts";
 import {
   ChangePassword,
   DeleteAccount,
@@ -959,5 +965,94 @@ describe("changing the password", () => {
         )
         .emitted(AccountPageEvents.LostSession());
     }),
+  );
+});
+
+/** The page with its own Commands on the test host, the Router at `route`, over stand-in auth and onboarding services. */
+const onTestHost =
+  (
+    route: ApplicationRoute,
+    session: Partial<typeof AuthSession.Service>,
+    onboarding: Partial<typeof Onboarding.Service> = {},
+  ) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(
+      Layer.build(
+        Layer.mergeAll(
+          Layer.mock(AuthSession, session),
+          Layer.mock(Onboarding, onboarding),
+          Router.memory({ routes: ApplicationRoute, url: ApplicationRoute.print(route) }),
+        ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
+      (context) => Effect.provideContext(effect, context),
+    );
+
+/** Reads of who is signed in, counted, each answered by `answer` with its number, from 1. */
+const countedReads = (answer: (read: number) => Effect.Effect<Option.Option<string>, AuthenticationUnavailable>) => {
+  const reads = { count: 0 };
+
+  const signedInEmail = Effect.suspend(() => {
+    reads.count += 1;
+
+    return answer(reads.count);
+  });
+
+  return { reads, signedInEmail };
+};
+
+const samSignedIn = Effect.succeedSome("sam@example.com");
+
+describe("the account page on the test host", () => {
+  it.effect("after a failed read, a signed-in Back to the reset link's address reads who is signed in again", () => {
+    const { reads, signedInEmail } = countedReads((read) =>
+      read === 1 ? Effect.fail(AuthenticationUnavailable.make({})) : samSignedIn,
+    );
+
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AccountPage, { userId, initialRoute: atAccount });
+
+      yield* play.expect(Locator.text("We could not load your account details.")).toExist();
+
+      const navigation = yield* Router.Router;
+
+      yield* navigation.push(ApplicationRoute.ResetPassword());
+      yield* play.expect(Locator.text("Signed in as sam@example.com")).toExist();
+      yield* navigation.push(atAccount);
+      yield* TestHost.settle;
+
+      expect(reads.count).toBe(2);
+    }).pipe(onTestHost(atAccount, { signedInEmail }));
+  });
+
+  it.effect(
+    "a signed-in Back to the home, login or reset link's address neither reads who is signed in again nor changes the expired-link notice",
+    () => {
+      const { reads, signedInEmail } = countedReads(() => samSignedIn);
+
+      return Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AccountPage, { userId, initialRoute: expiredLink });
+
+        yield* play.expect(Locator.text("Signed in as sam@example.com")).toExist();
+        yield* play.expect(holding(role("alert"), linkNotice)).toExist();
+
+        const navigation = yield* Router.Router;
+
+        yield* Effect.forEach(
+          [
+            ApplicationRoute.Home(),
+            ApplicationRoute.Login(),
+            ApplicationRoute.Login({ search: stopRemindersSearch(true) }),
+            ApplicationRoute.ResetPassword(),
+            atAccount,
+          ],
+          (route) => Effect.andThen(navigation.push(route), TestHost.settle),
+          { concurrency: 1 },
+        );
+
+        yield* play.expect(holding(role("alert"), linkNotice)).toExist();
+
+        expect(reads.count).toBe(1);
+      }).pipe(onTestHost(expiredLink, { signedInEmail }));
+    },
   );
 });

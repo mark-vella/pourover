@@ -7,7 +7,7 @@ import * as Router from "@effect/ui/Router";
 
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { LoggedInRoute } from "../../routes.ts";
+import { ApplicationRoute, signedInRoute } from "../../routes.ts";
 import {
   ChangePassword,
   DeleteAccount,
@@ -22,8 +22,11 @@ import { AccountPageModel, initModel, showsAccount, startLoading } from "./model
 import { update } from "./update.ts";
 import { view } from "./view.ts";
 
-/** The signed-in user and the address the page opens at. Later addresses reach the page through its own Router Subscription. */
-const AccountPageProps = Schema.Struct({ userId: UserId, initialRoute: LoggedInRoute });
+/**
+ * The signed-in user and the address the page opens at, as the Router holds it. Later addresses reach the page through
+ * its own Router Subscription. The page holds each address as `signedInRoute` reads it.
+ */
+const AccountPageProps = Schema.Struct({ userId: UserId, initialRoute: ApplicationRoute });
 
 /** `/account`: who is signed in, the password change, and the account's deletion with its sign-in again. */
 export const AccountPageNoDeps = Html.component({
@@ -35,9 +38,9 @@ export const AccountPageNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const model = initModel($.props.userId, $.props.initialRoute);
+    const model = initModel($.props.userId, signedInRoute($.props.initialRoute));
 
-    const loading = showsAccount($.props.initialRoute) ? startLoading(model) : Option.none();
+    const loading = showsAccount(model.route) ? startLoading(model) : Option.none();
 
     return Option.match(loading, {
       onNone: () => $.set(model),
@@ -47,7 +50,9 @@ export const AccountPageNoDeps = Html.component({
   update,
   view,
   subscriptions: ({ props }) => [
-    Router.subscription(LoggedInRoute, props.initialRoute, (route) => AccountPageMessage.ChangedRoute({ route })),
+    Router.subscription(ApplicationRoute, props.initialRoute, (route) =>
+      AccountPageMessage.ChangedRoute({ route: signedInRoute(route) }),
+    ),
   ],
 });
 

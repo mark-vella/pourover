@@ -40,6 +40,20 @@ export const LoggedInRoute = ApplicationRoute.subset(["Onboarding", "Account", "
 
 export type LoggedInRoute = typeof LoggedInRoute.Type;
 
+/**
+ * The route a signed-in page holds at an address. A logged-out address sends a signed-in visitor on, as the landing
+ * does: home and the login page to onboarding, keeping the reminder mail's stop, and a reset link to the account page.
+ */
+export const signedInRoute = (route: ApplicationRoute): LoggedInRoute =>
+  ApplicationRoute.match(route, {
+    Home: () => LoggedInRoute.Onboarding(),
+    Login: ({ search }) => LoggedInRoute.Onboarding({ search }),
+    Onboarding: (onboarding) => onboarding,
+    Account: (account) => account,
+    ResetPassword: () => LoggedInRoute.Account(),
+    NotFound: (notFound) => notFound,
+  });
+
 /** The routes the login page shows: the sign-in form and the reset link's page. */
 export const LoginPageRoute = ApplicationRoute.subset(["Login", "ResetPassword"]);
 

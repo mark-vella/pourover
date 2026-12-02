@@ -7,7 +7,7 @@ import * as Subscription from "@effect/ui/Subscription";
 
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { ApplicationRoute, LoggedInRoute, carriesStopReminders } from "../../routes.ts";
+import { ApplicationRoute, carriesStopReminders, signedInRoute } from "../../routes.ts";
 import { SendStep, StartOnboarding, StopReminders, startOnboarding } from "./command.ts";
 import { OnboardingPageEvents, OnboardingPageMessage } from "./message.ts";
 import { OnboardingPageModel, Workflow, initModel } from "./model.ts";
@@ -15,8 +15,11 @@ import { requestStop, update } from "./update.ts";
 import { view } from "./view.ts";
 import { watchClientProgress } from "./watchClientProgress.ts";
 
-/** The address the page is first placed at, and whose workflow it shows. Later addresses reach the page through its own Router Subscription. */
-const OnboardingPageProps = Schema.Struct({ initialRoute: LoggedInRoute, userId: UserId });
+/**
+ * The address the page is first placed at, as the Router holds it, and whose workflow it shows. Later addresses reach the
+ * page through its own Router Subscription. The page holds each address as `signedInRoute` reads it.
+ */
+const OnboardingPageProps = Schema.Struct({ initialRoute: ApplicationRoute, userId: UserId });
 
 /** `/onboarding`: the client's workflow as its `ClientProgress` View shows it, and the steps that move it. */
 export const OnboardingPageNoDeps = Html.component({
@@ -30,9 +33,9 @@ export const OnboardingPageNoDeps = Html.component({
   // The first placement starts or resumes the workflow; a repeated start records nothing.
   init: ($) => {
     const { userId, initialRoute } = $.props;
-    const model = initModel(userId, initialRoute);
+    const model = initModel(userId, signedInRoute(initialRoute));
 
-    if (!carriesStopReminders(initialRoute)) {
+    if (!carriesStopReminders(model.route)) {
       return $.set(model).run(startOnboarding(userId));
     }
 
@@ -42,8 +45,10 @@ export const OnboardingPageNoDeps = Html.component({
   },
   update,
   view,
-  subscriptions: ({ model }) => [
-    Router.subscription(LoggedInRoute, model.route, (route) => OnboardingPageMessage.ChangedRoute({ route })),
+  subscriptions: ({ model, props }) => [
+    Router.subscription(ApplicationRoute, props.initialRoute, (route) =>
+      OnboardingPageMessage.ChangedRoute({ route: signedInRoute(route) }),
+    ),
     ApplicationRoute.guards.Onboarding(model.route) &&
       !Workflow.guards.Failed(model.workflow) &&
       Subscription.make("WatchClientProgress", model.userId, watchClientProgress),
