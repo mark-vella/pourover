@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 
 import * as Command from "@effect/ui/Command";
@@ -29,17 +28,14 @@ export class SignIn extends Command.Service<SignIn>()("@pourover/www-app/pages/l
       return ({ stopReminders, ...credentials }) =>
         authSession.signIn({ credentials, callbackURL: onboardingCallback(stopReminders) }).pipe(
           Effect.map((actor) => LoginPageMessage.SucceededSignIn({ actor })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              LoginPageMessage.FailedSignIn({
-                problem: Match.valueTags(error, {
-                  InvalidCredentials: () => AuthProblem.InvalidCredentials(),
-                  EmailNotVerified: () => AuthProblem.EmailNotVerified(),
-                  AuthenticationUnavailable: () => AuthProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            InvalidCredentials: () =>
+              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.InvalidCredentials() })),
+            EmailNotVerified: () =>
+              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.EmailNotVerified() })),
+            AuthenticationUnavailable: () =>
+              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.Unavailable() })),
+          }),
         );
     }),
   );
@@ -56,16 +52,12 @@ export class SignUp extends Command.Service<SignUp>()("@pourover/www-app/pages/l
       return ({ stopReminders, ...registration }) =>
         authSession.signUp({ registration, callbackURL: onboardingCallback(stopReminders) }).pipe(
           Effect.as(LoginPageMessage.SucceededSignUp({ email: registration.email })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              LoginPageMessage.FailedSignUp({
-                problem: Match.valueTags(error, {
-                  SignUpRejected: () => AuthProblem.SignUpRejected(),
-                  AuthenticationUnavailable: () => AuthProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            SignUpRejected: () =>
+              Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.SignUpRejected() })),
+            AuthenticationUnavailable: () =>
+              Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.Unavailable() })),
+          }),
         );
     }),
   );
@@ -108,16 +100,12 @@ export class RequestPasswordReset extends Command.Service<RequestPasswordReset>(
       return ({ email }) =>
         authSession.requestPasswordReset({ email }).pipe(
           Effect.as(LoginPageMessage.SucceededRequestPasswordReset({ email })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              LoginPageMessage.FailedRequestPasswordReset({
-                problem: Match.valueTags(error, {
-                  TooManyRequests: () => AuthProblem.TooManyRequests(),
-                  AuthenticationUnavailable: () => AuthProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            TooManyRequests: () =>
+              Effect.succeed(LoginPageMessage.FailedRequestPasswordReset({ problem: AuthProblem.TooManyRequests() })),
+            AuthenticationUnavailable: () =>
+              Effect.succeed(LoginPageMessage.FailedRequestPasswordReset({ problem: AuthProblem.Unavailable() })),
+          }),
         );
     }),
   );
@@ -137,18 +125,16 @@ export class ResetPassword extends Command.Service<ResetPassword>()(
       return ({ token, newPassword }) =>
         authSession.resetPassword({ token, newPassword }).pipe(
           Effect.as(LoginPageMessage.SucceededResetPassword()),
-          Effect.catch((error) =>
-            Effect.succeed(
-              LoginPageMessage.FailedResetPassword({
-                problem: Match.valueTags(error, {
-                  ResetLinkInvalid: () => AuthProblem.ResetLinkInvalid(),
-                  PasswordRejected: () => AuthProblem.PasswordRejected(),
-                  TooManyRequests: () => AuthProblem.TooManyRequests(),
-                  AuthenticationUnavailable: () => AuthProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            ResetLinkInvalid: () =>
+              Effect.succeed(LoginPageMessage.FailedResetPassword({ problem: AuthProblem.ResetLinkInvalid() })),
+            PasswordRejected: () =>
+              Effect.succeed(LoginPageMessage.FailedResetPassword({ problem: AuthProblem.PasswordRejected() })),
+            TooManyRequests: () =>
+              Effect.succeed(LoginPageMessage.FailedResetPassword({ problem: AuthProblem.TooManyRequests() })),
+            AuthenticationUnavailable: () =>
+              Effect.succeed(LoginPageMessage.FailedResetPassword({ problem: AuthProblem.Unavailable() })),
+          }),
         );
     }),
   );

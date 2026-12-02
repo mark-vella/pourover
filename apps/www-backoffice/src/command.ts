@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 
 import * as Command from "@effect/ui/Command";
@@ -17,17 +16,14 @@ export class LoadIdentity extends Command.Service<LoadIdentity>()("@pourover/www
       return () =>
         session.identity.pipe(
           Effect.map((identity) => Message.SucceededLoadIdentity({ identity })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.FailedLoadIdentity({
-                problem: Match.valueTags(error, {
-                  BackofficeUnauthorized: () => IdentityProblem.SignedOut(),
-                  BackofficeForbidden: () => IdentityProblem.Denied(),
-                  BackofficeUnavailable: () => IdentityProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            BackofficeUnauthorized: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.SignedOut() })),
+            BackofficeForbidden: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.Denied() })),
+            BackofficeUnavailable: () =>
+              Effect.succeed(Message.FailedLoadIdentity({ problem: IdentityProblem.Unavailable() })),
+          }),
         );
     }),
   );
@@ -44,16 +40,11 @@ export class SendMagicLink extends Command.Service<SendMagicLink>()("@pourover/w
       return ({ email }) =>
         session.sendMagicLink({ email }).pipe(
           Effect.as(Message.SucceededSendMagicLink({ email })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.FailedSendMagicLink({
-                problem: Match.valueTags(error, {
-                  BackofficeForbidden: () => LoginProblem.Refused(),
-                  BackofficeUnavailable: () => LoginProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            BackofficeForbidden: () => Effect.succeed(Message.FailedSendMagicLink({ problem: LoginProblem.Refused() })),
+            BackofficeUnavailable: () =>
+              Effect.succeed(Message.FailedSendMagicLink({ problem: LoginProblem.Unavailable() })),
+          }),
         );
     }),
   );
@@ -73,20 +64,18 @@ export class CreateEmployee extends Command.Service<CreateEmployee>()(
       return ({ name, email }) =>
         session.createEmployee({ name, email }).pipe(
           Effect.map((account) => Message.SucceededCreateEmployee({ email, account })),
-          Effect.catch((error) =>
-            Effect.succeed(
-              Message.FailedCreateEmployee({
-                email,
-                problem: Match.valueTags(error, {
-                  EmployeeAlreadyExists: ({ userId }) => CreationProblem.Duplicate({ userId }),
-                  EmployeeInputInvalid: () => CreationProblem.Rejected(),
-                  EmployeeCreationUnavailable: () => CreationProblem.Uncertain(),
-                  BackofficeUnauthorized: () => CreationProblem.SignedOut(),
-                  BackofficeForbidden: () => CreationProblem.Denied(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            EmployeeAlreadyExists: ({ userId }) =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Duplicate({ userId }) })),
+            EmployeeInputInvalid: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Rejected() })),
+            EmployeeCreationUnavailable: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Uncertain() })),
+            BackofficeUnauthorized: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.SignedOut() })),
+            BackofficeForbidden: () =>
+              Effect.succeed(Message.FailedCreateEmployee({ email, problem: CreationProblem.Denied() })),
+          }),
         );
     }),
   );
