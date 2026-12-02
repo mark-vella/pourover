@@ -8,6 +8,8 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
+import * as Stream from "effect/Stream";
+import * as String from "effect/String";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
@@ -17,6 +19,7 @@ import * as Locator from "@effect/ui/testing/Locator";
 import * as TestHost from "@effect/ui/testing/TestHost";
 import { describe, expect, it } from "@effect/vitest";
 
+import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { OnboardingForbidden } from "@pourover/onboarding/OnboardingForbidden.rejection";
 import { type Session, AuthenticationUnavailable as SessionUnavailable } from "@pourover/onboarding/Session.middleware";
 
@@ -24,7 +27,13 @@ import { App, appProps } from "./App.ts";
 import { ApplicationRoute, readableHref } from "./routes.ts";
 import { AuthSession, type AuthSessionService, AuthenticationUnavailable } from "./service/AuthSession.ts";
 import { Onboarding, type OnboardingService, OnboardingUnavailable } from "./service/Onboarding.ts";
-import { clientOnInMemory, samActor, signedInAsSam, signedInAt } from "./testing/hostedOnboarding.ts";
+import {
+  clientOnInMemory,
+  samActor,
+  signedInAsSam,
+  signedInAt,
+  signedOut as withoutSession,
+} from "./testing/hostedOnboarding.ts";
 
 /** Runs `effect` in what `layer` builds, for this test's scope. */
 const within =
@@ -87,6 +96,32 @@ const authSession = (given: Answers) =>
     }),
   );
 
+/** The real onboarding model's client, each start and end of a progress watch recorded as `watch` and `watch ended`. */
+const recordedClient = (session: Layer.Layer<Session>) =>
+  Layer.effect(
+    ClientOnboardingApi.Client,
+    Effect.gen(function* () {
+      const calls = yield* Calls;
+      const client = yield* ClientOnboardingApi.Client;
+
+      return {
+        ...client,
+        ClientProgress: {
+          ...client.ClientProgress,
+          watch: (key, options) =>
+            client.ClientProgress.watch(key, options).pipe(
+              Stream.onStart(record(calls, "watch")),
+              Stream.ensuring(record(calls, "watch ended")),
+            ),
+        },
+      } satisfies typeof ClientOnboardingApi.Client.Service;
+    }),
+  ).pipe(
+    Layer.provide(
+      Layer.unwrap(Effect.sync(() => clientOnInMemory(session, InMemory.make({ now: () => signedInAt + 60_000 })))),
+    ),
+  );
+
 /** The app's own onboarding service over the real onboarding model, each start and stop recorded. */
 const onboarding = (given: Answers, session: Layer.Layer<Session>) =>
   Layer.effect(
@@ -101,11 +136,7 @@ const onboarding = (given: Answers, session: Layer.Layer<Session>) =>
         stopReminders: (input) => Effect.andThen(given.stopReminders(record(calls, "stop")), real.stopReminders(input)),
       };
     }),
-  ).pipe(
-    Layer.provideMerge(
-      Layer.unwrap(Effect.sync(() => clientOnInMemory(session, InMemory.make({ now: () => signedInAt + 60_000 })))),
-    ),
-  );
+  ).pipe(Layer.provideMerge(recordedClient(session)));
 
 /** The whole app's world at `url`: the Router there, the services, and the test host beneath them. */
 const world = (url: string, given: Partial<Answers> = {}, session: Layer.Layer<Session> = signedInAsSam) => {
@@ -621,6 +652,25 @@ describe("in the app", () => {
         })),
       ),
     ),
+  );
+
+  it.effect(
+    "a watch refused for a lost session leads to the login page, and no watch starts again once the app settles",
+    () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(App, appProps);
+
+        yield* play.expect(signInHeading).toExist();
+        yield* TestHost.settle;
+
+        const calls = yield* Calls;
+        const made = yield* Ref.get(calls);
+        const watches = Array.filter(made, (call) => String.startsWith("watch")(call));
+
+        const at = yield* currentUrl;
+
+        expect({ url: at, watches }).toStrictEqual({ url: "/login", watches: ["watch", "watch ended"] });
+      }).pipe(within(world("/onboarding", signedIn, withoutSession))),
   );
 
   it.effect("a link the routes cannot read is left to a full page load, which the app's Router makes readable", () =>

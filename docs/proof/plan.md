@@ -45,10 +45,10 @@ Their test files need no cell until the area is covered. Every test file of the 
 
 | Promise | check | postgres | grants | local | browser | deployed |
 | --- | --- | --- | --- | --- | --- | --- |
-| [stepsInOrder](#stepsinorder) | 13 tests | not applicable | not applicable | 2 tests | 1 test | not run |
+| [stepsInOrder](#stepsinorder) | 14 tests | not applicable | not applicable | 2 tests | 1 test | not run |
 | [ownWorkflowOnly](#ownworkflowonly) | 16 tests | not applicable | not applicable | 3 tests | not run | not run |
 | [clientCommandIds](#clientcommandids) | 9 tests | not applicable | not applicable | 1 test | not run | not run |
-| [liveProgress](#liveprogress) | 19 tests | not applicable | not applicable | 1 test | 3 tests | not run |
+| [liveProgress](#liveprogress) | 20 tests | not applicable | not applicable | 1 test | 3 tests | not run |
 | [watchResume](#watchresume) | not run | not applicable | not applicable | not run | not run | not run |
 | [optimisticSteps](#optimisticsteps) | 16 tests | not applicable | not applicable | not run | not run | not run |
 | [gatewayForward](#gatewayforward) | 7 tests | not applicable | not applicable | 2 tests | 2 tests | not run |
@@ -88,6 +88,7 @@ A client starts onboarding, saves a profile, accepts the terms and submits, in t
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: walks from the profile form through the terms and submit, and the watch shows the dashboard
   - `apps/www-app/src/App.play.test.ts`: a successful sign-in lands on onboarding, which starts the workflow
   - `apps/www-app/src/App.play.test.ts`: a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to /account whose start fails with $failure._tag logs it and stays
   - `apps/www-app/src/service/Onboarding.test.ts`: returns the reply's progress
   - `apps/www-app/src/service/Onboarding.test.ts`: keeps a rejection typed, with its fields
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
@@ -177,6 +178,7 @@ The page follows the workflow through a live watch of the ClientProgress View, w
   - `apps/www-app/src/App.browser.test.ts`: a client who lands on a missing page starts no watch until they open onboarding
   - `apps/www-app/src/App.browser.test.ts`: keeps running while signing out waits for its answer, and ends once the client is signed out
   - `apps/www-app/src/App.browser.test.ts`: a watch refused for a lost session leads to the login page, and the signed-out app holds no watch
+  - `apps/www-app/src/App.play.test.ts`: a watch refused for a lost session leads to the login page, and no watch starts again once the app settles
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a restarted watch shows loading until its first frame, and a stopped page stays stopped
   - `apps/www-app/src/pages/onboarding/OnboardingPage.play.test.ts`: returning to the page commits no screen from before it left: loading shows first
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a watch that ends $name stops the page, and a retry starts it again

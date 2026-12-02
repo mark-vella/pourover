@@ -517,6 +517,7 @@ export const promises = {
         ),
         appPlay("a successful sign-in lands on onboarding, which starts the workflow"),
         appPlay("a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once"),
+        appPlay("a signed-in visit to /account whose start fails with $failure._tag logs it and stays"),
         onboardingService("returns the reply's progress"),
         onboardingService("keeps a rejection typed, with its fields"),
       ),
@@ -661,6 +662,9 @@ export const promises = {
         appBrowser("a client who lands on a missing page starts no watch until they open onboarding"),
         appBrowser("keeps running while signing out waits for its answer, and ends once the client is signed out"),
         appBrowser("a watch refused for a lost session leads to the login page, and the signed-out app holds no watch"),
+        appPlay(
+          "a watch refused for a lost session leads to the login page, and no watch starts again once the app settles",
+        ),
         onboardingPageStory("a restarted watch shows loading until its first frame, and a stopped page stays stopped"),
         onboardingPagePlay("returning to the page commits no screen from before it left: loading shows first"),
         onboardingPageStory("a watch that ends $name stops the page, and a retry starts it again"),
