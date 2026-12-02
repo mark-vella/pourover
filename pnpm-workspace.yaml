@@ -9,9 +9,9 @@ enableGlobalVirtualStore: false
 
 engineStrict: true
 
-# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.4.
+# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.7.
 overrides:
-  "@effect/platform-node@4.1.4>@effect/platform-node-shared": 4.1.4
+  "@effect/platform-node@4.1.7>@effect/platform-node-shared": 4.1.7
 
 # Alchemy, Effect and Foldkit are intentionally ignored so we can adopt the latest versions, Foldkit's canaries
 # (foldkit/foldkit#1655) included. `@distilled.cloud/*` is published by alchemy-run and pinned exactly by
@@ -39,10 +39,10 @@ catalogs:
     "@alchemy.run/github": 2.0.0-beta.86
     "@alchemy.run/planetscale": 2.0.0-beta.86
     "@alchemy.run/sql": 2.0.0-beta.86
-    "@effect/platform-browser": 4.1.4
-    "@effect/platform-node": 4.1.4
-    "@effect/sql-pg": 4.1.4
-    "@effect/sql-sqlite-do": 4.1.4
+    "@effect/platform-browser": 4.1.7
+    "@effect/platform-node": 4.1.7
+    "@effect/sql-pg": 4.1.7
+    "@effect/sql-sqlite-do": 4.1.7
     "@foldkit/ui": 0.170.0-canary.54f8bcd443b4
     "@better-auth/drizzle-adapter": 1.7.10
     "@distilled.cloud/cloudflare": 1.0.0-rc.19
@@ -52,7 +52,7 @@ catalogs:
     clsx: 2.1.1
     # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
     drizzle-orm: 1.0.0-rc.5-ab785fc
-    effect: 4.1.4
+    effect: 4.1.7
     foldkit: 0.170.0-canary.54f8bcd443b4
     jose: 6.2.12
     pg: 8.23.1
@@ -61,7 +61,7 @@ catalogs:
   development:
     "@alchemy.run/test": 2.0.0-beta.86
     "@axe-core/playwright": 4.14.0
-    "@effect/vitest": 4.1.4
+    "@effect/vitest": 4.1.7
     "@effect/tsgo": 0.73.2
     "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
     "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
