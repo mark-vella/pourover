@@ -30,12 +30,10 @@ export const ApplicationRoute = Route.union({
 
 export type ApplicationRoute = typeof ApplicationRoute.Type;
 
-// @public -- the logged-out shell takes it as props once the root moves to Effect UI.
 export const LoggedOutRoute = ApplicationRoute.subset(["Home", "Login", "ResetPassword", "NotFound"]);
 
 export type LoggedOutRoute = typeof LoggedOutRoute.Type;
 
-// @public -- the logged-in shell takes it as props once the root moves to Effect UI.
 export const LoggedInRoute = ApplicationRoute.subset(["Onboarding", "Account", "NotFound"]);
 
 export type LoggedInRoute = typeof LoggedInRoute.Type;
@@ -83,6 +81,24 @@ export const resetTokenOf = (route: ApplicationRoute): Option.Option<ResetToken>
         Option.filter((token) => token.pipe(Redacted.value, String.isNonEmpty)),
       )
     : Option.none();
+
+const PATH_AND_REST = /^([^?#]*)(.*)$/su;
+
+const decodes = Option.liftThrowable(decodeURIComponent);
+
+const readableSegment = (segment: string): string =>
+  Option.isSome(decodes(segment)) ? segment : String.replaceAll("%", "%25")(segment);
+
+/**
+ * The address with every path segment the routes cannot decode escaped as it is written, so `/%zz` reads as the
+ * not-found page for `/%zz`. The Router dies on an address whose path does not decode, and its message names the
+ * whole address, search included. The search is left as it is: one that does not decode reads as the not-found page.
+ */
+export const readableHref = (href: string): string => {
+  const [, path = "", rest = ""] = PATH_AND_REST.exec(href) ?? [];
+
+  return `${Array.join(Array.map(String.split(path, "/"), readableSegment), "/")}${rest}`;
+};
 
 /** The path a not-found address names, with its leading slash, for the page's copy. */
 export const notFoundPath = (route: Types.ExtractTag<ApplicationRoute, "NotFound">): string => `/${route.params["*"]}`;

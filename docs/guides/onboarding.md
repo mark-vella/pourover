@@ -604,8 +604,8 @@ one, and the local tests provide one that sends the session cookie.
 - **Stopping.** The watch runs while the onboarding page shows and has not
   failed. The signed-in Block keeps the onboarding model on every route, so
   `OnboardingModelBinding` gates its Subscriptions on the `Onboarding` route
-  (`apps/www-app/src/blocks/loggedIn/composition.ts:10-14`). The gate stops only
-  the Subscription; updates and operations such as the stop link still run
+  (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:51-53`). The gate stops
+  only the Subscription; updates and operations such as the stop link still run
   (`foldkit/src/block/binding.ts:534-541`,
   `foldkit/src/subscription/subscription.ts:366-372`). Leaving the page ends the
   watch, and returning opens a new one. Signing out or losing the session
@@ -628,8 +628,8 @@ the 426.
 Each step is optimistic, adapted from Alchemy's
 `website/src/content/docs/domain/optimistic-updates.mdx` (in `repos/alchemy`) to
 the rule above that progress comes from the watch alone. The onboarding Block's
-`Action` (`apps/www-app/src/blocks/loggedIn/blocks/onboarding/model.ts:34-43`)
-holds the step in flight, and `workflow` still holds only watched progress.
+`Action` (`apps/www-app/src/pages/onboarding/model.ts:39-46`) holds the step in
+flight, and `workflow` still holds only watched progress.
 
 | `Action`                            | When                                           | The page shows                                 |
 | ----------------------------------- | ---------------------------------------------- | ---------------------------------------------- |

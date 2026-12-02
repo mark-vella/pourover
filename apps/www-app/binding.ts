@@ -8,7 +8,7 @@ export const wwwAppSite = {
 } satisfies { readonly rootDir: string; readonly main: string; readonly assets: Cloudflare.AssetsConfig };
 
 export const WwwApp = (gateway: Cloudflare.Worker, compatibility: { readonly date: string }) =>
-  Cloudflare.Website.Foldkit("WwwApp", {
+  Cloudflare.Website.Vite("WwwApp", {
     ...wwwAppSite,
     compatibility,
     observability: {

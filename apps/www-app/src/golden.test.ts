@@ -1,26 +1,36 @@
 /// <reference types="vite/client" />
-// Transitional: records the Foldkit views' markup so the Effect UI port can be compared with it; the migration's last unit deletes it.
+// Transitional: holds the Effect UI app to the markup the Foldkit app recorded; the migration's last unit deletes it.
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Record from "effect/Record";
-import { Invalid, NotValidated, Valid, Validating } from "foldkit/fieldValidation";
-import { given, scene, tap } from "foldkit/scene";
+import type * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
+import * as String from "effect/String";
 import { describe, expect } from "vitest";
 
+import * as BrowserCase from "@effect/ui/html/testing/BrowserCase";
+import * as Router from "@effect/ui/Router";
+import * as Case from "@effect/ui/testing/Case";
 import { it } from "@effect/vitest";
 
+import type { Actor } from "@pourover/auth/Identity";
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import type { Progress } from "@pourover/onboarding/Progress";
 import { UserId } from "@pourover/onboarding/UserId";
+import { Invalid, NotValidated, Valid, Validating } from "@pourover/ui-www/Field";
 
-// Foldkit's own DOM renderer, which `foldkit` does not export: the patch its runtime runs on every render.
-import { patch } from "../node_modules/foldkit/dist/vdom.js";
-import { initModel as initAccountModel } from "./blocks/loggedIn/blocks/account/init.ts";
+import { App, AppModel } from "./App.ts";
+import { Notice } from "./domain/Notice.ts";
+import { redactPassword } from "./domain/Password.ts";
+import { redactResetToken } from "./domain/ResetToken.ts";
+import { AccountPage } from "./pages/account/AccountPage.ts";
 import {
-  type Model as AccountModel,
+  type AccountPageModel,
   Deletion,
   Identity,
   PasswordChange,
@@ -28,34 +38,33 @@ import {
   PasswordProblem,
   Reauthentication,
   SignInLink,
-} from "./blocks/loggedIn/blocks/account/model.ts";
-import { initModel as initOnboardingModel } from "./blocks/loggedIn/blocks/onboarding/init.ts";
+  initModel as initAccountModel,
+} from "./pages/account/model.ts";
+import { LoginPage } from "./pages/login/LoginPage.ts";
+import {
+  AuthProblem,
+  type LoginPageModel,
+  Mode,
+  Submission,
+  initModel as initLoginModel,
+} from "./pages/login/model.ts";
 import {
   Action,
   Intent,
-  type Model as OnboardingModel,
+  type OnboardingPageModel,
   Problem,
   ReminderStop,
   Workflow,
-} from "./blocks/loggedIn/blocks/onboarding/model.ts";
-import { applyProgress } from "./blocks/loggedIn/blocks/onboarding/update.ts";
-import { Model as LoggedInModel, Logout } from "./blocks/loggedIn/model.ts";
-import { initModel as initLoginModel } from "./blocks/loggedOut/blocks/login/init.ts";
-import { AuthProblem, type Model as LoginModel, Mode, Submission } from "./blocks/loggedOut/blocks/login/model.ts";
-import { Model as LoggedOutModel, Notice } from "./blocks/loggedOut/model.ts";
-import { redactPassword } from "./domain/Password.ts";
-import { redactResetToken } from "./domain/ResetToken.ts";
-import { ApplicationBlock, layer } from "./index.ts";
-import type { Model } from "./model.ts";
-import { ApplicationRoute, type LoggedInRoute, type LoggedOutRoute } from "./route.ts";
+  initModel as initOnboardingModel,
+} from "./pages/onboarding/model.ts";
+import { OnboardingPage } from "./pages/onboarding/OnboardingPage.ts";
+import { applyProgress } from "./pages/onboarding/update.ts";
+import { ApplicationRoute, LoggedInRoute, LoggedOutRoute, LoginPageRoute } from "./routes.ts";
+import { AuthSession, type AuthSessionService, AuthenticationUnavailable } from "./service/AuthSession.ts";
+import { Onboarding } from "./service/Onboarding.ts";
 import { normalizeDocument } from "./testing/normalizeHtml.ts";
-import { title } from "./view.ts";
 
-type ApplicationModel = typeof Model.Type;
-
-const subject = { block: ApplicationBlock, layer };
-
-const sam = { userId: "u-sam", role: "client", status: "created" } as const;
+const sam: Actor = { userId: "u-sam", role: "client", status: "created" };
 
 const userId = UserId.make("u-sam");
 
@@ -63,58 +72,195 @@ const email = "sam@example.com";
 
 const commandId = ClientCommandId.make("u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
 
+// Nothing a state starts answers, so no reply changes the state before it is printed.
+const pending = Effect.never;
+
+const authSession = (signOut: AuthSessionService["signOut"]) =>
+  Layer.succeed(AuthSession, {
+    current: pending,
+    signIn: () => pending,
+    signUp: () => pending,
+    sendMagicLink: () => pending,
+    signOut,
+    signedInEmail: pending,
+    requestPasswordReset: () => pending,
+    resetPassword: () => pending,
+    changePassword: () => pending,
+  });
+
+// The watch dials a socket that never answers, so no frame changes the onboarding page either.
+const silentSocket = Layer.succeed(Socket.WebSocketConstructor, () => ({
+  readyState: 1,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  close: () => {},
+  send: () => {},
+}));
+
+const onboarding = Layer.merge(
+  Onboarding.layerAt("https://app.test").pipe(Layer.provide([FetchHttpClient.layer, silentSocket])),
+  Layer.succeed(Onboarding, {
+    start: () => pending,
+    saveProfile: () => pending,
+    acceptTerms: () => pending,
+    submit: () => pending,
+    stopReminders: () => pending,
+    deleteAccount: () => pending,
+  }),
+);
+
+const services = (signOut: AuthSessionService["signOut"] = pending) => Layer.merge(authSession(signOut), onboarding);
+
+const routerAt = (route: ApplicationRoute) =>
+  Router.memory({ routes: ApplicationRoute, url: ApplicationRoute.print(route) });
+
+const container = Effect.acquireRelease(
+  Effect.sync(() => {
+    const element = document.createElement("div");
+    document.body.append(element);
+
+    return element;
+  }),
+  (element) => Effect.sync(() => element.remove()),
+);
+
+/** Completes once `element` holds `selector`, or `text` when given one, waiting through the renders that bring it. */
+const holds = (element: Element, selector: string, text?: string) =>
+  Effect.callback<void>((resume) => {
+    const isShown = () =>
+      Array.some(Array.fromIterable(element.querySelectorAll(selector)), (found) =>
+        text === undefined ? true : String.includes(text)(found.textContent),
+      );
+
+    const observer = new MutationObserver(() => {
+      if (isShown()) {
+        observer.disconnect();
+        resume(Effect.void);
+      }
+    });
+
+    observer.observe(element, { childList: true, subtree: true, characterData: true });
+
+    if (isShown()) {
+      observer.disconnect();
+      resume(Effect.void);
+    }
+
+    return Effect.sync(() => observer.disconnect());
+  });
+
+/** One page mounted on its own at a state, which the state's app root then shows in its page's place. */
+type PageAt = Effect.Effect<Element, never, Scope.Scope>;
+
+/** The root element of a page the case mounts in a container of its own. */
+const pageRootOf = Effect.fnUntraced(function* (mount: (host: Element) => Effect.Effect<unknown, never, Scope.Scope>) {
+  const host = yield* container;
+
+  yield* mount(host);
+
+  return yield* Effect.orDie(Effect.fromNullishOr(host.firstElementChild));
+});
+
+const loginAt = (route: LoginPageRoute, model: LoginPageModel): PageAt =>
+  pageRootOf((host) => {
+    const { golden } = Case.make(LoginPage, {
+      golden: { props: { initialRoute: route }, model, layer: Layer.merge(services(), routerAt(route)) },
+    });
+
+    return BrowserCase.mount(golden, host);
+  });
+
+const onboardingAt = (model: OnboardingPageModel): PageAt =>
+  pageRootOf((host) => {
+    const route = ApplicationRoute.Onboarding();
+
+    const { golden } = Case.make(OnboardingPage, {
+      golden: { props: { initialRoute: route, userId }, model, layer: Layer.merge(services(), routerAt(route)) },
+    });
+
+    return BrowserCase.mount(golden, host);
+  });
+
+const accountAt = (model: AccountPageModel): PageAt =>
+  pageRootOf((host) => {
+    const route = ApplicationRoute.Account();
+
+    const { golden } = Case.make(AccountPage, {
+      golden: { props: { initialRoute: route, userId }, model, layer: Layer.merge(services(), routerAt(route)) },
+    });
+
+    return BrowserCase.mount(golden, host);
+  });
+
+/**
+ * A state of the whole app: the root's Model, the page the shell shows at it, and how sign-out answers. Effect UI starts
+ * a child only from its own `init`, so a page's state is mounted on its own and shown in the place the real shell gave
+ * its page; a signing-out state clicks the real shell's button.
+ */
+type State = Readonly<{
+  app: AppModel;
+  page: Option.Option<PageAt>;
+  signOut: Option.Option<SignOutAt>;
+}>;
+
+/** How sign-out answers once the shell's button is clicked, and what the shell then shows. */
+type SignOutAt = Readonly<{ answer: AuthSessionService["signOut"]; selector: string; text: string }>;
+
+const loggedOut = (route: LoggedOutRoute, notice: Option.Option<Notice> = Option.none()): State => ({
+  app: AppModel.LoggedOut({ route, address: route, notice }),
+  page: Option.none(),
+  signOut: Option.none(),
+});
+
+const atLogin = (model: LoginPageModel): State => ({
+  ...loggedOut(LoggedOutRoute.Login()),
+  page: Option.some(loginAt(LoginPageRoute.Login(), model)),
+});
+
+const atReset = (model: LoginPageModel): State => ({
+  ...loggedOut(LoggedOutRoute.ResetPassword()),
+  page: Option.some(loginAt(LoginPageRoute.ResetPassword(), model)),
+});
+
+const loggedIn = (route: LoggedInRoute, page: Option.Option<PageAt> = Option.none()): State => ({
+  app: AppModel.LoggedIn({ route, address: route, actor: sam }),
+  page,
+  signOut: Option.none(),
+});
+
+const onboardingState = (model: OnboardingPageModel): State =>
+  loggedIn(LoggedInRoute.Onboarding(), Option.some(onboardingAt(model)));
+
+const accountState = (model: AccountPageModel): State =>
+  loggedIn(LoggedInRoute.Account(), Option.some(accountAt(model)));
+
 // Logged out
 
-const loggedOut = (
-  route: typeof LoggedOutRoute.Type,
-  loginModel: LoginModel = initLoginModel(),
-  maybeNotice: Option.Option<Notice> = Option.none(),
-): ApplicationModel => LoggedOutModel({ route, maybeNotice, loginModel });
-
-const atLogin = (loginModel: LoginModel): ApplicationModel =>
-  loggedOut(ApplicationRoute.Login({ stopReminders: false }), loginModel);
-
-const atReset = (loginModel: LoginModel): ApplicationModel =>
-  loggedOut(ApplicationRoute.ResetPassword({ token: Option.none() }), loginModel);
-
-const login = (fields: Partial<LoginModel>): LoginModel => ({ ...initLoginModel(), ...fields });
+const login = (fields: Partial<LoginPageModel>): LoginPageModel => ({ ...initLoginModel(), ...fields });
 
 const typedEmail = Valid({ value: email });
 
 const typedPassword = Valid({ value: redactPassword("correct horse") });
 
-const signIn = (submission: typeof Submission.Type): LoginModel =>
+const signIn = (submission: Submission): LoginPageModel =>
   login({ email: typedEmail, password: typedPassword, submission });
 
-const signUp = (submission: typeof Submission.Type): LoginModel =>
+const signUp = (submission: Submission): LoginPageModel =>
   login({ mode: Mode.SignUp(), name: Valid({ value: "Sam" }), email: typedEmail, password: typedPassword, submission });
 
-const requestReset = (submission: typeof Submission.Type): LoginModel =>
+const requestReset = (submission: Submission): LoginPageModel =>
   login({ mode: Mode.RequestReset(), email: typedEmail, submission });
 
-const chooseNewPassword = (submission: typeof Submission.Type): LoginModel =>
+const chooseNewPassword = (submission: Submission): LoginPageModel =>
   login({
     mode: Mode.ChooseNewPassword({ token: redactResetToken("FreshTokenFromTheMail00") }),
     password: Valid({ value: redactPassword("a fresh browser password") }),
     submission,
   });
 
-const failed = (problem: typeof AuthProblem.Type) => Submission.Failed({ problem });
+const failed = (problem: AuthProblem) => Submission.Failed({ problem });
 
-// Logged in
-
-const loggedIn = (
-  route: typeof LoggedInRoute.Type,
-  fields: Partial<Pick<typeof LoggedInModel.Type, "logout" | "onboardingModel" | "accountModel">>,
-): ApplicationModel =>
-  LoggedInModel({
-    route,
-    actor: sam,
-    logout: Logout.Idle(),
-    onboardingModel: initOnboardingModel(userId),
-    accountModel: initAccountModel(userId),
-    ...fields,
-  });
+// Onboarding
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
 
@@ -134,57 +280,68 @@ const completed: Progress = { state: "completed", profile, termsAcceptedAt, subm
 
 const expired: Progress = { state: "not-started", next: [] };
 
-const onboarding = (model: OnboardingModel): ApplicationModel =>
-  loggedIn(ApplicationRoute.Onboarding({ stopReminders: false }), { onboardingModel: model });
+const initialOnboarding = initOnboardingModel(userId, LoggedInRoute.Onboarding());
 
-const loaded = (progress: Progress, fields: Partial<OnboardingModel> = {}): OnboardingModel => ({
-  ...applyProgress(initOnboardingModel(userId), progress),
+const stopped = (problem: Problem): OnboardingPageModel => ({
+  ...initialOnboarding,
+  workflow: Workflow.Failed({ problem }),
+});
+
+const loaded = (progress: Progress, fields: Partial<OnboardingPageModel> = {}): OnboardingPageModel => ({
+  ...applyProgress(initialOnboarding, progress),
   ...fields,
 });
 
 const saveProfile = Intent.SaveProfile({ profile });
 
-const account = (fields: Partial<AccountModel>): ApplicationModel =>
-  loggedIn(ApplicationRoute.Account({ linkExpired: false }), {
-    accountModel: { ...initAccountModel(userId), identity: Identity.Loaded({ email }), ...fields },
-  });
+// Account
+
+const initialAccount = initAccountModel(userId, LoggedInRoute.Account());
+
+const account = (fields: Partial<AccountPageModel>): AccountPageModel => ({
+  ...initialAccount,
+  identity: Identity.Loaded({ email }),
+  ...fields,
+});
 
 const reauthenticating = (
   reauthentication: Reauthentication,
   link: SignInLink = SignInLink.NotSent(),
-  fields: Partial<AccountModel> = {},
-): ApplicationModel =>
+  fields: Partial<AccountPageModel> = {},
+): AccountPageModel =>
   account({
     confirmation: email,
     deletion: Deletion.Reauthenticating({ commandId, reauthentication, link }),
     ...fields,
   });
 
-const changing = (passwordChange: PasswordChange): ApplicationModel =>
+const changing = (passwordChange: PasswordChange): AccountPageModel =>
   account({
     currentPassword: redactPassword("not the password"),
     newPassword: redactPassword("a fresh browser password"),
     passwordChange,
   });
 
-const passwordFailed = (problem: PasswordChangeProblem): ApplicationModel =>
+const passwordFailed = (problem: PasswordChangeProblem): AccountPageModel =>
   account({ passwordChange: PasswordChange.Failed({ problem }) });
 
+const atMissingSigningOut = (signOut: SignOutAt): State => ({
+  ...loggedIn(LoggedInRoute.NotFound({ params: { "*": "missing" } })),
+  signOut: Option.some(signOut),
+});
+
 /**
- * Every state the views distinguish, from the Models' unions: each logged-out page, each login `Mode` and
- * `Submission`, each onboarding `PageScreen` with its optimistic and problem states, each account `Deletion` and
- * `PasswordChange` case, the not-found pages and the notices. A state the browser suite screenshots (`@shot`) is named
- * after its shot; three shots show the same state as another and are listed under both names.
+ * Every state the views distinguish: each logged-out page, each login `Mode` and `Submission`, each onboarding screen
+ * with its optimistic and problem states, each account `Deletion` and `PasswordChange` case, the not-found pages and
+ * the notices. A state the browser suite screenshots (`@shot`) is named after its shot; three shots show the same state
+ * as another and are listed under both names.
  */
-const states: ReadonlyArray<readonly [name: string, model: ApplicationModel]> = [
+const states: ReadonlyArray<readonly [name: string, state: State]> = [
   // Logged-out pages and notices
-  ["home", loggedOut(ApplicationRoute.Home())],
-  ["deleted-notice", loggedOut(ApplicationRoute.Home(), initLoginModel(), Option.some(Notice.AccountDeleted()))],
-  [
-    "onboarding-deleted-notice",
-    loggedOut(ApplicationRoute.Home(), initLoginModel(), Option.some(Notice.AccountDeleted())),
-  ],
-  ["not-found-logged-out", loggedOut(ApplicationRoute.NotFound({ path: "/missing" }))],
+  ["home", loggedOut(LoggedOutRoute.Home())],
+  ["deleted-notice", loggedOut(LoggedOutRoute.Home(), Option.some(Notice.AccountDeleted()))],
+  ["onboarding-deleted-notice", loggedOut(LoggedOutRoute.Home(), Option.some(Notice.AccountDeleted()))],
+  ["not-found-logged-out", loggedOut(LoggedOutRoute.NotFound({ params: { "*": "missing" } }))],
 
   // Login: sign in
   ["login", atLogin(initLoginModel())],
@@ -233,39 +390,33 @@ const states: ReadonlyArray<readonly [name: string, model: ApplicationModel]> = 
   ["reset-password-rejected", atReset(chooseNewPassword(failed(AuthProblem.PasswordRejected())))],
 
   // Logged-in chrome
-  ["not-found-logged-in", loggedIn(ApplicationRoute.NotFound({ path: "/missing" }), {})],
-  ["signing-out", loggedIn(ApplicationRoute.NotFound({ path: "/missing" }), { logout: Logout.SigningOut() })],
-  ["sign-out-failed", loggedIn(ApplicationRoute.NotFound({ path: "/missing" }), { logout: Logout.Failed() })],
-
-  // Onboarding: page screens
-  ["loading", onboarding(initOnboardingModel(userId))],
+  ["not-found-logged-in", loggedIn(LoggedInRoute.NotFound({ params: { "*": "missing" } }))],
+  ["signing-out", atMissingSigningOut({ answer: pending, selector: "nav button", text: "Signing out..." })],
   [
-    "failed",
-    onboarding({ ...initOnboardingModel(userId), workflow: Workflow.Failed({ problem: Problem.Unavailable() }) }),
-  ],
-  [
-    "failed-forbidden",
-    onboarding({ ...initOnboardingModel(userId), workflow: Workflow.Failed({ problem: Problem.Forbidden() }) }),
-  ],
-  [
-    "failed-signed-out",
-    onboarding({ ...initOnboardingModel(userId), workflow: Workflow.Failed({ problem: Problem.SignedOut() }) }),
-  ],
-  [
-    "failed-step-not-allowed",
-    onboarding({
-      ...initOnboardingModel(userId),
-      workflow: Workflow.Failed({ problem: Problem.StepNotAllowed({ step: "terms" }) }),
+    "sign-out-failed",
+    atMissingSigningOut({
+      answer: Effect.fail(AuthenticationUnavailable.make({})),
+      selector: "[role=alert]",
+      text: "We could not confirm that you signed out.",
     }),
   ],
-  ["profile", onboarding(loaded(needsProfile))],
+
+  // Onboarding: page screens
+  ["loading", onboardingState(initialOnboarding)],
+  ["failed", onboardingState(stopped(Problem.Unavailable()))],
+  ["failed-forbidden", onboardingState(stopped(Problem.Forbidden()))],
+  ["failed-signed-out", onboardingState(stopped(Problem.SignedOut()))],
+  ["failed-step-not-allowed", onboardingState(stopped(Problem.StepNotAllowed({ step: "terms" })))],
+  ["profile", onboardingState(loaded(needsProfile))],
   [
     "profile-filled",
-    onboarding(loaded(needsProfile, { displayName: Valid({ value: "Lin" }), countryCode: Valid({ value: "MT" }) })),
+    onboardingState(
+      loaded(needsProfile, { displayName: Valid({ value: "Lin" }), countryCode: Valid({ value: "MT" }) }),
+    ),
   ],
   [
     "profile-invalid",
-    onboarding(
+    onboardingState(
       loaded(needsProfile, {
         displayName: Invalid({ value: " ", errors: ["Display name is required"] }),
         countryCode: Valid({ value: "MT" }),
@@ -274,7 +425,7 @@ const states: ReadonlyArray<readonly [name: string, model: ApplicationModel]> = 
   ],
   [
     "profile-saving",
-    onboarding(
+    onboardingState(
       loaded(needsProfile, {
         displayName: Valid({ value: "Sam" }),
         countryCode: Valid({ value: "MT" }),
@@ -282,143 +433,183 @@ const states: ReadonlyArray<readonly [name: string, model: ApplicationModel]> = 
       }),
     ),
   ],
-  ["terms", onboarding(loaded(needsTerms))],
-  ["terms-predicted", onboarding(loaded(needsProfile, { action: Action.Predicting({ intent: saveProfile }) }))],
-  ["terms-confirming", onboarding(loaded(needsProfile, { action: Action.Confirming({ intent: saveProfile }) }))],
+  ["terms", onboardingState(loaded(needsTerms))],
+  ["terms-predicted", onboardingState(loaded(needsProfile, { action: Action.Predicting({ intent: saveProfile }) }))],
+  ["terms-confirming", onboardingState(loaded(needsProfile, { action: Action.Confirming({ intent: saveProfile }) }))],
   [
     "terms-accepting",
-    onboarding(loaded(needsTerms, { action: Action.Sending({ intent: Intent.AcceptTerms(), recorded: false }) })),
+    onboardingState(loaded(needsTerms, { action: Action.Sending({ intent: Intent.AcceptTerms(), recorded: false }) })),
   ],
   [
     "terms-refused",
-    onboarding(loaded(needsTerms, { action: Action.Refused({ problem: Problem.StepNotAllowed({ step: "terms" }) }) })),
+    onboardingState(
+      loaded(needsTerms, { action: Action.Refused({ problem: Problem.StepNotAllowed({ step: "terms" }) }) }),
+    ),
   ],
   [
     "terms-unconfirmed",
-    onboarding(loaded(needsTerms, { action: Action.Unconfirmed({ intent: Intent.AcceptTerms(), commandId }) })),
+    onboardingState(loaded(needsTerms, { action: Action.Unconfirmed({ intent: Intent.AcceptTerms(), commandId }) })),
   ],
-  ["churned", onboarding(loaded({ ...needsTerms, state: "churned" }))],
-  ["submit", onboarding(loaded(ready))],
-  ["submit-predicted", onboarding(loaded(needsTerms, { action: Action.Predicting({ intent: Intent.AcceptTerms() }) }))],
+  ["churned", onboardingState(loaded({ ...needsTerms, state: "churned" }))],
+  ["submit", onboardingState(loaded(ready))],
+  [
+    "submit-predicted",
+    onboardingState(loaded(needsTerms, { action: Action.Predicting({ intent: Intent.AcceptTerms() }) })),
+  ],
   [
     "submit-submitting",
-    onboarding(loaded(ready, { action: Action.Sending({ intent: Intent.Submit(), recorded: false }) })),
+    onboardingState(loaded(ready, { action: Action.Sending({ intent: Intent.Submit(), recorded: false }) })),
   ],
-  ["submit-refused-forbidden", onboarding(loaded(ready, { action: Action.Refused({ problem: Problem.Forbidden() }) }))],
-  ["finishing", onboarding(loaded(finishing))],
-  ["finishing-predicted", onboarding(loaded(ready, { action: Action.Predicting({ intent: Intent.Submit() }) }))],
+  [
+    "submit-refused-forbidden",
+    onboardingState(loaded(ready, { action: Action.Refused({ problem: Problem.Forbidden() }) })),
+  ],
+  ["finishing", onboardingState(loaded(finishing))],
+  ["finishing-predicted", onboardingState(loaded(ready, { action: Action.Predicting({ intent: Intent.Submit() }) }))],
   [
     "finishing-unconfirmed",
-    onboarding(loaded(finishing, { action: Action.Unconfirmed({ intent: Intent.Submit(), commandId }) })),
+    onboardingState(loaded(finishing, { action: Action.Unconfirmed({ intent: Intent.Submit(), commandId }) })),
   ],
-  ["resolution-required", onboarding(loaded({ ...finishing, accountWrite: "resolution-required", next: [] }))],
-  ["abandoned", onboarding(loaded({ ...finishing, accountWrite: "abandoned", next: [] }))],
-  ["completed", onboarding(loaded(completed))],
-  ["onboarding-expired", onboarding(loaded(expired))],
+  ["resolution-required", onboardingState(loaded({ ...finishing, accountWrite: "resolution-required", next: [] }))],
+  ["abandoned", onboardingState(loaded({ ...finishing, accountWrite: "abandoned", next: [] }))],
+  ["completed", onboardingState(loaded(completed))],
+  ["onboarding-expired", onboardingState(loaded(expired))],
 
   // Onboarding: reminder stop notices
-  ["reminders-stopping", onboarding(loaded(needsProfile, { reminderStop: ReminderStop.Stopping() }))],
-  ["reminders-stopped", onboarding(loaded(needsProfile, { reminderStop: ReminderStop.Stopped() }))],
-  ["reminders-stopped-expired", onboarding(loaded(expired, { reminderStop: ReminderStop.Stopped() }))],
-  ["reminders-not-needed", onboarding(loaded(finishing, { reminderStop: ReminderStop.NotNeeded() }))],
+  ["reminders-stopping", onboardingState(loaded(needsProfile, { reminderStop: ReminderStop.Stopping() }))],
+  ["reminders-stopped", onboardingState(loaded(needsProfile, { reminderStop: ReminderStop.Stopped() }))],
+  ["reminders-stopped-expired", onboardingState(loaded(expired, { reminderStop: ReminderStop.Stopped() }))],
+  ["reminders-not-needed", onboardingState(loaded(finishing, { reminderStop: ReminderStop.NotNeeded() }))],
   [
     "reminders-failed",
-    onboarding(loaded(needsProfile, { reminderStop: ReminderStop.Failed({ problem: Problem.Unavailable() }) })),
+    onboardingState(loaded(needsProfile, { reminderStop: ReminderStop.Failed({ problem: Problem.Unavailable() }) })),
   ],
 
   // Account: identity and deletion
+  ["account-loading", accountState(initialAccount)],
+  ["account-identity-unavailable", accountState(account({ identity: Identity.Unavailable() }))],
+  ["account", accountState(account({}))],
+  ["account-password", accountState(account({}))],
+  ["account-typed", accountState(account({ confirmation: email }))],
+  ["account-confirmed", accountState(account({ confirmation: "SAM@EXAMPLE.COM" }))],
+  ["account-link-expired", accountState(account({ deletion: Deletion.LinkExpired() }))],
+  ["account-deleting", accountState(account({ confirmation: email, deletion: Deletion.Deleting() }))],
   [
-    "account-loading",
-    loggedIn(ApplicationRoute.Account({ linkExpired: false }), { accountModel: initAccountModel(userId) }),
+    "account-deleting-after-sign-in",
+    accountState(account({ confirmation: email, deletion: Deletion.DeletingAfterSignIn() })),
   ],
-  ["account-identity-unavailable", account({ identity: Identity.Unavailable() })],
-  ["account", account({})],
-  ["account-password", account({})],
-  ["account-typed", account({ confirmation: email })],
-  ["account-confirmed", account({ confirmation: "SAM@EXAMPLE.COM" })],
-  ["account-link-expired", account({ deletion: Deletion.LinkExpired() })],
-  ["account-deleting", account({ confirmation: email, deletion: Deletion.Deleting() })],
-  ["account-deleting-after-sign-in", account({ confirmation: email, deletion: Deletion.DeletingAfterSignIn() })],
-  ["account-resending", account({ confirmation: email, deletion: Deletion.Resending() })],
-  ["account-refused", account({ confirmation: email, deletion: Deletion.Refused() })],
-  ["account-unconfirmed", account({ confirmation: email, deletion: Deletion.Unconfirmed({ commandId }) })],
-  ["account-signing-out", account({ confirmation: email, deletion: Deletion.SigningOut() })],
-  ["account-sign-out-failed", account({ confirmation: email, deletion: Deletion.SignOutFailed() })],
+  ["account-resending", accountState(account({ confirmation: email, deletion: Deletion.Resending() }))],
+  ["account-refused", accountState(account({ confirmation: email, deletion: Deletion.Refused() }))],
+  [
+    "account-unconfirmed",
+    accountState(account({ confirmation: email, deletion: Deletion.Unconfirmed({ commandId }) })),
+  ],
+  ["account-signing-out", accountState(account({ confirmation: email, deletion: Deletion.SigningOut() }))],
+  ["account-sign-out-failed", accountState(account({ confirmation: email, deletion: Deletion.SignOutFailed() }))],
 
   // Account: confirm it's you
-  ["account-confirm-you", reauthenticating(Reauthentication.Asked())],
+  ["account-confirm-you", accountState(reauthenticating(Reauthentication.Asked()))],
   [
     "account-confirm-you-typed",
-    reauthenticating(Reauthentication.Asked(), SignInLink.NotSent(), { password: redactPassword("correct horse") }),
+    accountState(
+      reauthenticating(Reauthentication.Asked(), SignInLink.NotSent(), { password: redactPassword("correct horse") }),
+    ),
   ],
-  ["account-took-too-long", reauthenticating(Reauthentication.TookTooLong())],
+  ["account-took-too-long", accountState(reauthenticating(Reauthentication.TookTooLong()))],
   [
     "account-checking-password",
-    reauthenticating(Reauthentication.CheckingPassword(), SignInLink.NotSent(), {
-      password: redactPassword("correct horse"),
-    }),
+    accountState(
+      reauthenticating(Reauthentication.CheckingPassword(), SignInLink.NotSent(), {
+        password: redactPassword("correct horse"),
+      }),
+    ),
   ],
-  ["account-wrong-password", reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Wrong() }))],
+  [
+    "account-wrong-password",
+    accountState(reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Wrong() }))),
+  ],
   [
     "account-password-unverified",
-    reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Unverified() })),
+    accountState(reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Unverified() }))),
   ],
   [
     "account-password-unchecked",
-    reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Unchecked() })),
+    accountState(reauthenticating(Reauthentication.RefusedPassword({ problem: PasswordProblem.Unchecked() }))),
   ],
-  ["account-sending-link", reauthenticating(Reauthentication.SendingLink())],
-  ["account-confirm-you-link-sent", reauthenticating(Reauthentication.SentLink(), SignInLink.CoolingDown())],
-  ["account-link-resendable", reauthenticating(Reauthentication.SentLink(), SignInLink.Resendable())],
-  ["account-link-not-sent", reauthenticating(Reauthentication.LinkNotSent())],
+  ["account-sending-link", accountState(reauthenticating(Reauthentication.SendingLink()))],
+  [
+    "account-confirm-you-link-sent",
+    accountState(reauthenticating(Reauthentication.SentLink(), SignInLink.CoolingDown())),
+  ],
+  ["account-link-resendable", accountState(reauthenticating(Reauthentication.SentLink(), SignInLink.Resendable()))],
+  ["account-link-not-sent", accountState(reauthenticating(Reauthentication.LinkNotSent()))],
 
   // Account: password change
-  ["account-password-typed", changing(PasswordChange.Idle())],
-  ["account-password-changing", changing(PasswordChange.Changing())],
-  ["account-password-changed", account({ passwordChange: PasswordChange.Changed() })],
-  ["account-password-wrong", passwordFailed(PasswordChangeProblem.Wrong())],
-  ["account-password-none", passwordFailed(PasswordChangeProblem.NoPassword())],
-  ["account-password-rejected", passwordFailed(PasswordChangeProblem.Rejected())],
-  ["account-password-too-many", passwordFailed(PasswordChangeProblem.TooManyRequests())],
-  ["account-password-signed-out", passwordFailed(PasswordChangeProblem.SignedOut())],
-  ["account-password-unavailable", passwordFailed(PasswordChangeProblem.Unavailable())],
+  ["account-password-typed", accountState(changing(PasswordChange.Idle()))],
+  ["account-password-changing", accountState(changing(PasswordChange.Changing()))],
+  ["account-password-changed", accountState(account({ passwordChange: PasswordChange.Changed() }))],
+  ["account-password-wrong", accountState(passwordFailed(PasswordChangeProblem.Wrong()))],
+  ["account-password-none", accountState(passwordFailed(PasswordChangeProblem.NoPassword()))],
+  ["account-password-rejected", accountState(passwordFailed(PasswordChangeProblem.Rejected()))],
+  ["account-password-too-many", accountState(passwordFailed(PasswordChangeProblem.TooManyRequests()))],
+  ["account-password-signed-out", accountState(passwordFailed(PasswordChangeProblem.SignedOut()))],
+  ["account-password-unavailable", accountState(passwordFailed(PasswordChangeProblem.Unavailable()))],
 ];
 
-const appRoot = Effect.acquireRelease(
-  Effect.sync(() => {
-    const container = document.createElement("div");
-    document.body.append(container);
+/** Where each shell places its page, from the app root. */
+const pageSlot = (app: AppModel): string =>
+  AppModel.guards.LoggedIn(app) ? ":scope > div > main.py-8" : ":scope > div.py-8";
 
-    return container;
-  }),
-  (container) => Effect.sync(() => container.remove()),
-);
+/** Mounts the real app at `state` and prints the document's title and the normalized markup of the app root. */
+const renderedMarkup = Effect.fnUntraced(function* ({ app, page, signOut }: State) {
+  const shownPage = yield* Effect.transposeOption(page);
+  const host = yield* container;
+  const props = { route: app.address, maybeActor: AppModel.guards.LoggedIn(app) ? Option.some(sam) : Option.none() };
+  const answer = Option.match(signOut, { onNone: () => pending, onSome: (clicked) => clicked.answer });
+  const layer = Layer.merge(services(answer), routerAt(app.address));
+  const { golden } = Case.make(App, { golden: { props, model: app, layer } });
 
-/** Renders the view of `model` through Foldkit's DOM renderer and prints its title and the normalized markup of the app root. */
-const renderedMarkup = Effect.fnUntraced(function* (model: ApplicationModel) {
-  const container = yield* appRoot;
-  let markup = Option.none<string>();
+  yield* BrowserCase.mount(golden, host);
 
-  yield* scene(
-    subject,
-    given(model),
-    tap(({ html }) => {
-      const placeholder = document.createElement("div");
-      container.append(placeholder);
-      patch(placeholder, html);
-      markup = Option.fromNullishOr(container.firstElementChild).pipe(
-        Option.map((body) => normalizeDocument(title(model), body)),
-      );
-    }),
-  );
+  const appRoot = yield* Effect.orDie(Effect.fromNullishOr(host.firstElementChild));
 
-  return yield* Effect.fromOption(markup);
+  if (Option.isSome(signOut)) {
+    const button = yield* Effect.orDie(Effect.fromNullishOr(appRoot.querySelector<HTMLElement>("nav button")));
+
+    yield* Effect.sync(() => button.click());
+    yield* holds(appRoot, signOut.value.selector, signOut.value.text);
+  }
+
+  if (Option.isSome(shownPage)) {
+    yield* holds(appRoot, `${pageSlot(app)} > *`);
+
+    const slot = yield* Effect.orDie(Effect.fromNullishOr(appRoot.querySelector(pageSlot(app))));
+
+    // Each page goes back to the host that owns it before either unmounts.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const placed = Array.fromIterable(slot.childNodes);
+        const owner = shownPage.value.parentElement;
+
+        slot.replaceChildren(shownPage.value);
+
+        return { placed, owner };
+      }),
+      ({ placed, owner }) =>
+        Effect.sync(() => {
+          owner?.replaceChildren(shownPage.value);
+          slot.replaceChildren(...placed);
+        }),
+    );
+  }
+
+  return normalizeDocument(document.title, appRoot);
 }, Effect.scoped);
 
 describe("golden markup", () => {
-  it.effect.each(states)("%s renders its recorded markup", ([name, model]) =>
+  it.effect.each(states)("%s renders its recorded markup", ([name, state]) =>
     Effect.gen(function* () {
-      const markup = yield* renderedMarkup(model);
+      const markup = yield* renderedMarkup(state);
 
       yield* Effect.promise(() => expect(markup).toMatchFileSnapshot(`./testing/golden/${name}.html`));
     }),

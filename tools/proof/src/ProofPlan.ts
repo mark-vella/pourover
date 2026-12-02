@@ -131,22 +131,17 @@ export const areas = {
       "apps/backend/test/support/in-process-cloudflare-fakes.test.ts",
       "apps/backend/test/support/fakeDurableObjectState.test.ts",
       "apps/backend/test/api/OnboardingRoutes.test.ts",
-      "apps/www-app/src/blocks/loggedIn/blocks/onboarding/",
       "apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts",
       "apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts",
       "apps/www-app/src/pages/onboarding/OnboardingPage.play.test.ts",
       "apps/www-app/src/pages/onboarding/command.test.ts",
       "apps/www-app/src/pages/onboarding/watchClientProgress.test.ts",
-      "apps/www-app/src/blocks/loggedIn/blocks/account/",
       "apps/www-app/src/pages/account/AccountPage.scene.test.ts",
       "apps/www-app/src/pages/account/command.test.ts",
       "apps/www-app/src/pages/account/model.test.ts",
       "apps/www-app/src/service/Onboarding.test.ts",
-      "apps/www-app/src/progress-watch.test.ts",
-      "apps/www-app/src/init.test.ts",
-      "apps/www-app/src/route.test.ts",
-      "apps/www-app/src/scene.test.ts",
-      "apps/www-app/src/story.test.ts",
+      "apps/www-app/src/App.play.test.ts",
+      "apps/www-app/src/App.browser.test.ts",
       "tools/client-maintenance/test/",
       "apps/infra/test/local/account-deletion.test.ts",
       "apps/infra/test/local/account-resolution.test.ts",
@@ -178,11 +173,9 @@ export const areas = {
       "apps/backend/test/api/Authentication.test.ts",
       "apps/backend/test/api/AuthRoutes.test.ts",
       "apps/backend/test/api/AuthRateLimit.test.ts",
-      "apps/www-app/src/blocks/loggedOut/blocks/login/",
       "apps/www-app/src/pages/login/",
       "apps/www-app/src/routes.test.ts",
       "apps/www-app/src/service/AuthSession.test.ts",
-      "apps/www-app/src/flags.test.ts",
       "apps/infra/test/auth.test.ts",
       "apps/infra/test/local/auth-rate-limit.test.ts",
       "apps/infra/test/browser/password.spec.ts",
@@ -260,9 +253,6 @@ export const areas = {
       "tools/vitest-config/test/",
       "apps/www-app/src/golden.test.ts",
       "apps/www-app/src/testing/normalizeHtml.test.ts",
-      "apps/www-app/src/testing/goldenPage.test.ts",
-      "apps/www-app/src/pages/account/AccountPage.golden.test.ts",
-      "apps/www-app/src/pages/onboarding/OnboardingPage.golden.test.ts",
       "apps/infra/test/browser/www-app.test.ts",
       "apps/infra/test/browser/shot-cases.test.ts",
       "apps/infra/test/browser/StageLock.test.ts",
@@ -439,21 +429,11 @@ const authSessionPostgres = testsIn("apps/backend/test/auth/Session.postgres.tes
 
 const authSession = testsIn("apps/backend/test/auth/Session.test.ts");
 
-const appScene = testsIn("apps/www-app/src/scene.test.ts");
+const appPlay = testsIn("apps/www-app/src/App.play.test.ts");
 
-const appStory = testsIn("apps/www-app/src/story.test.ts");
+const appBrowser = testsIn("apps/www-app/src/App.browser.test.ts");
 
-const appInit = testsIn("apps/www-app/src/init.test.ts");
-
-const appRoute = testsIn("apps/www-app/src/route.test.ts");
-
-const pageStory = testsIn("apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts");
-
-const pageScene = testsIn("apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts");
-
-const pageCommand = testsIn("apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts");
-
-const pageSubscription = testsIn("apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts");
+const routesTest = testsIn("apps/www-app/src/routes.test.ts");
 
 const onboardingPageStory = testsIn("apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts");
 
@@ -465,12 +445,6 @@ const onboardingPageWatch = testsIn("apps/www-app/src/pages/onboarding/watchClie
 
 const onboardingPagePlay = testsIn("apps/www-app/src/pages/onboarding/OnboardingPage.play.test.ts");
 
-const accountScene = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts");
-
-const accountCommand = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/command.test.ts");
-
-const accountModel = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/model.test.ts");
-
 const accountPageScene = testsIn("apps/www-app/src/pages/account/AccountPage.scene.test.ts");
 
 const accountPageCommand = testsIn("apps/www-app/src/pages/account/command.test.ts");
@@ -478,8 +452,6 @@ const accountPageCommand = testsIn("apps/www-app/src/pages/account/command.test.
 const accountPageModel = testsIn("apps/www-app/src/pages/account/model.test.ts");
 
 const onboardingService = testsIn("apps/www-app/src/service/Onboarding.test.ts");
-
-const progressWatch = testsIn("apps/www-app/src/progress-watch.test.ts");
 
 const composeAuth = testsIn("apps/infra/test/node/composeAuth.test.ts");
 
@@ -538,15 +510,13 @@ export const promises = {
         storyOnboarding("refuses profile and terms, and ignores submit and completion"),
         storyOnboarding("records nothing in every state after the start, and replies the progress unchanged"),
         hostedApi("refuses a step out of order with the evidence of the owner's own progress"),
-        pageStory("entering the page starts the workflow, and the watch shows its progress"),
         onboardingPageStory("entering the page starts the workflow, and the watch shows its progress"),
         onboardingPagePlay("starts the workflow, saves a profile, and the watch moves the page to the terms"),
-        pageScene("walks from the profile form through the terms and submit, and the watch shows the dashboard"),
         onboardingPageScene(
           "walks from the profile form through the terms and submit, and the watch shows the dashboard",
         ),
-        appScene("a successful sign-in lands on onboarding, which starts the workflow"),
-        appInit("sends a signed-in visitor of / to onboarding and starts the workflow for the actor"),
+        appPlay("a successful sign-in lands on onboarding, which starts the workflow"),
+        appPlay("a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once"),
         onboardingService("returns the reply's progress"),
         onboardingService("keeps a rejection typed, with its fields"),
       ),
@@ -605,12 +575,9 @@ export const promises = {
         ),
         hostedApi("refuses another client's read of the owner's workflow"),
         hostedApi("refuses a superadmin's read of another user's workflow, even one named by the superadmin's own id"),
-        pageStory("a forbidden step keeps the page and shows why"),
         onboardingPageStory("a forbidden step keeps the page and shows why"),
-        pageStory("a lost session is reported to the parent"),
         onboardingPageStory("a lost session is reported to the parent"),
-        appInit("sends a signed-out visitor of /onboarding to the login page"),
-        appScene("a signed-out visitor who opens the account address is redirected to the login page"),
+        appPlay("a signed-out visit to %s opens the login page at /login"),
       ),
       postgres: notApplicable(
         "test:postgres runs the auth Worker's session read on Postgres and no onboarding model, so no refusal is decided there. It proves only the actor every refusal judges, a precondition: apps/backend/test/auth/Session.postgres.test.ts \"carries when the session was signed in, keeps it across a refresh, starts later on a new sign-in, and drops it when impersonated\" reads a real session's user id and role.",
@@ -652,9 +619,7 @@ export const promises = {
         hostedApi("refuses another client's replay of the owner's commandId, so it returns no receipt"),
         hostedApi("refuses a client's send under a scheduled command's id, so the scheduled churn still records"),
         hostedApi("accepts a commandId only as its client owner's userId, a colon and a UUID v4"),
-        pageCommand("a new step is sent for the user's own workflow under a fresh id of the user's own"),
         onboardingPageCommand("a new step is sent for the user's own workflow under a fresh id of the user's own"),
-        pageCommand("a resent step goes out under the id it was first sent with"),
         onboardingPageCommand("a resent step goes out under the id it was first sent with"),
         onboardingService("dies when Session refuses the command id, which only a bug in the app sends"),
       ),
@@ -688,26 +653,19 @@ export const promises = {
         clientProgress("declares no version, so no deploy recomputes a key from a history an erase has shortened"),
         clientProgress("emits no events, so it stores no entry that copies the profile"),
         clientProgress("has no consumer, which would copy its state into another log"),
-        pageSubscription("reports each progress of the user's own workflow, then the account's deletion"),
         onboardingPageWatch("reports each progress of the user's own workflow, then the account's deletion"),
-        pageSubscription("maps a refused watch to its problem by tag"),
         onboardingPageWatch("maps a refused watch to its problem by tag"),
-        pageSubscription("keeps a silent watch open past the 20-second call deadline"),
         onboardingPageWatch("keeps a silent watch open past the 20-second call deadline"),
-        pageSubscription("logs a frame the page cannot decode, then shows the watch as unavailable"),
         onboardingPageWatch("logs a frame the page cannot decode, then shows the watch as unavailable"),
-        progressWatch("runs only on the onboarding page: it ends when the visitor leaves and starts again on return"),
-        progressWatch("a signed-in visitor who lands on a missing page starts no watch until they open onboarding"),
-        progressWatch("keeps running while signing out waits for its answer, and ends once the visitor is signed out"),
-        progressWatch("a watch refused for a lost session leads to the login page and does not start again"),
-        pageStory("a restarted watch shows loading until its first frame, and a stopped page stays stopped"),
+        appBrowser("runs only on the onboarding page: it ends when the client leaves and starts again on return"),
+        appBrowser("a client who lands on a missing page starts no watch until they open onboarding"),
+        appBrowser("keeps running while signing out waits for its answer, and ends once the client is signed out"),
+        appBrowser("a watch refused for a lost session leads to the login page, and the signed-out app holds no watch"),
         onboardingPageStory("a restarted watch shows loading until its first frame, and a stopped page stays stopped"),
         onboardingPagePlay("returning to the page commits no screen from before it left: loading shows first"),
-        pageStory("a watch that ends $name stops the page, and a retry starts it again"),
         onboardingPageStory("a watch that ends $name stops the page, and a retry starts it again"),
-        pageScene("a watch that ends $name shows why and a retry, which starts and watches again"),
         onboardingPageScene("a watch that ends $name shows why and a retry, which starts and watches again"),
-        appScene("returning to onboarding shows no stale screen before the watch's first frame"),
+        appBrowser("returning to onboarding commits no screen from before the client left: loading shows first"),
       ),
       postgres: notApplicable(noOnboardingPostgres),
       grants: notApplicable(noOnboardingRole),
@@ -754,53 +712,35 @@ export const promises = {
       "A step shows the screen it leads to at once, and a lost reply keeps the intent and its id, so taking the step again resends it",
     cells: {
       check: scheduled(
-        pageStory(
-          "a step is predicted at once, stays predicted when its reply beats its frame, and the frame confirms it",
-        ),
         onboardingPageStory(
           "a step is predicted at once, stays predicted when its reply beats its frame, and the frame confirms it",
         ),
-        pageStory("a frame that differs from the prediction replaces it while the reply is still out"),
         onboardingPageStory("a frame that differs from the prediction replaces it while the reply is still out"),
-        pageStory("a lost reply leaves the step unconfirmed, and taking it again resends it under the same id"),
         onboardingPageStory(
           "a lost reply leaves the step unconfirmed, and taking it again resends it under the same id",
         ),
-        pageStory("a changed profile after a lost reply is a new intent, so it goes out under a new id"),
         onboardingPageStory("a changed profile after a lost reply is a new intent, so it goes out under a new id"),
-        pageStory("a lost reply keeps its id through frames that do not record the step and a restarted watch"),
         onboardingPageStory(
           "a lost reply keeps its id through frames that do not record the step and a restarted watch",
         ),
-        pageStory("a recorded step stays settled when a later frame from another device changes the profile"),
         onboardingPageStory("a recorded step stays settled when a later frame from another device changes the profile"),
-        pageStory("a rejected prediction rolls back to the watched step and shows why, until the watch shows a change"),
         onboardingPageStory(
           "a rejected prediction rolls back to the watched step and shows why, until the watch shows a change",
         ),
-        pageStory("a reply that settles after a newer watched state leaves that state in place"),
         onboardingPageStory("a reply that settles after a newer watched state leaves that state in place"),
-        pageScene("an accepted step shows the next screen at once, and the watch fills in what the server recorded"),
         onboardingPageScene(
           "an accepted step shows the next screen at once, and the watch fills in what the server recorded",
         ),
-        pageScene("a refused prediction rolls back to the watched step and shows why"),
         onboardingPageScene("a refused prediction rolls back to the watched step and shows why"),
-        pageScene("a lost reply shows the watched step with a notice, and taking the step again resends the same id"),
         onboardingPageScene(
           "a lost reply shows the watched step with a notice, and taking the step again resends the same id",
         ),
-        pageScene(
-          "a saved profile whose frame the watch skipped does not hide the completed workflow another device reached",
-        ),
         onboardingPageScene(
           "a saved profile whose frame the watch skipped does not hide the completed workflow another device reached",
         ),
-        pageScene("a start that fails after the watch has shown progress keeps the page, and the watch still moves it"),
         onboardingPageScene(
           "a start that fails after the watch has shown progress keeps the page, and the watch still moves it",
         ),
-        pageCommand("a failed step reports its intent, its problem by tag and the id it was sent under"),
         onboardingPageCommand("a failed step reports its intent, its problem by tag and the id it was sent under"),
         onboardingService("fails a call with no answer within 20 seconds with OnboardingUnavailable"),
         onboardingService(
@@ -894,15 +834,10 @@ export const promises = {
         ),
         profileInput("$name: $accepted"),
         hostedApi("saves a 64-character display name and refuses a 65-character one before any handler runs"),
-        pageStory("an incomplete profile sends nothing and marks the missing fields"),
         onboardingPageStory("an incomplete profile sends nothing and marks the missing fields"),
-        pageStory("a 65-character display name sends nothing and says why"),
         onboardingPageStory("a 65-character display name sends nothing and says why"),
-        pageStory("a display name of 64 emoji, counted as characters rather than UTF-16 units, is saved"),
         onboardingPageStory("a display name of 64 emoji, counted as characters rather than UTF-16 units, is saved"),
-        pageStory("a display name of only spaces is required, not too long"),
         onboardingPageStory("a display name of only spaces is required, not too long"),
-        pageScene("a 65-character display name is described as too long and keeps the form from saving"),
         onboardingPageScene("a 65-character display name is described as too long and keeps the form from saving"),
       ),
       postgres: notApplicable(refusedBeforeSession),
@@ -951,13 +886,9 @@ export const promises = {
         accountStatus("reports the auth Worker's failed account update as onboarding's account update failure"),
         accountStatus("reports an unreachable auth Worker as onboarding's account update failure"),
         accountStatus("gives up on an auth Worker that has not answered after 4 seconds, logging the timeout"),
-        pageStory(
-          "after submit, the watch takes the page from finishing to completed and focuses its heading, sending no step",
-        ),
         onboardingPageStory(
           "after submit, the watch takes the page from finishing to completed and focuses its heading, sending no step",
         ),
-        pageScene("a finishing frame without an account write, or with a pending one, keeps the waiting screen"),
         onboardingPageScene(
           "a finishing frame without an account write, or with a pending one, keeps the waiting screen",
         ),
@@ -1202,20 +1133,11 @@ export const promises = {
           "retries a not-onboardable account unless ACCOUNT_RESOLUTION is record, so a default deploy records none",
         ),
         missingAuthority("is refused every account resolution, as is one whose authority is not record"),
-        pageScene(
-          "an account that needs resolution shows a lasting notice and keeps watching, and later frames return to waiting and the dashboard",
-        ),
         onboardingPageScene(
           "an account that needs resolution shows a lasting notice and keeps watching, and later frames return to waiting and the dashboard",
         ),
-        pageScene(
-          "an abandoned account setup says it stopped, sends nothing and keeps watching, so a later frame still replaces it",
-        ),
         onboardingPageScene(
           "an abandoned account setup says it stopped, sends nothing and keeps watching, so a later frame still replaces it",
-        ),
-        pageScene(
-          "a submit whose watch reaches a resolution notice before its reply keeps the notice when the reply lands",
         ),
         onboardingPageScene(
           "a submit whose watch reaches a resolution notice before its reply keeps the notice when the reply lands",
@@ -1413,11 +1335,8 @@ export const promises = {
         hostedApi(
           "churns an idle workflow a month and a day after its last activity, and the owner's next step resumes it",
         ),
-        pageStory("a churned workflow shows the step it stopped at, and taking that step resumes it"),
         onboardingPageStory("a churned workflow shows the step it stopped at, and taking that step resumes it"),
-        pageScene("shows a churned workflow at the step it stopped at ($name)"),
         onboardingPageScene("shows a churned workflow at the step it stopped at ($name)"),
-        pageScene("resumes a churned workflow from its step"),
         onboardingPageScene("resumes a churned workflow from its step"),
       ),
       postgres: notApplicable(noOnboardingPostgres),
@@ -1455,55 +1374,33 @@ export const promises = {
         ),
         caseErasureStory("keeps a stop sent while Expired through erase and restart, so no reminder falls due"),
         reminderDelivery("sends nothing for reminders that run after the client stopped them"),
-        pageCommand("entering from the stop link calls stopReminders once for the user, and reports the reply"),
         onboardingPageCommand(
           "entering from the stop link calls stopReminders once for the user, and reports the reply",
         ),
-        pageCommand("a refused or unreachable stop maps to its problem by tag"),
         onboardingPageCommand("a refused or unreachable stop maps to its problem by tag"),
-        pageStory(
-          "entering from the stop link sends one StopReminders beside the start, and a click while it runs sends no second",
-        ),
         onboardingPageStory(
           "entering from the stop link sends one StopReminders beside the start, and a click while it runs sends no second",
         ),
-        pageStory("the stop link reaching a page already open sends one stop, and again while it runs sends no second"),
         onboardingPageStory(
           "the stop link reaching a page already open sends one stop, and again while it runs sends no second",
         ),
-        pageStory("a stop's reply changes only the reminder notice, never the watched progress"),
         onboardingPageStory("a stop's reply changes only the reminder notice, never the watched progress"),
-        pageStory("entering without the stop link sends no StopReminders"),
         onboardingPageStory("entering without the stop link sends no StopReminders"),
-        pageStory("a failed stop offers a retry, which sends the stop again and confirms it"),
         onboardingPageStory("a failed stop offers a retry, which sends the stop again and confirms it"),
-        pageScene("a stop in flight shows that reminders are being turned off, above the page"),
         onboardingPageScene("a stop in flight shows that reminders are being turned off, above the page"),
-        pageScene("shows the answer to a stop without an error ($name)"),
         onboardingPageScene("shows the answer to a stop without an error ($name)"),
-        pageScene("a failed stop shows why and retries until it works"),
         onboardingPageScene("a failed stop shows why and retries until it works"),
-        appScene("signing in from the mail's stop link stops reminders once, then confirms it on the onboarding page"),
-        appScene(
-          "a signed-in visitor who follows the stop link stops reminders once, and the redirect clears the link",
+        appPlay("a signed-out visit to the stop link keeps the stop through the login page and the sign-in"),
+        appPlay(
+          "a signed-in client who follows %s inside the app stops reminders once, and the address loses the link",
         ),
-        appScene("a signed-out visitor who follows the stop link is redirected to the login page with the link"),
-        appStory(
-          "stops reminders once for a signed-in visitor who follows the stop link inside the app, then clears the link",
-        ),
-        appStory("sends no second stop when the link is followed again while the first stop runs"),
-        appStory("stops reminders for a signed-in visitor sent to the login page the link led to"),
-        appStory("sends no stop for a signed-in visitor who moves to /onboarding without the link"),
-        appStory("keeps the stop through a signed-out visitor's redirect to the login page"),
-        appStory("hands the stop to a sign-in in flight without restarting it or lifting its guard"),
-        appInit(
-          "stops reminders once for a signed-in visitor of the mail's link, then clears the link from the address",
-        ),
-        appInit("stops reminders for a signed-in visitor who reloads the login page the link led to"),
-        appInit("keeps the stop through the redirect of a signed-out visitor to the login page"),
-        appInit("sends no stop for a signed-in visitor of /onboarding without the link"),
-        appRoute("reads the mail's stop link, with or without a value, and its absence"),
-        appRoute("prints the stop only when it is asked for"),
+        appPlay("a signed-out visitor who follows the stop link from home is sent to the login page with the link"),
+        appPlay("following the stop link again while the first stop runs sends no second stop"),
+        appPlay("a signed-in client who moves to /onboarding without the link sends no stop"),
+        appPlay("the stop link followed while a sign-in is in flight reaches the sign-in without restarting it"),
+        appPlay("a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once"),
+        routesTest("reads the mail's stop link, with or without a value, and its absence, and prints each back"),
+        routesTest("prints the stop only when it is asked for"),
       ),
       postgres: notApplicable(noOnboardingPostgres),
       grants: notApplicable(noOnboardingRole),
@@ -1621,18 +1518,11 @@ export const promises = {
         ),
         maintenanceInspection("shows an expired case as Expired, with when it opened and expired"),
         maintenanceInspection("shows a resolved case's clock until it expires, and none after"),
-        pageStory("drops the erased profile from the form and opens no step until the watch starts over"),
         onboardingPageStory("drops the erased profile from the form and opens no step until the watch starts over"),
-        pageStory("a reconnect that skips the expired frame still drops the erased profile from the form"),
         onboardingPageStory("a reconnect that skips the expired frame still drops the erased profile from the form"),
-        pageStory("what the visitor types after the erase survives the frames that follow"),
         onboardingPageStory("what the visitor types after the erase survives the frames that follow"),
-        pageScene("shows a notice with no step while the case is erased, then the watch opens an empty profile form"),
         onboardingPageScene(
           "shows a notice with no step while the case is erased, then the watch opens an empty profile form",
-        ),
-        pageScene(
-          "a submit in flight when the case expires shows the notice, and its refusal leaves it until the watch moves on",
         ),
         onboardingPageScene(
           "a submit in flight when the case expires shows the notice, and its refusal leaves it until the watch moves on",
@@ -1846,23 +1736,6 @@ export const promises = {
         maintenanceInspection(
           "shows a deleted account as Deleted, with when its deletion was requested and nothing else",
         ),
-        accountCommand("a first deletion goes out for the user's own workflow under a fresh id of the user's own"),
-        accountCommand("a resent deletion goes out under the id it was first sent with"),
-        accountCommand("signing in again sends the signed-in address and the typed password, back to the account page"),
-        besides(
-          "a page restored while it asks the client to confirm it's you keeps the deletion's state and holds no password",
-          accountModel("the preserved application model carries no password, and restores the page with an empty one"),
-        ),
-        accountScene("shows who is signed in and keeps deletion closed until the client's own email address is typed"),
-        accountScene("a deletion that commits signs out on this device, then reports the account deleted"),
-        accountScene("a lost reply says the deletion is unconfirmed, and the retry resends under the same id"),
-        accountScene(
-          "a deletion refused for an old sign-in asks the client to confirm it's you, with both ways offered",
-        ),
-        accountScene("a correct password signs in again, then resends the deletion under the id it was refused under"),
-        accountScene(
-          "cancel returns to the delete form with the typed address cleared, and the next deletion gets a new id",
-        ),
         accountPageCommand("a first deletion goes out for the user's own workflow under a fresh id of the user's own"),
         accountPageCommand("a resent deletion goes out under the id it was first sent with"),
         accountPageCommand(
@@ -1894,19 +1767,13 @@ export const promises = {
         onboardingService("sends DeleteAccount for the target under the caller's command id and returns the reply"),
         onboardingService("keeps OnboardingForbidden typed"),
         onboardingService("reports the gateway's empty 503 as OnboardingUnavailable"),
-        progressWatch("a watch that sees the account deleted elsewhere lands on the deleted notice"),
-        appScene(
-          "a sign-in link that expired or was already used lands on the account page, says so and clears the address",
-        ),
-        appScene("the account link opens the account page, and a deletion signs out onto the deleted notice"),
-        appInit("keeps a signed-in visitor on /account and asks who is signed in"),
-        appInit(
-          "keeps a signed-in visitor whose sign-in link failed on /account, and clears the error from the address",
-        ),
+        appBrowser("a watch that sees the account deleted elsewhere lands on the deleted notice"),
+        appPlay("a signed-in visit to an expired sign-in link says so once on the account page and clears the address"),
+        appPlay("the account link opens the account page, and a deletion signs out onto the deleted notice"),
+        appPlay("a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once"),
         authSession("deletes a client so its session no longer resolves, and answers a repeat as deleted"),
         authSession("refuses a superadmin as not deletable and keeps it signed in"),
         authSession("deletes when the caller presents the account write key"),
-        pageScene("a watch that sees the account deleted leaves the page for the deleted notice, not the expired one"),
         onboardingPageScene(
           "a watch that sees the account deleted leaves the page for the deleted notice, not the expired one",
         ),
@@ -2057,7 +1924,6 @@ export const promises = {
     cells: {
       check: scheduledPart(
         "each new screen's focus on its heading; no check-level test runs axe",
-        pageScene("the $name screen's heading is the target its focus Command moves to"),
         onboardingPageScene("the $name screen's heading is the target its focus Command moves to"),
       ),
       postgres: notApplicable("An accessibility audit needs a rendered page; Postgres renders none."),
@@ -2177,9 +2043,9 @@ export const fileGuards = {
   "apps/backend/src/api/OnboardingRoutes.ts": ["gatewayForward"],
   "apps/backend/src/api/Forward.ts": ["gatewayForward"],
   "apps/backend/src/auth/Session.ts": ["accountWrite", "accountDeletionByClient", "accountDeletionByOwner"],
-  "apps/www-app/src/blocks/loggedIn/blocks/onboarding/update.ts": ["optimisticSteps", "liveProgress"],
-  "apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts": ["liveProgress"],
-  "apps/www-app/src/blocks/loggedIn/blocks/account/update.ts": ["accountDeletionByClient"],
+  "apps/www-app/src/pages/onboarding/update.ts": ["optimisticSteps", "liveProgress"],
+  "apps/www-app/src/pages/onboarding/watchClientProgress.ts": ["liveProgress"],
+  "apps/www-app/src/pages/account/update.ts": ["accountDeletionByClient"],
   "tools/client-maintenance/src/main.ts": ["ownerResolution", "accountDeletionByOwner", "restoreReapply"],
   "patches/@alchemy.run__domain@2.0.0-beta.87.patch": [
     "oneCommandAtATime",

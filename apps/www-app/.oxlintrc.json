@@ -1,5 +1,5 @@
 {
-  "extends": ["../../.oxlintrc.json", "./node_modules/@foldkit/oxlint-plugin/recommended.json"],
+  "extends": ["../../.oxlintrc.json"],
   "overrides": [
     {
       "files": ["src/**"],
@@ -44,13 +44,8 @@
               "@effect/ui/html/HtmlKeyboard",
               "@effect/ui/html/HtmlScheduler",
               "@effect/ui/html/HtmlSubscription",
-              "foldkit",
-              "foldkit/**",
-              "@foldkit/ui",
-              "@foldkit/ui/**",
               "clsx",
               "@alchemy.run/domain",
-              "@alchemy.run/domain/Foldkit",
               "@pourover/api",
               "@pourover/api/**",
               "@pourover/auth/Identity",
@@ -59,14 +54,14 @@
               "@pourover/ui-www/Field",
               "@pourover/ui-www/Input"
             ],
-            "message": "Browser code may only import Effect, Effect UI's browser modules, Foldkit, clsx, @alchemy.run/domain and its Foldkit adapter, @pourover/api, @pourover/auth/Identity, @pourover/onboarding, the shared web UI from @pourover/ui-www and relative modules."
+            "message": "Browser code may only import Effect, Effect UI's browser modules, clsx, @alchemy.run/domain, @pourover/api, @pourover/auth/Identity, @pourover/onboarding, the shared web UI from @pourover/ui-www and relative modules."
           }
         ],
         "typescript/no-require-imports": "error"
       }
     },
     {
-      "files": ["src/**/*.test.ts", "src/vitestSetup.ts", "src/testing/**"],
+      "files": ["src/**/*.test.ts", "src/testing/**"],
       "rules": {
         "pourover-import-boundaries/allowed-packages": [
           "error",
@@ -107,13 +102,8 @@
               "@effect/ui/html/HtmlKeyboard",
               "@effect/ui/html/HtmlScheduler",
               "@effect/ui/html/HtmlSubscription",
-              "foldkit",
-              "foldkit/**",
-              "@foldkit/ui",
-              "@foldkit/ui/**",
               "clsx",
               "@alchemy.run/domain",
-              "@alchemy.run/domain/Foldkit",
               "@alchemy.run/domain/InMemory",
               "@pourover/api",
               "@pourover/api/**",

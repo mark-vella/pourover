@@ -116,7 +116,8 @@ that is not the Stream a model can also hold.
    handler that dies asks for another delivery (`AccountWrite.policy.ts:82`).
 2. **Foldkit.** A child Block's OutMessage policy, `withOutMessagePolicy`, which
    says what the parent does with the child's OutMessages
-   (`apps/www-app/src/blocks/loggedIn/composition.ts:14`).
+   (`examples/workspace/src/blocks/commandPalette/composition.ts:18` in
+   `repos/foldkit`).
 3. **Postgres.** The auth role's grant policy, the tables and privileges it may
    hold (`apps/backend/src/auth/AuthGrantPolicy.ts:17`).
 
@@ -316,7 +317,7 @@ path on (`apps/www-app/src/worker.ts:12`). BackofficeGateway, in
    test stacks. Lint keeps every recording entry out of the stages (`AGENTS.md`,
    "Backend entrypoint naming").
 2. **Foldkit entry.** A web app's `src/entry.ts`, which builds its program and
-   starts it in the browser (`apps/www-app/src/entry.ts:7-19`). It is not a
+   starts it in the browser (`apps/www-app/src/entry.ts:11-17`). It is not a
    Worker; the app's Worker is `src/worker.ts`.
 3. **Subscription entry.** One item in a Block's `makeSubscriptions` registry,
    such as the progress watch the patched Domain Foldkit adapter returns
@@ -330,8 +331,9 @@ path on (`apps/www-app/src/worker.ts:12`). BackofficeGateway, in
    the auth and Onboarding Workers are. A plain-text binding, such as
    `ACCOUNT_RESOLUTION`, carries one value.
 2. **Foldkit.** How a parent Block holds a child Block and passes it what it
-   needs, such as `OnboardingModelBinding`
-   (`apps/www-app/src/blocks/loggedIn/composition.ts:10`).
+   needs, such as `DialogBinding`
+   (`examples/workspace/src/blocks/commandPalette/composition.ts:13` in
+   `repos/foldkit`).
 
 A `binding.ts` file holds the Alchemy declaration of a Worker, a Durable Object
 or a Website without its runtime code, so a caller can bind it without importing
@@ -348,8 +350,9 @@ or for a Website a function, as `WwwApp` (`apps/www-app/binding.ts:10`).
    entries' layers as arguments; `AGENTS.md` lists it with the Worker entry
    constructors, the exception to that rule ("Effect endpoint composition").
 2. **Foldkit.** The value through which a Block's init, update and view are
-   written, such as `LoggedInComposition`
-   (`apps/www-app/src/blocks/loggedIn/composition.ts:31-33`;
+   written, such as `CommandPaletteComposition`
+   (`examples/workspace/src/blocks/commandPalette/composition.ts:30` in
+   `repos/foldkit`;
    `repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md:84`).
 
 ### jurisdiction
@@ -386,8 +389,10 @@ apps").
 ### Block
 
 A Foldkit unit of a web app with its own Model and Messages, and usually a view,
-declared with `Block.make` (`apps/www-app/src/block.ts:17-24`). A child Block
-lives in its parent's `blocks/` folder and is held through a Foldkit binding.
+declared with `Block.make`
+(`examples/workspace/src/blocks/commandPalette/block.ts:11` in `repos/foldkit`).
+A child Block lives in its parent's `blocks/` folder and is held through a
+Foldkit binding.
 
 ### Scene
 
@@ -565,7 +570,7 @@ with its data (the last two inferred from source)
    ([Domain patch, section 7](guides/domain-jurisdiction-patch.md#7-before-a-stage-runs-the-eu-entries)).
 4. **A Subscription gate.** The `when` condition that starts and stops a Foldkit
    Subscription's stream, such as the onboarding watch's route gate
-   (`apps/www-app/src/blocks/loggedIn/composition.ts:13`).
+   (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52`).
 
 ### key
 

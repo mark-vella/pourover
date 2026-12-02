@@ -1008,9 +1008,9 @@ that keeps receiving pushes until the socket reconnects. That is accepted for
 progress reads. The watch runs only on the onboarding route.
 `OnboardingModelBinding` gates its Subscriptions with `subscriptions.when`,
 which leaves updates and operations running
-(`apps/www-app/src/blocks/loggedIn/composition.ts:13`). Signing out or losing
-the session removes the onboarding Block, which ends its Subscription. A root
-Scene cannot name a child Block's Subscription at Foldkit `54f8bcd443b4`
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52`). Signing out or
+losing the session removes the onboarding Block, which ends its Subscription. A
+root Scene cannot name a child Block's Subscription at Foldkit `54f8bcd443b4`
 (`apps/www-app/AGENTS.md`, "Root Scenes and child Subscriptions"), so
 `apps/www-app/src/progress-watch.test.ts` runs the real Foldkit runtime and
 observes the watch's Stream start and end on the route and on sign-out. A frame
