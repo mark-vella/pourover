@@ -145,6 +145,18 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(Test
     }),
   );
 
+  test.effect("a step that moves the page to another screen focuses that screen's heading", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+
+      yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
+      yield* play.type(label("Display name"), "Sam");
+      yield* play.change(label("Country"), "MT");
+      yield* play.submit(role("form"));
+      yield* play.expect(role("heading", { name: "Accept the terms" })).toBeFocused();
+    }),
+  );
+
   test.effect(
     "a signed-in Back to the home or login address, then the landing's onboarding address, keeps the screen and the watch",
     () =>

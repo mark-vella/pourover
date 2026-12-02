@@ -467,6 +467,19 @@ describe("onboarding view", () => {
     }),
   );
 
+  it.effect("the watch runs only while the page holds the onboarding route", () =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(UiStruct.evolve(loaded(needsTerms), { route: LoggedInRoute.Account() }))
+        .pipe(notWatching)
+        .subscription("@effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Onboarding() }))
+        .pipe(watching)
+        .subscription("@effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Account() }))
+        .pipe(notWatching);
+    }),
+  );
+
   it.effect.each([
     {
       name: "unavailable",

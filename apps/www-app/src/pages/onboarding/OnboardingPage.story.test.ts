@@ -881,6 +881,17 @@ describe("onboarding", () => {
       }),
   );
 
+  it.effect("a route change on the page that is not an entry keeps the shown progress", () =>
+    Effect.gen(function* () {
+      const s = yield* story;
+
+      s.given(loaded(needsTerms))
+        .subscription("@effect/ui/Router", routeChanged(atOnboarding))
+        .expectNone()
+        .check(({ model }) => expect(model.workflow).toStrictEqual(Workflow.Loaded({ progress: needsTerms })));
+    }),
+  );
+
   it.effect("the stop link reaching a page already open sends one stop, and again while it runs sends no second", () =>
     Effect.gen(function* () {
       const s = yield* story;
