@@ -1,0 +1,74 @@
+import * as Array from "effect/Array";
+import * as Function from "effect/Function";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as String from "effect/String";
+import type * as Types from "effect/Types";
+
+import * as Route from "@effect/ui/Route";
+
+import { ResetToken } from "./domain/ResetToken.ts";
+
+/**
+ * Every search field is optional and an array of raw strings, so the Router keeps every address as written: a narrower
+ * Schema would drop a value it cannot decode, or a repeated key, and replace the address without it. The helpers below
+ * read the last value, as the Foldkit routes did.
+ */
+const StopRemindersSearch = { "stop-reminders": Schema.String.pipe(Schema.Array, Schema.optional) };
+
+export const ApplicationRoute = Route.union({
+  Home: Route.make("/"),
+  Login: Route.make("/login", { search: StopRemindersSearch }),
+  Onboarding: Route.make("/onboarding", { search: StopRemindersSearch }),
+  // Better Auth's magic-link verify redirects an expired or used link to its callback with `?error=INVALID_TOKEN`.
+  Account: Route.make("/account", { search: { error: Schema.String.pipe(Schema.Array, Schema.optional) } }),
+  // The mailed reset link, `/reset-password?token=…`. The token stays redacted in every route value.
+  ResetPassword: Route.make("/reset-password", { search: { token: ResetToken.pipe(Schema.Array, Schema.optional) } }),
+  NotFound: Route.make("/*"),
+});
+
+export type ApplicationRoute = typeof ApplicationRoute.Type;
+
+// @public -- the logged-out shell takes it as props once the root moves to Effect UI.
+export const LoggedOutRoute = ApplicationRoute.subset(["Home", "Login", "ResetPassword", "NotFound"]);
+
+export type LoggedOutRoute = typeof LoggedOutRoute.Type;
+
+// @public -- the logged-in shell takes it as props once the root moves to Effect UI.
+export const LoggedInRoute = ApplicationRoute.subset(["Onboarding", "Account", "NotFound"]);
+
+export type LoggedInRoute = typeof LoggedInRoute.Type;
+
+/** The routes the login page shows: the sign-in form and the reset link's page. */
+export const LoginPageRoute = ApplicationRoute.subset(["Login", "ResetPassword"]);
+
+export type LoginPageRoute = typeof LoginPageRoute.Type;
+
+const lastOf = <A>(values: ReadonlyArray<A> | undefined): Option.Option<A> =>
+  Function.pipe(Option.fromNullishOr(values), Option.flatMap(Array.last));
+
+/** The search of a login or onboarding address that asks to stop reminders, as the reminder mail's link does. */
+export const stopRemindersSearch = (stopReminders: boolean): { readonly "stop-reminders"?: ReadonlyArray<string> } =>
+  stopReminders ? { "stop-reminders": [""] } : {};
+
+/** Whether the address carries the reminder mail's stop, with or without a value. */
+export const carriesStopReminders = (route: ApplicationRoute): boolean =>
+  (ApplicationRoute.guards.Login(route) || ApplicationRoute.guards.Onboarding(route)) &&
+  Option.isSome(lastOf(route.search["stop-reminders"]));
+
+/** Whether Better Auth sent an expired or used sign-in link back to the account page. */
+export const linkExpired = (route: ApplicationRoute): boolean =>
+  ApplicationRoute.guards.Account(route) && Option.contains(lastOf(route.search.error), "INVALID_TOKEN");
+
+/** The token a reset link carries. An empty `token` is no token, so that address opens the request form. */
+export const resetTokenOf = (route: ApplicationRoute): Option.Option<ResetToken> =>
+  ApplicationRoute.guards.ResetPassword(route)
+    ? Function.pipe(
+        lastOf(route.search.token),
+        Option.filter((token) => token.pipe(Redacted.value, String.isNonEmpty)),
+      )
+    : Option.none();
+
+/** The path a not-found address names, with its leading slash, for the page's copy. */
+export const notFoundPath = (route: Types.ExtractTag<ApplicationRoute, "NotFound">): string => `/${route.params["*"]}`;

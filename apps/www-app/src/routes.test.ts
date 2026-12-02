@@ -1,0 +1,169 @@
+import * as Array from "effect/Array";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+
+import { describe, expect, it } from "@effect/vitest";
+
+import { redactResetToken } from "./domain/ResetToken.ts";
+import {
+  ApplicationRoute,
+  carriesStopReminders,
+  linkExpired,
+  notFoundPath,
+  resetTokenOf,
+  stopRemindersSearch,
+} from "./routes.ts";
+
+const routeOf = (path: string) => Option.getOrThrow(ApplicationRoute.parse(path));
+
+const printed = (path: string) => ApplicationRoute.print(routeOf(path));
+
+const tokenOf = (path: string) => Option.map(resetTokenOf(routeOf(path)), Redacted.value);
+
+describe("routes", () => {
+  it("reads the mail's stop link, with or without a value, and its absence, and prints each back", () => {
+    const paths = ["/onboarding?stop-reminders", "/login?stop-reminders=", "/onboarding", "/login?other=1"];
+
+    expect({
+      routes: Array.map(paths, routeOf),
+      stops: Array.map(paths, (path) => carriesStopReminders(routeOf(path))),
+      printed: Array.map(paths, printed),
+    }).toStrictEqual({
+      routes: [
+        ApplicationRoute.Onboarding({ search: { "stop-reminders": [""] } }),
+        ApplicationRoute.Login({ search: { "stop-reminders": [""] } }),
+        ApplicationRoute.Onboarding(),
+        ApplicationRoute.Login(),
+      ],
+      stops: [true, true, false, false],
+      printed: ["/onboarding?stop-reminders=", "/login?stop-reminders=", "/onboarding", "/login"],
+    });
+  });
+
+  it("prints the stop only when it is asked for", () => {
+    expect([
+      ApplicationRoute.Login.href({ search: stopRemindersSearch(true) }),
+      ApplicationRoute.Login.href({ search: stopRemindersSearch(false) }),
+      ApplicationRoute.Onboarding.href({ search: stopRemindersSearch(false) }),
+    ]).toStrictEqual(["/login?stop-reminders=", "/login", "/onboarding"]);
+  });
+
+  it("reads and prints the account address, and reads Better Auth's expired or used sign-in link error on it", () => {
+    const paths = ["/account", "/account?error=INVALID_TOKEN", "/account?error=failed_to_create_session"];
+
+    expect({
+      linkExpired: Array.map(paths, (path) => linkExpired(routeOf(path))),
+      printed: Array.map(paths, printed),
+      paths: [ApplicationRoute.Account.href(), ApplicationRoute.Account.href({ search: { error: ["INVALID_TOKEN"] } })],
+    }).toStrictEqual({
+      linkExpired: [false, true, false],
+      printed: paths,
+      paths: ["/account", "/account?error=INVALID_TOKEN"],
+    });
+  });
+
+  it("reads a reset link's token from its query, and prints the page back with or without one", () => {
+    expect({
+      tokens: [
+        tokenOf("/reset-password?token=Rk8sWz4y"),
+        tokenOf("/reset-password"),
+        tokenOf("/reset-password?token="),
+      ],
+      printed: [
+        printed("/reset-password?token=Rk8sWz4y"),
+        printed("/reset-password?token="),
+        printed("/reset-password"),
+      ],
+      paths: [
+        ApplicationRoute.ResetPassword.href({ search: { token: [redactResetToken("Rk8sWz4y")] } }),
+        ApplicationRoute.ResetPassword.href(),
+      ],
+    }).toStrictEqual({
+      tokens: [Option.some("Rk8sWz4y"), Option.none(), Option.none()],
+      printed: ["/reset-password?token=Rk8sWz4y", "/reset-password?token=", "/reset-password"],
+      paths: ["/reset-password?token=Rk8sWz4y", "/reset-password"],
+    });
+  });
+
+  it("keeps a reset link's token redacted in the route value", () => {
+    const route = routeOf("/reset-password?token=Rk8sWz4y");
+    const tokens = ApplicationRoute.guards.ResetPassword(route) ? (route.search.token ?? []) : [];
+
+    expect({
+      redacted: Array.map(tokens, Redacted.isRedacted),
+      values: Array.map(tokens, Redacted.value),
+    }).toStrictEqual({ redacted: [true], values: ["Rk8sWz4y"] });
+  });
+
+  it("reads a plus in a token as a space and an encoded plus as a plus, as the Foldkit routes did, and prints it back", () => {
+    expect({
+      token: tokenOf("/reset-password?token=a+b%2Bc"),
+      printed: printed("/reset-password?token=a+b%2Bc"),
+    }).toStrictEqual({ token: Option.some("a b+c"), printed: "/reset-password?token=a+b%2Bc" });
+  });
+
+  it("reads the last value of a repeated key, as the Foldkit routes did, and keeps every value in the address", () => {
+    expect({
+      tokens: [tokenOf("/reset-password?token=x&token=y"), tokenOf("/reset-password?token=&token=y")],
+      stop: carriesStopReminders(routeOf("/login?stop-reminders=a&stop-reminders=b")),
+      linkExpired: [
+        linkExpired(routeOf("/account?error=x&error=INVALID_TOKEN")),
+        linkExpired(routeOf("/account?error=INVALID_TOKEN&error=x")),
+      ],
+      printed: printed("/reset-password?token=x&token=y"),
+      dropped: Option.map(ApplicationRoute.resolve("/reset-password?token=x&token=y"), ({ invalid }) => invalid),
+    }).toStrictEqual({
+      tokens: [Option.some("y"), Option.some("y")],
+      stop: true,
+      linkExpired: [true, false],
+      printed: "/reset-password?token=x&token=y",
+      dropped: Option.some([]),
+    });
+  });
+
+  it("reads an address with a trailing slash as the route without it, which the Router writes back without the slash", () => {
+    const resolved = Array.map(["/onboarding/", "/login/?stop-reminders", "/reset-password/?token=Rk8sWz4y"], (path) =>
+      Option.map(ApplicationRoute.resolve(path), ({ route, redirected }) => ({
+        printed: ApplicationRoute.print(route),
+        redirected,
+      })),
+    );
+
+    expect(resolved).toStrictEqual([
+      Option.some({ printed: "/onboarding", redirected: true }),
+      Option.some({ printed: "/login?stop-reminders=", redirected: true }),
+      Option.some({ printed: "/reset-password?token=Rk8sWz4y", redirected: true }),
+    ]);
+  });
+
+  it("names a missing page's path with its leading slash", () => {
+    const route = routeOf("/missing");
+
+    expect(ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag).toBe("/missing");
+  });
+});
+
+// Measured against the Foldkit routes (`route.ts`) on 2026-12-01; each is reported for the owner to accept or refuse.
+describe("addresses the Foldkit routes read differently", () => {
+  const notFound = (path: string) => {
+    const route = routeOf(path);
+
+    return ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag;
+  };
+
+  it("reads a search with broken percent-encoding as a missing page, where Foldkit read the token as written", () => {
+    expect(notFound("/reset-password?token=%zz")).toBe("/reset-password");
+  });
+
+  it("reads a doubled leading slash as a missing page, where Foldkit read the route after it", () => {
+    expect(notFound("//login")).toBe("//login");
+  });
+
+  it("names a missing page's path decoded and without its trailing slash, where Foldkit named it as written", () => {
+    expect([notFound("/%E2%9C%93"), notFound("/a%2Fb"), notFound("/missing/deep/")]).toStrictEqual([
+      "/✓",
+      "/a/b",
+      "/missing/deep",
+    ]);
+  });
+});

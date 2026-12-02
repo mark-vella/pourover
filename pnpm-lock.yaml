@@ -585,6 +585,9 @@ importers:
       '@effect/platform-browser':
         specifier: catalog:runtime
         version: 4.1.7(effect@4.1.7)
+      '@effect/ui':
+        specifier: catalog:runtime
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.1.7)
       '@foldkit/ui':
         specifier: catalog:runtime
         version: 0.170.0-canary.54f8bcd443b4(effect@4.1.7)(foldkit@0.170.0-canary.54f8bcd443b4(@effect/platform-browser@4.1.7(effect@4.1.7))(effect@4.1.7))
@@ -597,6 +600,9 @@ importers:
       '@pourover/onboarding':
         specifier: workspace:*
         version: link:../../packages/onboarding
+      '@pourover/ui-www':
+        specifier: workspace:*
+        version: link:../../packages/ui/www
       clsx:
         specifier: catalog:runtime
         version: 2.1.1
@@ -607,6 +613,12 @@ importers:
         specifier: catalog:runtime
         version: 0.170.0-canary.54f8bcd443b4(@effect/platform-browser@4.1.7(effect@4.1.7))(effect@4.1.7)
     devDependencies:
+      '@effect/ui-devtools':
+        specifier: catalog:development
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.3.0))(@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.1.7))(effect@4.1.7))(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.1.7))(effect@4.1.7)
+      '@effect/ui-kit':
+        specifier: catalog:development
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82(@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.1.7))(effect@4.1.7)
       '@effect/vitest':
         specifier: catalog:development
         version: 4.1.7(effect@4.1.7)(vitest@5.0.5(@types/node@26.6.5)(happy-dom@21.0.4)(vite@8.3.4(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.1)))
