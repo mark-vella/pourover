@@ -57,6 +57,33 @@ describe("goldenPage", () => {
     }),
   );
 
+  it.effect("rebuilds a select with the option the file records as chosen, not its first", () =>
+    Effect.gen(function* () {
+      const select = [
+        '<select value="b">',
+        '  <option value="">',
+        '    "None"',
+        "  </option>",
+        '  <option value="a">',
+        '    "A"',
+        "  </option>",
+        '  <option selected="" value="b">',
+        '    "B"',
+        "  </option>",
+        "</select>",
+      ];
+
+      const golden = Array.join(
+        ["<title>x</title>", "<div>", ...Array.map(select, (line) => `  ${line}`), "</div>", ""],
+        "\n",
+      );
+
+      const page = yield* goldenPage(golden, ":scope > div");
+
+      expect(page).toBe(`${Array.join(select, "\n")}\n`);
+    }),
+  );
+
   it.effect("fails on a file that does not rebuild to itself", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(goldenPage(`<title>x</title>\n<div>\n  <p>\n</div>\n`, "div"));

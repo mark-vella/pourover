@@ -1,4 +1,3 @@
-import * as Array from "effect/Array";
 /// <reference types="vite/client" />
 // Transitional: holds the Effect UI onboarding page to the Foldkit app's recorded markup; the migration's last unit deletes it.
 import * as DateTime from "effect/DateTime";
@@ -145,36 +144,6 @@ const silentSocket = Layer.succeed(Socket.WebSocketConstructor, () => ({
 
 const services = Onboarding.layerAt("https://app.test").pipe(Layer.provide([FetchHttpClient.layer, silentSocket]));
 
-/**
- * The states whose profile form shows a chosen country. `goldenPage` rebuilds a golden file with attributes only, and a
- * `select`'s `value` attribute does not choose its option, so those files do not print back; their page is read from
- * the file's text instead: the lines inside the logged-in shell's `main`, dedented.
- */
-const chosenCountry: ReadonlyArray<string> = ["profile-filled", "profile-invalid", "profile-saving"];
-
-const indentOf = (line: string): number => line.length - String.trimStart(line).length;
-
-const pageLinesOf = Effect.fnUntraced(function* (golden: string) {
-  const lines = String.split(golden, "\n");
-
-  const index = yield* Effect.fromOption(
-    Array.findFirstIndex(lines, (line) => String.trim(line) === '<main class="py-8">'),
-  );
-
-  const main = yield* Effect.fromOption(Array.get(lines, index));
-  const depth = indentOf(main) + 2;
-
-  const page = Array.takeWhile(
-    Array.drop(lines, index + 1),
-    (line) => String.isNonEmpty(line) && indentOf(line) >= depth,
-  );
-
-  return `${Array.join(Array.map(page, String.slice(depth)), "\n")}\n`;
-});
-
-const recordedPage = (name: string, golden: string) =>
-  Array.contains(chosenCountry, name) ? pageLinesOf(golden) : goldenPage(golden, loggedInPageSlot);
-
 const pageRoot = Effect.acquireRelease(
   Effect.sync(() => {
     const container = document.createElement("div");
@@ -206,7 +175,7 @@ describe("golden markup of the onboarding page", () => {
   it.effect.each(states)("%s renders the page the Foldkit app recorded", ([name, model]) =>
     Effect.gen(function* () {
       const file = yield* Effect.fromNullishOr(goldenFiles[name]);
-      const recorded = yield* recordedPage(name, file);
+      const recorded = yield* goldenPage(file, loggedInPageSlot);
       const rendered = yield* renderedPage(model);
 
       expect(rendered).toBe(recorded);
