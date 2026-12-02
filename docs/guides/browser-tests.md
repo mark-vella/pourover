@@ -41,7 +41,20 @@ bundles, logs and workerd's Durable Object storage, which Alchemy keeps in
 stack's scope, after the destroy, moves back and removes the folder, so a stack
 that `NO_DESTROY` keeps loses its state with it, and Alchemy does not read
 `apps/infra/.env`, which it looks for in the working directory
-(`repos/alchemy/packages/alchemy/src/Util/ConfigProvider.ts:134-136`).
+(`repos/alchemy/packages/alchemy/src/Util/ConfigProvider.ts:134-136`). The first
+hook builds its runtime before the move, and that runtime makes the `.alchemy`
+folder in the working directory
+(`repos/alchemy/packages/alchemy/src/AlchemyContext.ts:43-44`), so each run
+leaves an empty `apps/infra/.alchemy`.
+
+Ctrl+C stops the run at once and runs no clean-up. Its folder,
+`pourover-browser-` and six random characters under the OS temp folder, stays,
+and so do the stack's workerd processes and the Vite dev server's child, whose
+working directory it is. The processes were left the same way before the stack
+moved there (measured on 2026-12-02). On Linux, `fuser -v <folder>` lists them,
+and `fuser -k -TERM <folder>; rm -rf <folder>` stops them and removes the
+folder. A run from another checkout makes its own folder, so check that no run
+is still using one before you remove it.
 
 The reason is the disk. workerd writes each Durable Object commit to SQLite and
 syncs it to disk on the one thread that serves the Worker, and the Onboarding
