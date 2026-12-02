@@ -262,6 +262,25 @@ describe("the progress watch", () => {
     }).pipe(Effect.scoped, within(services(signedIn, signedOut))),
   );
 
+  it.live("a click on the link to the page already shown adds no history entry", () =>
+    Effect.gen(function* () {
+      const app = yield* openAt("/onboarding");
+      yield* shows(app, "Tell us about you");
+      const before = window.history.length;
+
+      yield* click(app, "a", "Account");
+      yield* shows(app, "Signed in as sam@example.com");
+      yield* click(app, "a", "Account");
+      yield* click(app, "a", "Pourover");
+      yield* shows(app, "Tell us about you");
+
+      expect({ added: window.history.length - before, path: window.location.pathname }).toStrictEqual({
+        added: 2,
+        path: "/onboarding",
+      });
+    }).pipe(Effect.scoped, within(services(signedIn))),
+  );
+
   it.live("a watch that sees the account deleted elsewhere lands on the deleted notice", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;

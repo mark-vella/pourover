@@ -397,6 +397,19 @@ describe("landing", () => {
     }).pipe(within(world(readableHref(address.url), address.session === "signed in" ? signedIn : signedOut))),
   );
 
+  it.effect("a reset link whose path does not decode opens the 404 and keeps its token in the address", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(shown(notFound("/reset-password/%zz"))).toExist();
+      yield* TestHost.settle;
+
+      const at = yield* currentUrl;
+
+      expect(at).toBe("/reset-password/%25zz?token=Rk8sWz4y");
+    }).pipe(within(world(readableHref("/reset-password/%zz?token=Rk8sWz4y"), signedOut))),
+  );
+
   it.effect("appProps carries who the session check found, and none when signed out or when the check fails", () =>
     Effect.gen(function* () {
       const found = (current: AuthSessionService["current"]) =>
@@ -671,6 +684,37 @@ describe("in the app", () => {
 
         expect({ url: at, watches }).toStrictEqual({ url: "/login", watches: ["watch", "watch ended"] });
       }).pipe(within(world("/onboarding", signedIn, withoutSession))),
+  );
+
+  it.effect(
+    "a start that failed on the account page is retried when onboarding first opens, which shows the profile form",
+    () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(App, appProps);
+
+        yield* play.expect(shown("Signed in as sam@example.com")).toExist();
+        yield* TestHost.settle;
+        yield* push("/onboarding");
+        yield* play.expect(onboardingHeading).toExist();
+
+        const starts = yield* callsOf("start");
+
+        expect(starts.length).toBe(2);
+      }).pipe(
+        within(
+          worldAnswering("/account", (answered) => ({
+            ...signedIn,
+            start: (started) =>
+              Effect.flatMap(Deferred.isDone(answered), (done) =>
+                done
+                  ? started
+                  : Deferred.succeed(answered, undefined).pipe(
+                      Effect.andThen(Effect.fail(OnboardingUnavailable.make({}))),
+                    ),
+              ),
+          })),
+        ),
+      ),
   );
 
   it.effect("a link the routes cannot read is left to a full page load, which the app's Router makes readable", () =>

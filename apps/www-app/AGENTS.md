@@ -60,6 +60,11 @@ sections below add what this app needs on top of them.
   `StartOnboarding` when it lands anywhere but the onboarding page, which sends
   its own the first time it is placed. A repeated start records nothing. Only a
   lost session is told; the shell then signs the client out to the login page.
+  Every other failure of the shell's start is logged as
+  `Onboarding start failed` with `userId` and `error`, at ERROR for
+  `OnboardingForbidden` and at WARN for an outage, and dropped
+  (`src/App.play.test.ts`, "a signed-in visit to /account whose start fails with
+  $failure._tag logs it and stays").
 - **The address is made readable before the Router reads it.** The Router dies
   on an address whose path does not decode, and its message holds the whole
   address, a reset token included. `src/router.ts` escapes such a path as it is
@@ -73,22 +78,46 @@ sections below add what this app needs on top of them.
   default MCP port; the backoffice takes 4775. The root `.mcp.json` points at
   this app's server.
 - **The Router decides some addresses.** These are accepted, each pinned by a
-  test in `src/routes.test.ts`:
+  test in `src/routes.test.ts` unless another file is named:
   - A trailing slash is dropped: `/login/` reads as `/login`, and the Router
     writes the address back without it.
   - A search with broken percent-encoding, such as `/login?stop-reminders=%zz`,
     and a path that starts with `//` open the 404 page.
   - The 404 names its path decoded and without a trailing slash.
+  - An empty token prints back with its key: `/reset-password?token=` stays as
+    written, where the Foldkit routes printed `/reset-password`.
   - A path that does not decode, such as `/%zz`, shows in the address bar as
     written escaped, `/%25zz`, because `src/router.ts` makes it readable first;
     the 404 still names `/%zz` (`src/App.play.test.ts`). A broken reset path
     keeps its search, the token included, in the address, because `readableHref`
-    escapes only the path.
+    escapes only the path; the Foldkit app kept it too, because only a
+    `ResetPassword` route cleared it (`src/App.play.test.ts`, "a reset link
+    whose path does not decode opens the 404 and keeps its token in the
+    address").
+- **Navigation differs from the Foldkit app in three ways.** Each is accepted.
+  - A start that failed while the client landed off the onboarding route is
+    retried by the onboarding page's own start when the page is first placed, so
+    the client sees the working screen, not the failed one; the Foldkit app sent
+    one start and showed its failure on the onboarding page
+    (`src/App.play.test.ts`, "a start that failed on the account page is retried
+    when onboarding first opens, which shows the profile form").
+  - An in-app link to a path the routes cannot read is a full page load, so the
+    gateway sees a new document request and `GET /api/me`, and a draft is lost
+    (`repos/effect-ui/packages/ui/src/Router.ts:2231-2232`;
+    `src/App.play.test.ts`, "a link the routes cannot read is left to a full
+    page load, which the app's Router makes readable"). None of the app's own
+    links is such a path.
+  - A click on a link to the page already shown adds no history entry, as the
+    browser treats a link to the address it shows; the Foldkit app pushed a
+    second entry (`repos/effect-ui/packages/ui/src/Router.ts:2236-2241`;
+    `src/App.browser.test.ts`, "a click on the link to the page already shown
+    adds no history entry").
 - **A hot reload restarts the pages.** In development a hot reload saves state
   through the same restore as history, which skips a `restore: false` component
   (`repos/effect-ui/packages/ui/src/internal/stateRestore.ts:180-183`,
   `repos/effect-ui/packages/ui/src/html/internal/hotOn.ts:388`), so each page,
-  the login page among them, starts again from `init` and its address (traced).
+  the login page among them, starts again from `init` and its address. This is
+  traced and no test pins it: a hot reload needs Vite's dev server.
 - **Pull requests.** A PR that changes a screen here shows it in its
   description: each changed screen at 390 and 1440 px wide, and a video for an
   interaction, uploaded with `pnpm pr-media` (root `AGENTS.md`, "Pull
