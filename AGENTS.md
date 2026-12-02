@@ -1,5 +1,5 @@
-The definitive C.A.F.E. (Cloudflare, Alchemy, Foldkit, Effect) stack starter
-repository. Still WIP, based on:
+The definitive C.A.F.E. stack starter repository: Cloudflare, Alchemy and
+Effect, with web apps on Effect UI. Still WIP, based on:
 
 - https://github.com/Effect-TS/cafe/
 - https://github.com/joelhooks/rat-stack
@@ -78,16 +78,16 @@ description. This is required for every such PR, whoever opens it.
 ## End-goal folder structure
 
 The intended monorepo layout is below. App names distinguish native mobile apps
-from Foldkit web apps and identify their purpose. This is a target structure;
+from Effect UI web apps and identify their purpose. This is a target structure;
 create folders as their implementations are added.
 
 ```text
 pourover/
 ├── apps/                       # Runnable / deployable applications
 │   ├── native-app/             # Main Expo / React Native mobile app
-│   ├── www-app/                # Main Foldkit web app
+│   ├── www-app/                # Main Effect UI web app
 │   ├── www-backoffice/         # Effect UI backoffice web app
-│   ├── www-marketing/          # Foldkit marketing website
+│   ├── www-marketing/          # Effect UI marketing website
 │   ├── backend/                # Worker and Durable Object implementations
 │   └── infra/                  # Alchemy stacks and deployment composition
 ├── packages/                   # Domain models, workflows, and shared code
@@ -103,91 +103,66 @@ pourover/
 ```
 
 The `native-` app prefix identifies Expo / React Native, and `www-` identifies
-web, on Foldkit or Effect UI. Shared UI lives in `packages/ui/native` and
-`packages/ui/www`, respectively.
+Effect UI web. Shared UI lives in `packages/ui/native` and `packages/ui/www`,
+respectively.
 
-### Foldkit web apps
+### Effect UI web apps
 
-Build every Foldkit `apps/www-*` app on Foldkit's Blocks and Effect Layers
-canary (foldkit/foldkit#1655), never on stable Foldkit's `Runtime.run` with
-resources. The snapshot is source commit
-`54f8bcd443b4fd18952403a3d02e212abf872d58`, published as
-`foldkit@0.170.0-canary.54f8bcd443b4`, with every other Foldkit package at its
-own version and the same `-canary.54f8bcd443b4` suffix: `@foldkit/ui@0.170.0`,
-`@foldkit/vite-plugin@0.29.0`, `@foldkit/oxlint-plugin@0.15.4`,
-`@foldkit/devtools@0.170.0` and `@foldkit/devtools-mcp@0.26.0`. Pin it in
-`pnpm-workspace.yaml` and keep `repos/foldkit` at that commit before adding a
-`www-*` app.
+Build every `apps/www-*` app on Effect UI. It has no release on npm; its pins
+are snapshots of one commit, which `repos/effect-ui` holds, and "Vendored
+Repositories" gives the pins, the subtree and the condition that retires both.
+Effect UI's own guide for that snapshot is `EFFECT_UI.md` at the repository
+root, a symlink to `repos/effect-ui/LLMS.md`. Read it before working in any
+`apps/www-*` app. `apps/www-backoffice/AGENTS.md` lists where Pourover departs
+from it, each with its reason, and those departures bind every `www-*` app;
+`apps/www-app/AGENTS.md` adds what the www-app needs on top of them. Never
+replace the symlink with a copy or write through it; the root `.oxfmtrc.json`
+ignores it so the formatter cannot rewrite the vendored guide.
 
-Foldkit's own guide for that snapshot is `FOLDKIT.md` at the repository root, a
-symlink to
-`repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md`. Read it
-before working in any Foldkit `apps/www-*` app. `apps/www-app/AGENTS.md` lists
-where Pourover departs from it, each with its reason, and those overrides bind
-every Foldkit `www-*` app; `apps/www-backoffice` keeps its own in its
-`AGENTS.md`. Never replace the symlink with a copy or write through it; the root
-`.oxfmtrc.json` ignores it so the formatter cannot rewrite the vendored
-template.
+Each app follows the guide's "Organizing an app"
+(`repos/effect-ui/LLMS.md:1145-1262`):
 
-The apps are moving from Foldkit to Effect UI, Foldkit's successor, in steps.
-Effect UI is pinned and vendored ("Vendored Repositories"), and
-`apps/www-backoffice` already runs on it, as its own `AGENTS.md` describes; the
-www-app follows, and until it does it is the Foldkit app this section describes.
-Its guide is `EFFECT_UI.md` at the repository root, a symlink to
-`repos/effect-ui/LLMS.md` that the root `.oxfmtrc.json` ignores, as it ignores
-`FOLDKIT.md`.
-
-Each Foldkit app copies the layout of that commit's workspace example,
-`repos/foldkit/examples/workspace`:
-
-- `src/entry.ts` builds the program with `Program.make` (`block`, `layer`,
-  `container`, `routing`, `devTools`) and starts it with
-  `Runtime.run(program.provide(ApplicationLayer))`.
-  `devTools: { dispatch: true }` lets the DevTools MCP dispatch Messages. Its
-  default `show`, `Development`, needs Vite's dev server, so a build records
-  nothing and starts no bridge (`runtime/devToolsConfig.ts:96`, `:133-136` in
-  `repos/foldkit/packages/foldkit/src`). Keep `@foldkit/devtools` a
-  devDependency: the Vite plugin bundles its overlay into a build only from
-  `dependencies` (`vite-plugin-foldkit/src/devToolsOverlay.ts:147-158`).
+- `src/entry.ts` mounts the root component with `BrowserHost.mount`, provides
+  the app's Router and Service Layers, and starts it with
+  `BrowserRuntime.runMain` (`apps/www-app/src/entry.ts:11-17`). `vite.config.ts`
+  adds `DevToolsVite.plugin({ dispatch: true, port })`, which lets the DevTools
+  MCP dispatch Messages. The plugin applies only to `vite dev`, so a build
+  carries no overlay and starts no server
+  (`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`).
+  Keep `@effect/ui-devtools` a devDependency.
   `apps/infra/test/build/built-websites.test.ts` fails a production build that
   ships it, from either section, and names the package and the app.
-- `src/block.ts` declares the root Block's contract with `Block.make`,
-  `src/layer.ts` completes it with `ApplicationBlock.makeLayer` and provides the
-  child Blocks' Layers, and `src/index.ts` exports the pair that `Program.make`
-  takes.
-- Features follow `FOLDKIT.md` "File organization": each child Block lives under
-  its parent's `blocks/` folder, in camelCase, such as
-  `src/blocks/loggedIn/blocks/onboarding/`. A parent wires a child through its
-  own Block's storage constructor, `makeRequiredFieldBinding`
-  (`src/blocks/loggedIn/composition.ts`) or `makeVariantBinding`
-  (`src/composition/bindings.ts`).
+- `src/App.ts` is the root component, and `src/routes.ts` holds the app's route
+  union, outside `pages/`. A page is `src/pages/<route>/<Page>.ts`, with its
+  lowercase role files and tests beside it, such as
+  `src/pages/onboarding/update.ts` and `OnboardingPage.story.test.ts`.
+  `src/components/` holds view functions more than one page uses, and
+  `src/domain/` the app's own Schemas. `apps/www-backoffice` has one screen, so
+  it keeps one component, `src/App.ts`, with its role files beside it.
 - Shared data and I/O are Effect Services that `ApplicationLayer` provides from
-  `src/services.ts`. Blocks keep interaction state. Wrap a Domain client's
+  `src/services.ts`. Components keep interaction state. Wrap a Domain client's
   commands, such as `ClientOnboardingApi`'s, in such a Service. Follow a Domain
-  View with the entry the patched `@alchemy.run/domain/Foldkit` adapter returns,
-  over the client that Service provides (`apps/www-app/AGENTS.md`, "A Domain
-  View is watched through Alchemy's Foldkit adapter"). A Service that calls the
-  API takes the app origin, `layerAt(origin)`, and builds absolute URLs. An
-  origin prefix on the shared `HttpClient` breaks the RPC protocol's own path
-  prefix, because `HttpClient.mapRequest` runs after the client's existing
-  preprocess (`effect/src/http/HttpClient.ts:837`,
+  View with the page's own Subscription over the Api client that Service
+  provides, as `watchClientProgress` does
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts`). A Service that
+  calls the API takes the app origin, `layerAt(origin)`, and builds absolute
+  URLs. An origin prefix on the shared `HttpClient` breaks the RPC protocol's
+  own path prefix, because `HttpClient.mapRequest` runs after the client's
+  existing preprocess (`effect/src/http/HttpClient.ts:837`,
   `effect/src/rpc/RpcClient.ts:1232`; measured as `RpcClientError` on every
   onboarding call).
 - Each app has two TypeScript projects: `tsconfig.app.json` (DOM, `src/**` but
   `src/worker.ts`) and `tsconfig.node.json` (`binding.ts`, `src/worker.ts` and
-  the configs). Both emit declarations. Step helpers are destructured or called
-  qualified where they are used, because a lint rule rejects their named import
-  (`apps/www-app/AGENTS.md`).
+  the configs). Both emit declarations.
 
-Upgrade the canary in one change: every Foldkit pin in `pnpm-workspace.yaml` and
-the `repos/foldkit` subtree move to the same snapshot together.
+No app imports Foldkit. Its pins in `pnpm-workspace.yaml`, `repos/foldkit`,
+`FOLDKIT.md` and the Domain patch's Foldkit adapter hunks ("Patched
+dependencies") remain until a later change removes them. Until then, upgrade the
+Foldkit canary in one change: every Foldkit pin in `pnpm-workspace.yaml` and the
+`repos/foldkit` subtree move to the same snapshot together.
 `minimumReleaseAgeExclude` lists `foldkit` and `@foldkit/*` by name, so a new
 canary needs no entry there. The patched Domain Foldkit adapter is built against
-this snapshot ("Patched dependencies"), so rerun its guard and the www-app tests
-with the new one. `FOLDKIT.md` follows the subtree by itself; read the
-template's diff in that pull and update `apps/www-app/AGENTS.md` where a new
-convention meets an override. When foldkit#1655 merges, move to the stable
-release the same way.
+that snapshot, so rerun its guard with the new one.
 
 All backend Worker and Durable Object implementations live in `apps/backend`.
 This directory may contain multiple independently deployed Workers; do not
@@ -228,11 +203,11 @@ Choose resource ownership by scope:
   to these modules; backend code must not import from `apps/infra`.
 - A `www-*` app declares its Website beside it, in `apps/www-*/binding.ts`.
   `WwwApp(gateway, compatibility)` in `apps/www-app/binding.ts` is a
-  `Cloudflare.Website.Foldkit` with `rootDir: import.meta.dirname`, and binds
-  the gateway Worker it is given as `GATEWAY`. Its Worker, `src/worker.ts`,
-  hands `/api` and `/api/*` to that binding unchanged and serves everything else
-  from its assets. Set `assets.notFoundHandling` explicitly. Alchemy derives it
-  only after a build, which local dev skips, so a deep link answers 404 there
+  `Cloudflare.Website.Vite` with `rootDir: import.meta.dirname`, and binds the
+  gateway Worker it is given as `GATEWAY`. Its Worker, `src/worker.ts`, hands
+  `/api` and `/api/*` to that binding unchanged and serves everything else from
+  its assets. Set `assets.notFoundHandling` explicitly. Alchemy derives it only
+  after a build, which local dev skips, so a deep link answers 404 there
   (measured; `@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:418-429`).
 - Each `www-*` app sends `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: strict-origin-when-cross-origin` and one static
@@ -258,8 +233,7 @@ Choose resource ownership by scope:
   Chromium below; a browser older than that rule refuses the socket, inferred).
   Vite's dev server sends none of the three: a Website in dev has no assets
   directory to read `_headers` from
-  (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1665-1673`), and
-  its pages load the DevTools overlay as an inline script this policy refuses.
+  (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1665-1673`).
   `apps/infra/test/local/security-headers.test.ts` serves each app's production
   build through its own asset settings on local workerd (`builtWebsite`), finds
   the headers on `/`, a deep link and the entry script, and shows with a probe
@@ -270,7 +244,7 @@ Choose resource ownership by scope:
   in production as local workerd's copy of the asset layer does. Loosen the
   policy only for a source the built app loads, named in the same change.
 - `WwwBackoffice(gateway, compatibility, access)` in
-  `apps/www-backoffice/binding.ts` is a `Cloudflare.Website.Vite` with the same
+  `apps/www-backoffice/binding.ts` is the same kind of Website with the same
   `rootDir`, `main` and declared `assets`, so it routes as `WwwApp` does, binds
   BackofficeGateway as `GATEWAY`, and requires an Access application; it has no
   unprotected form. `composeAuth` declares the Website, the gateway and that
@@ -321,10 +295,9 @@ connections to the shared database.
   dependency wiring. Keep reusable domain logic in packages. Domain packages may
   own reusable HTTP/RPC handler functions or layers that depend on contracts and
   Effect services; apps provide their runtime dependencies.
-- `apps/www-*` are client web applications, built as "Foldkit web apps" above
-  prescribes, or on Effect UI as `apps/www-backoffice/AGENTS.md` does. They
-  import contracts from packages, such as `@pourover/api` or a domain package's
-  `Domain.Api`, never from `apps/backend`.
+- `apps/www-*` are client web applications, built as "Effect UI web apps" above
+  prescribes. They import contracts from packages, such as `@pourover/api` or a
+  domain package's `Domain.Api`, never from `apps/backend`.
 - `apps/infra` deploys the work through Alchemy stacks that declare shared
   infrastructure and compose app-owned resources. Dependencies point from infra
   to apps and packages; apps and packages must not import infra modules.
@@ -593,10 +566,10 @@ gateway's `worker.ts`, the shared providers and `alchemy.run.ts`.
 The files below exist. Imports are abbreviated, and `// …` marks elided code.
 The excerpts follow Submit, the command that crosses every layer, and the live
 read that shows its outcome, the `ClientProgress` View, which the page follows
-through the patched Domain Foldkit adapter. `ClientOnboardingApi` is an Alchemy
-Domain Api on one path, `/api/onboarding/client`. Commands and one-off reads are
-Effect RPC over HTTP `POST` (NDJSON); a live read (`watch`, `events`) is a
-WebSocket upgrade on `GET` of the same path. Submit's payload is
+through its own Subscription over the Api client. `ClientOnboardingApi` is an
+Alchemy Domain Api on one path, `/api/onboarding/client`. Commands and one-off
+reads are Effect RPC over HTTP `POST` (NDJSON); a live read (`watch`, `events`)
+is a WebSocket upgrade on `GET` of the same path. Submit's payload is
 `{ target: UserId, commandId?: ClientCommandId, input: {} }`: Domain nests a
 command's own fields under `input` (`@alchemy.run/domain/src/Command.ts:47-52`,
 `:249-253`), and Submit has none. The client names its own `userId`, read from
@@ -804,42 +777,58 @@ static readonly layerAt = (appOrigin: string) =>
     Layer.provide(Domain.protocolWebSocket(`${appOrigin}${ONBOARDING_API_PATH}`)),
   ); // requires HttpClient and Socket.WebSocketConstructor
 
-// apps/www-app/src/service/onboardingApi.ts (the Domain Foldkit adapter, patched)
-export const OnboardingApi = DomainFoldkit.make(ClientOnboardingApi);
-
 // apps/www-app/src/services.ts (the browser supplies both)
 ).pipe(Layer.provide(Layer.mergeAll(FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal)));
 
-// apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts (the watch)
-progress: OnboardingApi.ClientProgress.watch({
-  name: "WatchClientProgress",
-  messages: [Message.ReceivedProgress, Message.ReceivedDeletion, Message.FailedWatchProgress],
-  key: ({ userId }: Model) => userId,
-  isEnabled: ({ workflow }: Model) => !Workflow.guards.Failed(workflow), // a stopped page opens no watch
-  toMessage: ({ state }) =>
-    Option.match(state, {
-      // A client who never started has no View state yet.
-      onNone: () => Message.ReceivedProgress({ progress: toProgress(ClientOnboarding.definition.initial) }),
-      onSome: (shown) =>
-        Predicate.isTagged(shown, "Deleted")
-          ? Message.ReceivedDeletion()
-          : Message.ReceivedProgress({ progress: toProgress(shown) }),
-    }),
-  onFailure: (error) => Message.FailedWatchProgress({ problem: toWatchProblem(error) }),
-  onDefect: () => Message.FailedWatchProgress({ problem: Problem.Unavailable() }), // the adapter logs the cause
-}),
+// apps/www-app/src/pages/onboarding/OnboardingPage.ts (the watch runs only on the route, and not on a stopped page)
+subscriptions: ({ model, props }) => [
+  Router.subscription(ApplicationRoute, props.initialRoute, (route) =>
+    OnboardingPageMessage.ChangedRoute({ route: signedInRoute(route) }),
+  ),
+  ApplicationRoute.guards.Onboarding(model.route) &&
+    !Workflow.guards.Failed(model.workflow) &&
+    Subscription.make("WatchClientProgress", model.userId, watchClientProgress),
+],
 
-// apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.ts (SendStep, one per step)
+// apps/www-app/src/pages/onboarding/watchClientProgress.ts (the watch)
+export const watchClientProgress = (userId: UserId) =>
+  ClientOnboardingApi.Client.pipe(
+    Effect.map((client) =>
+      client.ClientProgress.watch(userId).pipe(
+        // toMessage: no state is a client who never started; Deleted becomes ReceivedDeletion
+        Stream.map(({ state }) => toMessage(Option.fromNullishOr(state))),
+        Stream.catchCause((cause) => {
+          if (Cause.hasDies(cause)) {
+            return Stream.fromEffect(
+              Effect.logError("Domain watch defect", cause).pipe(
+                Effect.annotateLogs({ read: READ }),
+                Effect.as(OnboardingPageMessage.FailedWatchProgress({ problem: Problem.Unavailable() })),
+              ),
+            );
+          }
+
+          return Option.match(Cause.findErrorOption(cause), {
+            onNone: () => Stream.failCause(cause),
+            onSome: (error) =>
+              Stream.succeed(OnboardingPageMessage.FailedWatchProgress({ problem: toWatchProblem(error) })),
+          });
+        }),
+        Stream.orDie,
+      ),
+    ),
+    Stream.unwrap,
+  );
+
+// apps/www-app/src/pages/onboarding/command.ts (SendStep, one per step)
 const commandId = yield* Option.match(resend, {
   onNone: () => makeClientCommandId(userId), // a new intent gets a new id
   onSome: Effect.succeed, // a resend after a lost reply keeps its id
 });
 // …Intent.match picks saveProfile, acceptTerms or submit for the intent.
 return yield* sent.pipe(
-  Effect.as(Message.SucceededStep()), // the watch, not the reply, moves the page
-  Effect.catch((error) =>
-    Effect.succeed(Message.FailedStep({ intent, problem: toProblem(error), commandId })),
-  ),
+  Effect.as(OnboardingPageMessage.SucceededStep()), // the watch, not the reply, moves the page
+  Effect.mapError(toProblem),
+  Effect.catch((problem) => Effect.succeed(OnboardingPageMessage.FailedStep({ intent, problem, commandId }))),
 );
 ```
 
@@ -908,10 +897,10 @@ Failures:
   `AuthSession` bounds each of its calls the same way, reading the response body
   included, and fails with `AuthenticationUnavailable`. The watch has no
   deadline: a silent open socket stays open
-  (`apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts`),
-  and a lost one is bounded by the reconnects below. The deadline only stops the
-  browser waiting. A command the Onboarding Worker already accepted still
-  commits, and a resend under the same id returns its receipt.
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`), and a lost
+  one is bounded by the reconnects below. The deadline only stops the browser
+  waiting. A command the Onboarding Worker already accepted still commits, and a
+  resend under the same id returns its receipt.
 - A session lookup that the auth Worker has not answered within 4 seconds fails
   with `AuthenticationUnavailable`, as a failed lookup does, inside the
   browser's 20 seconds (`authWorkerDeadline` in
@@ -927,30 +916,27 @@ Failures:
   failed attempts in a row, about 21 seconds, the watch fails with
   `RpcClientError` (`@alchemy.run/domain/src/Api.ts:1312`, `:1392-1405`, as
   patched). The page shows each as its problem with a retry, which opens a new
-  watch (`toWatchProblem` in
-  `apps/www-app/src/blocks/loggedIn/blocks/onboarding/problem.ts`).
+  watch (`toWatchProblem` in `apps/www-app/src/pages/onboarding/problem.ts`).
 - A frame the page cannot decode, such as a state a newer deploy wrote, is a
-  defect. The patched adapter logs `Domain watch defect` at ERROR with its full
-  Cause before `onDefect` maps it, because `onDefect` is a pure function of the
-  Cause and the page cannot log there (`watchRead` in
-  `@alchemy.run/domain/src/Foldkit.ts:518-523`, as patched). The page shows it
+  defect. The page's watch logs `Domain watch defect` at ERROR with its full
+  Cause before it maps the defect to a problem (`watchClientProgress` in
+  `apps/www-app/src/pages/onboarding/watchClientProgress.ts`). The page shows it
   as `Unavailable` with a retry, though only a reload helps
-  (`subscription.test.ts`, "logs a frame the page cannot decode").
+  (`watchClientProgress.test.ts`, "logs a frame the page cannot decode, then
+  shows the watch as unavailable").
 
 Live reads drive the onboarding screens. The page's watch of the
 `ClientProgress` View is the only source of progress, so another device's change
 shows up too. beta.86 removed the Api-served aggregate read
 (alchemy-run/alchemy#3078,
 `website/src/content/docs/blog/2026-11-12-beta-87.md:44` in `repos/alchemy`, the
-post that covers beta.86 and beta.87), and Alchemy's Foldkit guide follows a
-View's state the same way, from a watch the adapter builds
-(`website/src/content/docs/domain/foldkit.mdx:84-121` in `repos/alchemy`). A
-command's reply only settles its button or shows its rejection. Each `watch`
-frame is `{ state, cursor }` (`@alchemy.run/domain/src/ReadRpcs.ts:27-28`); the
-adapter turns a missing state into `Option.none()` and the page ignores the
-cursor (`subscription.ts`), so the page orders no reply against a frame. One
-watch never goes backwards. The View object pushes after each of its own
-commits, and the socket skips a snapshot whose version is at or below its cursor
+post that covers beta.86 and beta.87). A command's reply only settles its button
+or shows its rejection. Each `watch` frame is `{ state, cursor }`
+(`@alchemy.run/domain/src/ReadRpcs.ts:27-28`); the page's watch turns a missing
+state into `Option.none()` and ignores the cursor (`watchClientProgress.ts`), so
+the page orders no reply against a frame. One watch never goes backwards. The
+View object pushes after each of its own commits, and the socket skips a
+snapshot whose version is at or below its cursor
 (`@alchemy.run/domain/src/Watch.ts:176-178`, as patched), and a reconnect
 resumes from that cursor. So no older progress overwrites a newer one. The View
 holds the aggregate's state because it folds every event with the aggregate's
@@ -963,64 +949,62 @@ A step is optimistic, as Alchemy's `optimistic-updates.mdx` has it in
 step leads to at once (`Action.Predicting`), and only `workflow`, which only
 `ReceivedProgress` writes, holds progress. The prediction is not progress: the
 view picks it over the watched step (`shownScreen` in
-`apps/www-app/src/blocks/loggedIn/blocks/onboarding/screen.ts`). The first frame
-that records the step ends it (`isRecorded` in `update.ts`); an earlier frame
-updates `workflow` and keeps the prediction. A profile step is recorded only by
-a frame that carries the profile it sent, compared as the aggregate compares
-profiles, so a frame still carrying an earlier profile keeps it. A reply that
-arrives before that frame keeps the prediction too (`Confirming`) rather than
-flash back to the old step. A frame can also supersede a prediction without
-recording it (`isSuperseded`): the watched progress is past the screen the
-prediction shows, with the terms accepted for a profile step, the submit
-recorded for the terms, or the workflow completed for a submit. That happens
-when another device saves a different profile and moves on, because a
-reconnecting watch resumes at the current state
-(`@alchemy.run/domain/src/Watch.ts:176-188`, as patched), so the frame carrying
-this tab's profile may never arrive. A superseded prediction stops deciding the
-screen. `Confirming` settles, and `Predicting` becomes `Sending` with
-`recorded: false`, which keeps the step in flight until its reply. A step runs
-only while no step is in flight and the watched progress lists it in `next`
-(`canTake` in `model.ts`), which both the update and the button check. So the
-screen a prediction shows stays closed until the watch supplies what its step
-needs. A rejection drops the prediction and shows why. A lost reply
-(`OnboardingUnavailable`) drops it too, because the write is uncertain, and
-keeps the intent and its id (`Unconfirmed`). A lost reply after a frame has
-recorded the step leaves the step settled, with no notice. A superseded step is
-not recorded, so its lost reply keeps the id while the watched `next` still
-lists the step, and settles otherwise. Only a frame that records the step, a
-frame whose `next` no longer lists it, or a different intent ends `Unconfirmed`;
-other frames and a restarted watch keep it. Taking the same step again, with the
-same intent, resends under that id, and the aggregate returns the stored receipt
-if the first attempt landed. A changed intent, such as an edited profile, gets a
-new id. A failed `StartOnboarding` stops the page only while no frame has
-arrived. Once the watch has shown progress, a late start failure leaves the page
-and its watch running, because the watch is the only source of progress and a
-repeated start converges. A start records `OnboardingStarted` only from
-`NotStarted`. From `Churned` it records `OnboardingResumed`, as `SaveProfile`,
-`AcceptTerms` and `Submit` do (`resuming` in
-`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:97-104`), and a
+`apps/www-app/src/pages/onboarding/screen.ts`). The first frame that records the
+step ends it (`isRecorded` in `update.ts`); an earlier frame updates `workflow`
+and keeps the prediction. A profile step is recorded only by a frame that
+carries the profile it sent, compared as the aggregate compares profiles, so a
+frame still carrying an earlier profile keeps it. A reply that arrives before
+that frame keeps the prediction too (`Confirming`) rather than flash back to the
+old step. A frame can also supersede a prediction without recording it
+(`isSuperseded`): the watched progress is past the screen the prediction shows,
+with the terms accepted for a profile step, the submit recorded for the terms,
+or the workflow completed for a submit. That happens when another device saves a
+different profile and moves on, because a reconnecting watch resumes at the
+current state (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched), so the
+frame carrying this tab's profile may never arrive. A superseded prediction
+stops deciding the screen. `Confirming` settles, and `Predicting` becomes
+`Sending` with `recorded: false`, which keeps the step in flight until its
+reply. A step runs only while no step is in flight and the watched progress
+lists it in `next` (`canTake` in `model.ts`), which both the update and the
+button check. So the screen a prediction shows stays closed until the watch
+supplies what its step needs. A rejection drops the prediction and shows why. A
+lost reply (`OnboardingUnavailable`) drops it too, because the write is
+uncertain, and keeps the intent and its id (`Unconfirmed`). A lost reply after a
+frame has recorded the step leaves the step settled, with no notice. A
+superseded step is not recorded, so its lost reply keeps the id while the
+watched `next` still lists the step, and settles otherwise. Only a frame that
+records the step, a frame whose `next` no longer lists it, or a different intent
+ends `Unconfirmed`; other frames and a restarted watch keep it. Taking the same
+step again, with the same intent, resends under that id, and the aggregate
+returns the stored receipt if the first attempt landed. A changed intent, such
+as an edited profile, gets a new id. A failed `StartOnboarding` stops the page
+only while no frame has arrived. Once the watch has shown progress, a late start
+failure leaves the page and its watch running, because the watch is the only
+source of progress and a repeated start converges. A start records
+`OnboardingStarted` only from `NotStarted`. From `Churned` it records
+`OnboardingResumed`, as `SaveProfile`, `AcceptTerms` and `Submit` do (`resuming`
+in `packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:97-104`), and a
 later start records nothing. A lost session is still reported. The gateway
 routes `GET` only for an upgrade; what Domain's RPC server answers a plain
 `GET`, which Domain hands to it (`@alchemy.run/domain/src/Api.ts:1092-1095`), is
 unmeasured, so the gateway answers 426 itself. `Session` runs once, when the
 socket opens (`@alchemy.run/domain/src/Api.ts:859-873`). A session revoked after
 that keeps receiving pushes until the socket reconnects. That is accepted for
-progress reads. The watch runs only on the onboarding route.
-`OnboardingModelBinding` gates its Subscriptions with `subscriptions.when`,
-which leaves updates and operations running
-(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52`). Signing out or
-losing the session removes the onboarding Block, which ends its Subscription. A
-root Scene cannot name a child Block's Subscription at Foldkit `54f8bcd443b4`
-(`apps/www-app/AGENTS.md`, "Root Scenes and child Subscriptions"), so
-`apps/www-app/src/progress-watch.test.ts` runs the real Foldkit runtime and
-observes the watch's Stream start and end on the route and on sign-out. A frame
-that carries `Deleted` becomes `ReceivedDeletion` (`toMessage` in
-`subscription.ts`), because `toProgress` maps `Deleted` and an expired case to
-the same `not-started` with no `next`. The page leaves through the
-`DeletedAccount` out-message to the signed-out home page's "Your account has
-been deleted." notice, so an open tab never shows the expired notice, whose
-"Your account stays" is true only for an expiry. It reads the raw state the
-watch already carries, so no new `Progress` value ships
+progress reads. The watch runs only on the onboarding route. The signed-in shell
+keeps the onboarding page alive on its other routes, and the page writes its
+watch Subscription only while it holds the onboarding route, which leaves its
+updates and Commands running
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`). Signing out or
+losing the session removes the signed-in shell and the page with it, which ends
+the Subscription. `apps/www-app/src/App.browser.test.ts` mounts the whole app on
+the browser host and observes the watch start and end on the route and on
+sign-out ("the progress watch"). A frame that carries `Deleted` becomes
+`ReceivedDeletion` (`toMessage` in `watchClientProgress.ts`), because
+`toProgress` maps `Deleted` and an expired case to the same `not-started` with
+no `next`. The page leaves through the `DeletedAccount` event to the signed-out
+home page's "Your account has been deleted." notice, so an open tab never shows
+the expired notice, whose "Your account stays" is true only for an expiry. It
+reads the raw state the watch already carries, so no new `Progress` value ships
 (`apps/infra/test/local/www-app.test.ts`,
 `apps/infra/test/browser/account.spec.ts`). A second tab watching when the first
 deletes the account shows the same notice: the View pushes `Deleted` to its open
@@ -1029,14 +1013,14 @@ onboarding tab watching when the deletion ends the session", measured on local
 workerd with a stub auth delete). A tab whose socket was reconnecting at that
 moment lands on the login page instead, which the owner accepted on 2026-11-12
 (inferred, not measured). Returning to the onboarding route restarts the watch,
-and `informWatchRestart` drops the shown progress to `Loading` first, so a stale
-screen, such as an expired notice kept from an earlier visit, never shows before
-the new watch's first frame. A stopped page stays stopped, because its watch
-does not restart
-(`apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`,
-`apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`).
-Interrupting the watch completes its stop signal and closes the socket
-(`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred, not measured).
+and the page's `ChangedRoute` drops the shown progress to `Loading` in the same
+update (`apps/www-app/src/pages/onboarding/update.ts`), so a stale screen, such
+as an expired notice kept from an earlier visit, never shows before the new
+watch's first frame. A stopped page stays stopped, because its watch does not
+restart (`apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`,
+`apps/www-app/src/App.browser.test.ts`). Interrupting the watch completes its
+stop signal and closes the socket (`@alchemy.run/domain/src/Api.ts:1417-1427`;
+inferred, not measured).
 
 `packages/api` no longer imports onboarding. `packages/onboarding` imports
 `Actor` from `@pourover/auth/Identity`, so `packages/auth` cannot import
@@ -1083,18 +1067,18 @@ and Effect do. Anything with a fixed role keeps a fixed lowercase name.
   `composeOnboarding.ts`, `authHyperdriveId.ts`.
 - Entry points and configuration keep fixed lowercase names: `worker.ts`,
   `durable.ts`, `binding.ts`, `index.ts`, `alchemy.run.ts`, `github.ts` (a
-  stack), Foldkit's `entry.ts` and `main.ts`, and `*.config.ts`.
+  stack), a web app's `entry.ts`, and `*.config.ts`.
 - Folders are lowercase: apps, packages and backend domain directories such as
   `apps/backend/src/onboarding`. Only subdomain folders inside a Domain package
   are PascalCase, such as `packages/onboarding/src/Client`.
-- `apps/www-*` are the named exception. The Foldkit apps follow `FOLDKIT.md` and
-  Foldkit's workspace example ("Foldkit web apps" above): lowercase role files
-  such as `block.ts`, `layer.ts`, `update.ts` and `view.ts`, camelCase feature
-  folders such as `blocks/loggedIn/`, and a compact child in one camelCase file
-  such as `blocks/loggedOut/page/home.ts`. Their other modules follow the rules
-  here, such as `src/service/AuthSession.ts` for an Effect Service.
-  `apps/www-backoffice` keeps the lowercase role files beside one component,
-  `src/App.ts`, as its own `AGENTS.md` says.
+- `apps/www-*` follow `EFFECT_UI.md`'s layout ("Effect UI web apps" above): a
+  component file in PascalCase, such as
+  `src/pages/onboarding/OnboardingPage.ts`, with lowercase role files beside it,
+  such as `model.ts`, `update.ts` and `view.ts`, and lowercase route folders
+  under `src/pages/`. Their other modules follow the rules here, such as
+  `src/service/AuthSession.ts` for an Effect Service. `apps/www-backoffice`
+  keeps the role files beside its one component, `src/App.ts`, as its own
+  `AGENTS.md` says.
 - A test lives in its workspace's `test/` directory, never under `src/`, at the
   path of the module it tests: `apps/backend/src/auth/Session.ts` is tested by
   `apps/backend/test/auth/Session.test.ts`. Helpers, fakes and fixtures that
@@ -1102,9 +1086,10 @@ and Effect do. Anything with a fixed role keeps a fixed lowercase name.
   `apps/backend/test/support/withLogLines.ts`. A test named after a scenario
   rather than a module, such as a deployed suite or a drift check, is
   kebab-case: `auth-runtime-grants.test.ts`, `migration-drift.test.ts`.
-  `apps/www-*` are the exception: `FOLDKIT.md` keeps `story.test.ts` and
-  `scene.test.ts` beside the code they drive, and the apps' other tests follow
-  them.
+  `apps/www-*` are the exception: `EFFECT_UI.md` keeps a component's
+  `<Component>.story.test.ts`, `.scene.test.ts` and `.play.test.ts` beside it
+  (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`), and the apps' other
+  tests follow them.
 - Lint rule files carry their rule id (`tools/oxlint`), and Drizzle schema files
   their table group (`packages/db/src/schema/auth.ts`). Markdown, SQL and
   migration directories are kebab-case.
@@ -2301,9 +2286,9 @@ decisions shape the next changes:
   case-insensitively in the browser only, under one `ClientCommandId` that a
   retry after a lost reply reuses, then signs out through `AuthSession` and
   shows the deleted notice on the signed-out home page
-  (`apps/www-app/src/blocks/loggedIn/blocks/account/`). The typed address stops
-  accidents; the freshness check is the control, so the address is never sent.
-  Without a loaded address the form stays closed and offers a retry. On
+  (`apps/www-app/src/pages/account/`). The typed address stops accidents; the
+  freshness check is the control, so the address is never sent. Without a loaded
+  address the form stays closed and offers a retry. On
   `ReauthenticationRequired` the page asks "Confirm it's you" and offers both
   proofs to every client: a password, sent to Better Auth's
   `/api/auth/sign-in/email`, which on success starts a new session and resends
@@ -2792,14 +2777,13 @@ decisions shape the next changes:
   points: `SaveProfile` takes `ProfileInput`
   (`packages/onboarding/src/ProfileInput.ts`), and the www-app's profile form
   checks the trimmed name against the same `DisplayNameInput`
-  (`apps/www-app/src/blocks/loggedIn/blocks/onboarding/profileForm.ts`). The
-  form says "Display name must be at most 64 characters" and does not save. Code
-  points, not UTF-16 units, so an emoji counts once. Not graphemes either: a
-  joined emoji or a combining mark counts per code point, because Effect Schema
-  has no grapheme check at the pin (`isMaxCodePoints`,
-  `effect/src/Schema.ts:8700-8715`) and a grapheme count would not bound the
-  body. A longer name fails the RPC payload decode, so the server answers a
-  defect before `Session` or `decide` runs
+  (`apps/www-app/src/pages/onboarding/profileForm.ts`). The form says "Display
+  name must be at most 64 characters" and does not save. Code points, not UTF-16
+  units, so an emoji counts once. Not graphemes either: a joined emoji or a
+  combining mark counts per code point, because Effect Schema has no grapheme
+  check at the pin (`isMaxCodePoints`, `effect/src/Schema.ts:8700-8715`) and a
+  grapheme count would not bound the body. A longer name fails the RPC payload
+  decode, so the server answers a defect before `Session` or `decide` runs
   (`effect/src/rpc/RpcServer.ts:1002-1019`). Only a client built before the
   limit can send one; its call dies (`effect/src/rpc/RpcClient.ts:790-797`,
   inferred for the www-app). `withRequestBounds`
@@ -3116,7 +3100,7 @@ Object and its Worker, with or without gradual deployments
   `packages/onboarding/src/Progress.ts:10`), but a watching tab decodes the raw
   `ClientOnboardingState` from the `ClientProgress` View and maps it with
   `toProgress` itself (`toMessage` in
-  `apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts`), and
+  `apps/www-app/src/pages/onboarding/watchClientProgress.ts`), and
   `pnpm client-maintenance inspect` decodes `CaseDiagnostic`
   (`packages/onboarding/src/ClientMaintenanceInspection.ts`). So a new state
   case reaches an open tab as itself, whatever `toProgress` maps it to. Any new
@@ -3662,8 +3646,7 @@ Drizzle patch, the last bullet of this section.
   `isEnabled` becomes the entry's `when` (`:380`, `:403-412`, `watchRead` at
   `:490-538`). `watchRead` logs `Domain watch defect` at ERROR with the full
   Cause before `onDefect` maps it. `events` is not migrated, because nothing
-  uses it. The www-app builds the six Commands at load and never runs them
-  (`apps/www-app/AGENTS.md`).
+  uses it. No app imports the adapter.
   `tools/vendored-repos/test/domain-foldkit-patch.test.ts` fails when the
   vendored `commandDefinitions`, `queryDefinition` or `watchRead` stop building
   with `execute` and a raw entry; retire the hunks once upstream targets the
@@ -3760,19 +3743,19 @@ or report a test result.
   - **Where tests live.** The skill's rule holds since 2026-11-15: every test,
     fake and test helper lives in its workspace's `test/` directory ("File
     naming"). Two things stay where they are. `apps/www-*` keep their tests
-    beside the code, as `FOLDKIT.md` prescribes, with `src/testing/**` and
-    `src/vitestSetup.ts`. The recording Worker entries
-    (`auth/recording/worker.ts`, `onboarding/recording/worker.ts`) are
-    deployable entries for the test stacks, not fakes, and
-    `apps/infra/.oxlintrc.json` keeps them out of every stage. Pinned:
-    `pourover-test-placement/in-test-folder` refuses a test file outside its
-    workspace's `test/`, or outside `src/` in an `apps/www-*` app ("File
-    naming"), except the vendored suites under `tools/oxlint/anti-slop/`, which
-    stay beside their rules, as upstream lays them out (that copy is byte for
-    byte, above), and which lint does not read, so the rule does not cover them.
-    The `apps/www-*` `vitest.config.ts` files include only `src/**/*.test.ts`,
-    and `tools/oxlint/vitest.config.ts` only `test/**/*.test.ts`. Nothing pins
-    that a test sits at the path of the module it tests; that stays in review.
+    beside the code, as `EFFECT_UI.md` prescribes, with `src/testing/**`. The
+    recording Worker entries (`auth/recording/worker.ts`,
+    `onboarding/recording/worker.ts`) are deployable entries for the test
+    stacks, not fakes, and `apps/infra/.oxlintrc.json` keeps them out of every
+    stage. Pinned: `pourover-test-placement/in-test-folder` refuses a test file
+    outside its workspace's `test/`, or outside `src/` in an `apps/www-*` app
+    ("File naming"), except the vendored suites under `tools/oxlint/anti-slop/`,
+    which stay beside their rules, as upstream lays them out (that copy is byte
+    for byte, above), and which lint does not read, so the rule does not cover
+    them. The `apps/www-*` `vitest.config.ts` files include only
+    `src/**/*.test.ts`, and `tools/oxlint/vitest.config.ts` only
+    `test/**/*.test.ts`. Nothing pins that a test sits at the path of the module
+    it tests; that stays in review.
   - **How a service is written.** The skill's service pattern holds since
     2026-11-15 ("Effect endpoint composition"): `make` in the `Context.Service`
     options and `static readonly layer = Layer.effect(this, this.make)`. Two
@@ -3878,10 +3861,8 @@ or report a test result.
     a real one. Bound it by virtual time, as `until` does. Where the test itself
     releases the step, a `Latch` or `Deferred` says so more plainly than a poll.
     One local workerd fixture polls on a `setTimeout` Promise under its own
-    suppressions, `apps/infra/test/local/domain-erasure/probe.ts`. Four tests
+    suppressions, `apps/infra/test/local/domain-erasure/probe.ts`. Three tests
     elsewhere wait on real time, each under a suppression that says why:
-    `apps/www-app/src/progress-watch.test.ts`, which has no signal that the real
-    Foldkit runtime has settled and should lose its sleep,
     `tools/client-maintenance/test/ClientMaintenance.test.ts`, whose fake
     ingress holds a preview open while the test sends the real CLI process
     Ctrl-C, and `tools/proof/test/HeavyRunLock.test.ts` and
@@ -3979,8 +3960,8 @@ or report a test result.
     change ("Linting and formatting").
   - **References that do not apply.** `PLATFORM_NODE.md` covers a Node process
     edge, which only `tools/*` have; Workers get their platform from Alchemy.
-    `EFFECT_ATOM.md` covers React state; the web apps are Foldkit or Effect UI
-    ("Foldkit web apps"). No code uses Redis.
+    `EFFECT_ATOM.md` covers React state; the web apps are Effect UI ("Effect UI
+    web apps"). No code uses Redis.
 - **The anti-slop rules are all on, at `error`.** `anti-slop` has 20 rules and
   `anti-slop-effect` has 7; the root `.oxlintrc.json` lists them. Fix a finding
   in the rule's own terms before suppressing it:
@@ -4443,19 +4424,21 @@ is missing.
     the real oxlint with the root, `apps/www-app` and `packages/auth` configs
     over fixtures in a temporary workspace, so it fails when any of their import
     rules is removed.
-  - Foldkit web apps (today only `apps/www-app`): also extend
-    `./node_modules/@foldkit/oxlint-plugin/recommended.json`;
-    `apps/www-backoffice` does not, and keeps its own allowlist. `apps/www-app`
-    browser code, `src/**` but `src/worker.ts`, has a
-    `pourover-import-boundaries/allowed-packages` allowlist: `effect`,
-    `@effect/platform-browser`, `foldkit`, `@foldkit/ui`, `clsx`,
-    `@alchemy.run/domain` and its `Foldkit` adapter, `@pourover/api`,
-    `@pourover/auth/Identity` and `@pourover/onboarding`. Its tests,
-    `vitestSetup.ts` and `src/testing/**` may also import
-    `@alchemy.run/domain/InMemory`, `@effect/vitest` and `vitest`. So
-    `@pourover/auth`'s root, `AuthOptions` and `AuthLogger` stay out of the
-    browser. It covers what `dependency-direction` covers, which the built-in
-    `no-restricted-imports` does not, and leaves path imports to
+  - Effect UI web apps (`apps/www-*`): browser code, `src/**` but
+    `src/worker.ts`, has a `pourover-import-boundaries/allowed-packages`
+    allowlist in the app's own `.oxlintrc.json`. Both name `effect`, Effect UI's
+    browser modules one by one, `clsx` and the shared controls of
+    `@pourover/ui-www`. `apps/www-app` adds `@effect/platform-browser`,
+    `@alchemy.run/domain`, `@pourover/api`, `@pourover/auth/Identity` and
+    `@pourover/onboarding`; `apps/www-backoffice` adds
+    `@effect/platform-browser/BrowserRuntime` and `@pourover/auth`'s
+    `BackofficeApi` and `BackofficeRpcs`. Their tests, and the www-app's
+    `src/testing/**`, may also import Effect UI's test harness, `@effect/vitest`
+    and `vitest`, and the www-app's `@alchemy.run/domain/InMemory`. Effect UI's
+    modules are listed one by one, so `@effect/ui/testing` stays out of browser
+    code, and `@pourover/auth`'s root, `AuthOptions` and `AuthLogger` stay out
+    of the browser. It covers what `dependency-direction` covers, which the
+    built-in `no-restricted-imports` does not, and leaves path imports to
     `dependency-direction`. `typescript/no-require-imports` rejects CommonJS
     there. The Node project (`binding.ts`, `src/worker.ts` and the configs) has
     neither.
@@ -4587,7 +4570,7 @@ is missing.
     restriction, leaves the root config, or a nested config turns it off at top
     level, or in an override whose `files` reach one of those paths. An override
     whose `files` reach none of them is not covered, such as `test/local/**`
-    outside `apps/infra`, or `src/blocks/**` in a web app.
+    outside `apps/infra`, or `src/pages/**` in a web app.
 - Import Effect modules by namespace: `import * as Effect from "effect/Effect"`,
   never `import { Effect } from "effect"`. That includes `effect/Function`:
   `import * as Function from "effect/Function"`, then `Function.pipe(...)`.
@@ -4669,11 +4652,12 @@ is missing.
   Reviews of the beta.86 migration found two such drops: a View erase that died
   without the client id, now `View erase behind`
   (`apps/backend/src/onboarding/CaseStore.ts:101-120`), and a watch defect whose
-  Cause `onDefect` dropped, now logged by the patched adapter
-  (`@alchemy.run/domain/src/Foldkit.ts:518-523`). A test that captures the logs
-  and asserts the line is the check (`CaseStore.test.ts`, "dies when the
-  progress view has not applied the erase yet"; `subscription.test.ts`, "logs a
-  frame the page cannot decode"). One shape has a lint rule:
+  Cause the page dropped, now logged by the page's watch
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). A test
+  that captures the logs and asserts the line is the check (`CaseStore.test.ts`,
+  "dies when the progress view has not applied the erase yet";
+  `watchClientProgress.test.ts`, "logs a frame the page cannot decode, then
+  shows the watch as unavailable"). One shape has a lint rule:
   `pourover-effect-deadlines/log-before-timeout-die`
   (`tools/oxlint/pourover/effect-deadlines.ts`) rejects an `Effect.timeout` that
   reaches `Effect.orDie` in one `.pipe(…)` or `Effect.fn` argument list, or in a

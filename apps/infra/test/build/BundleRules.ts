@@ -12,7 +12,7 @@ export const betterAuthWorkers: ReadonlyArray<string> = ["Auth"];
 
 // Packages that only develop or test an app, refused in every bundle whichever manifest section lists them. Moving one
 // into `dependencies` is the mistake this catches: the Foldkit Vite plugin then bundles the DevTools overlay
-// (`AGENTS.md`, "Foldkit web apps").
+// (`AGENTS.md`, "Effect UI web apps").
 const devToolPackages: ReadonlyArray<string> = [
   "@foldkit/devtools",
   "@foldkit/devtools-mcp",
