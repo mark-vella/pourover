@@ -22,8 +22,32 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 const Stack = browserStack({ builtApp: true });
 
+// Alchemy keeps the stack's state, bundles and workerd's Durable Object storage in `.alchemy` under the working
+// directory, read when each hook builds its runtime (`AlchemyContext.ts:39-52` in repos/alchemy/packages/alchemy/src,
+// `LocalRuntime.ts:73-77` in repos/alchemy/packages/cloudflare/src). workerd syncs each Durable Object commit to disk
+// on the one thread that serves the Onboarding Worker, so a disk busy with other writes stalls the stack for seconds
+// (docs/guides/browser-tests.md section 2). So this hook makes a fresh folder under the OS temp folder the working
+// directory before the next hook deploys. Closing the stack's scope, after the destroy, moves back and removes it.
+const workFolder = beforeAll(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-browser-" });
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const previous = process.cwd();
+
+        process.chdir(folder);
+
+        return previous;
+      }),
+      (previous) => Effect.sync(() => process.chdir(previous)),
+    );
+  }),
+);
+
 const stack = beforeAll(
-  deploy(Stack).pipe(
+  Effect.andThen(workFolder, deploy(Stack)).pipe(
     Effect.flatMap(({ app, built }) =>
       built === undefined
         ? Effect.die("the browser stack was asked for its built app and returned no URL for it")

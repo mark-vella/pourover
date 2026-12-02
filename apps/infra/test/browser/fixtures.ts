@@ -47,8 +47,10 @@ const visitorOf = (page: Page, email: string): Visitor => {
   return { email, liveReads };
 };
 
-// The Effect UI DevTools overlay and its highlight box that the dev server injects: not part of the app, so hidden
-// from every screenshot and left out of every accessibility scan.
+// The Effect UI DevTools overlay and its highlight box, which the dev server injects only outside Vitest: in `pnpm shots`
+// and `dev:local`, not in `test:browser` (`apply` in `DevToolsVite.ts`). Not part of the app, so hidden from every
+// screenshot and left out of every accessibility scan. Its launcher shows an entry count that its `aria-label` does not
+// contain, which axe reports as `label-content-name-mismatch` once the page has logged an entry.
 const devTools = ["[data-effect-ui-devtools]", "[data-effect-ui-devtools-highlight]"];
 
 const withoutDevTools = `${Array.join(devTools, ", ")} { display: none !important; }`;

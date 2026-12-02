@@ -1,4 +1,5 @@
 import * as Command from "alchemy/Command";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
@@ -12,7 +13,10 @@ type Site = Readonly<{ rootDir: string; main: string; assets: Cloudflare.AssetsC
 // asset settings on local workerd's asset layer, which applies the build's `_headers`
 // (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1665-1693`). The output lives in `apps/infra/dist`,
 // outside the app, where its dev server does not watch. `Command.Build` splits its command on whitespace, so the
-// command holds only a path relative to the app.
+// command holds only a path relative to the app. It records the output relative to its process's starting folder, and
+// the asset layer resolves it against its own (`Assets.ts:475` in repos/alchemy/packages/cloudflare/src/Workers), which
+// differ when `test:browser` runs the stack from a temp folder, so the Worker gets the absolute path, still after the
+// build.
 export const builtWebsite = Effect.fnUntraced(function* (
   id: string,
   { rootDir, main, assets }: Site,
@@ -20,7 +24,8 @@ export const builtWebsite = Effect.fnUntraced(function* (
   compatibility: { readonly date: string },
 ) {
   const path = yield* Path.Path;
-  const outdir = path.relative(rootDir, path.join(import.meta.dirname, "..", "..", "..", "dist", id));
+  const directory = path.join(import.meta.dirname, "..", "..", "..", "dist", id);
+  const outdir = path.relative(rootDir, directory);
 
   const build = yield* Command.Build(`${id}Build`, {
     command: `pnpm exec vite build --outDir ${outdir} --emptyOutDir`,
@@ -34,6 +39,6 @@ export const builtWebsite = Effect.fnUntraced(function* (
     main: path.resolve(rootDir, main),
     compatibility,
     env: { GATEWAY: gateway },
-    assets: { ...assets, directory: build.outdir },
+    assets: Output.map(build.outdir, () => ({ ...assets, directory })),
   });
 });

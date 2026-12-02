@@ -33,6 +33,35 @@ and `Test.make`'s own fallback hook closes the dev sidecar even when
 `NO_DESTROY` keeps the stack
 (`repos/alchemy/packages/alchemy-test/src/Vitest.ts:205-224`).
 
+The file first makes a fresh folder under the OS temp folder its working
+directory, so everything Alchemy writes for the stack lands there: state,
+bundles, logs and workerd's Durable Object storage, which Alchemy keeps in
+`.alchemy/local` under the working directory
+(`repos/alchemy/packages/cloudflare/src/LocalRuntime.ts:73-77`). Closing the
+stack's scope, after the destroy, moves back and removes the folder, so a stack
+that `NO_DESTROY` keeps loses its state with it, and Alchemy does not read
+`apps/infra/.env`, which it looks for in the working directory
+(`repos/alchemy/packages/alchemy/src/Util/ConfigProvider.ts:134-136`).
+
+The reason is the disk. workerd writes each Durable Object commit to SQLite and
+syncs it to disk on the one thread that serves the Worker, and the Onboarding
+Worker's objects take every onboarding command and live read. On a btrfs `/home`
+that other processes were writing to, that thread waited in btrfs's fsync for up
+to 18 seconds at a time, the Onboarding Worker answered nothing meanwhile, and
+the cases of that moment failed, at the Foldkit base as on Effect UI (measured
+on 2026-12-01 and 2026-12-02 by sampling the thread's state every 200 ms). On
+tmpfs the wait is gone: under a planted fsync load on `/home`, 4 of 4 runs from
+a temp folder passed and 6 of 6 from `apps/infra` failed. Where the OS temp
+folder is on disk, the wait can still happen. A host short of memory can also
+stall every workerd at once, while each waits to read its pages back from disk;
+one of 12 runs from a temp folder failed that way.
+
+The pages carry no Effect UI DevTools: `DevToolsVite.plugin` does not apply
+while `VITEST` is set
+(`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`), and
+the Vite dev server inherits it from this file. `dev:local` and `pnpm shots` run
+outside Vitest, so their pages carry the overlay.
+
 Playwright's `webServer` does not fit. It waits on a `url` or `port` known
 before the server starts (`TestConfigWebServer` in
 `playwright/types/test.d.ts`). The app's local URL is only known after the
@@ -280,10 +309,11 @@ meantime alone.
   `StageInUse` and the first run's process, start time and URL.
 - **`pnpm shots` while `dev:local` is up**, or the reverse, runs beside it: the
   two use different stages, folders and workerd processes, and each Worker takes
-  the next free port. **`test:browser`** uses its own stage, `test_$USER`, in
-  the shared `apps/infra/.alchemy` folder, which neither command touches beyond
-  its own lock and folder, so it can run beside either (read from the code, not
-  run side by side).
+  the next free port. **`test:browser`** uses its own stage, `test_$USER`, in a
+  folder of its own under the OS temp folder (section 2), which neither command
+  touches, so it can run beside either (read from the code, not run side by
+  side). `dev:local` and `pnpm shots` keep their storage under
+  `apps/infra/.alchemy`, so a disk busy with other writes can still stall them.
 - **Ctrl+C, `SIGTERM` or a closed terminal**, at any point, destroys the stack,
   stops the stack's workerd and Playwright, and removes the stage's folder and
   lock, and `apps/infra/.alchemy` itself when nothing else is in it. A closed
