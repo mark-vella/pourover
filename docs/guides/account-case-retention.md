@@ -688,9 +688,9 @@ alone: every census, every deploy and every change to a row.
      #105 then rewrote both tests' code without changing the patch, and neither
      has run on Cloudflare since. The beta.87 release then re-created the patch
      with the same hunks as `patches/@alchemy.run__domain@2.0.0-beta.87.patch`
-     (`c18af836…`), and removing its Foldkit adapter hunks, every other hunk
-     byte for byte, gave `4a45363c…`, so the hash asks for a rerun of the gate
-     and the drill before this step. The gate observes the model host's
+     (`c18af836…`), and dropping one retired hunk group from it, every other
+     hunk byte for byte, gave `4a45363c…`, so the hash asks for a rerun of the
+     gate and the drill before this step. The gate observes the model host's
      aggregate, view, projection, stream and policy objects
      (`apps/infra/test/domain-placement/NativeObservation.ts:118-177`), the
      fixture's `Counters.CounterTotalView` among them

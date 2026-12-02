@@ -730,8 +730,8 @@ server's location. After the erasure hunks changed the patch, the gate passed
 again on 2026-11-06, at commit `7d112d939f`, under the beta.84 patch
 `6f65fa35…`. On beta.86, whose patch is `45136cf2…` and whose classes carry the
 model's name, it passed again on 2026-11-13, at `8ca6b4b91b`. beta.87 re-created
-the patch as `c18af836…` with the same hunks, and removing the Foldkit adapter
-hunks, every other hunk byte for byte, gave `4a45363c…`, so the gate is due
+the patch as `c18af836…` with the same hunks, and dropping one retired hunk
+group, every other hunk byte for byte, gave `4a45363c…`, so the gate is due
 again (jurisdiction guide section 7). Its fixture model has one View,
 `CounterTotal`, so it checks a View class, `Counters.CounterTotalView`
 (`apps/infra/test/local/domain-jurisdiction/model.ts:201`), but not

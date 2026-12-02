@@ -681,10 +681,10 @@ these gates come first.
   `@alchemy.run/domain`, it passed again on 2026-11-13, at `8ca6b4b91b`, run
   alone. Pull request #105 then rewrote the test and its helpers without
   changing the patch, and the gate has not run since. beta.87 re-created the
-  patch as `c18af836…` with the same hunks, and removing the Foldkit adapter
-  hunks, every other hunk byte for byte, gave `4a45363c…`, so the gate is due
-  again. Its pins now name the beta.85 classes, `<Model>.<Class>`, and it
-  observes only the hosted classes
+  patch as `c18af836…` with the same hunks, and dropping the retired adapter
+  hunks (section 6), every other hunk byte for byte, gave `4a45363c…`, so the
+  gate is due again. Its pins now name the beta.85 classes, `<Model>.<Class>`,
+  and it observes only the hosted classes
   (`apps/infra/test/local/domain-jurisdiction/model.ts:197-207`,
   `apps/infra/test/domain-placement.test.ts:155`). They include one View class,
   `Counters.CounterTotalView` (`domain-jurisdiction/model.ts:201`), so the gate
