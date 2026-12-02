@@ -324,6 +324,20 @@ describe("landing", () => {
     }).pipe(within(world("/account", { ...signedIn, start: () => Effect.fail(landing.failure) }))),
   );
 
+  it.effect("a signed-in visit to /account whose start finds the session lost lands on the login page", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(signInHeading).toExist();
+      yield* TestHost.settle;
+
+      const starts = yield* callsOf("start");
+      const at = yield* currentUrl;
+
+      expect({ url: at, starts: starts.length }).toStrictEqual({ url: "/login", starts: 1 });
+    }).pipe(within(world("/account", signedIn, withoutSession))),
+  );
+
   it.effect("a signed-out visit to the stop link keeps the stop through the login page and the sign-in", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, appProps);
