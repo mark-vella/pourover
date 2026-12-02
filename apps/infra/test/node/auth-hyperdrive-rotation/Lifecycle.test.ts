@@ -399,7 +399,6 @@ describe("rotation fixture ownership", () => {
         const settled = yield* Effect.exit(settle);
 
         expect(started).toStrictEqual(DeployFailed.make({ step: "grants" }));
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `settled.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `settled` for the `settled.cause` read below.
         assert(Exit.isFailure(settled));
         const torn = Cause.squash(settled.cause);
 

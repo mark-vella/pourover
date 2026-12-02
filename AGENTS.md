@@ -3953,7 +3953,7 @@ or report a test result.
 - **Every Effect language service rule is on but four.** `anti-slop`'s own setup
   turns every `@effect/tsgo` rule to `error` except
   `missing-pipeable-signature`. Here the `strict` preset's 100 rules, but for
-  `unstable-api-usage`, and 50 named ones are on. 42 of the named ones were
+  `unstable-api-usage`, and 51 named ones are on. 42 of the named ones were
   turned on on 2026-11-15: 17 had no finding, and 25 had 1,972 findings, all
   cleared (`tools/oxlint/anti-slop/UPSTREAM.md:89-91`). Three outside the preset
   stay off. `api-stability-leak` reports every exported type that names an
@@ -4022,10 +4022,11 @@ or report a test result.
     `tools/client-maintenance/test/ClientMaintenance.test.ts` and
     `tools/pr-media/test/PrMedia.test.ts`, because `NodeHttpServer.make` takes
     Node's `createServer`.
-  - `assert(Exit.isFailure(exit))` stays a direct call under a
-    `missed-pipeable-opportunity` suppression, because
+  - `assert(Exit.isFailure(exit))` stays a direct call, because
     `exit.pipe(Exit.isFailure, assert)` drops the assertion signature that
-    narrows `exit` for the lines below.
+    narrows `exit` for the lines below. Since `@effect/tsgo` 0.74.1
+    `missed-pipeable-opportunity` no longer reports such a call, so it takes no
+    suppression (measured: the bump left 24 of them unused).
   - Bind `actual` to a `const` before `assert.deepStrictEqual(actual, expected)`
     when it holds generic calls such as `Array.map`. Both arguments share one
     type parameter (`deepStrictEqual<T>(actual: T, expected: T)` in
@@ -4222,13 +4223,13 @@ is missing.
   `pnpm exec effect-tsgo unpatch --oxlint`, and separately `unpatch --tsrs`,
   each made it miss the cache and fail 53 tests, and after patching again it hit
   the cache and passed (measured). The patch also rewrites oxlint's
-  `dist/index.d.ts`, which only types read, and the `tsgolint` of the
-  `oxlint-tsgolint` that pnpm still installs as oxlint's peer, which oxlint does
-  not start while `tsrs-lint` is there. Cache another task that runs these
-  binaries only on the same evidence. A miss costs time: the rule proof's
-  comparison test starts oxlint, and through it tsrs, 18 times, one at a time,
-  and took 11.6 s at load 6.7, 12.9 s for the file (measured on 2026-11-19), and
-  the whole package task takes about 25 s inside `pnpm check`.
+  `dist/index.d.ts`, which only types read, and the `tsgolint` of an installed
+  `oxlint-tsgolint`, which oxlint does not start while `tsrs-lint` is there.
+  Since the `@effect/tsgo` 0.74.1 bump none is installed (below). Cache another
+  task that runs these binaries only on the same evidence. A miss costs time:
+  the rule proof's comparison test starts oxlint, and through it tsrs, 18 times,
+  one at a time, and took 11.6 s at load 6.7, 12.9 s for the file (measured on
+  2026-11-19), and the whole package task takes about 25 s inside `pnpm check`.
 - Typecheck is one root task, `tsrs --build` over the root project references,
   not a `typecheck` script per package. tsrs (`oxc-project/tsrs`) is a Rust
   drop-in replacement for the TypeScript 7 compiler; `7.1.0-beta.tsrs2` tracks
@@ -4904,28 +4905,33 @@ is missing.
   adds the Effect language service to tsrs and the `effecttsgo` rules to oxlint.
   Bump `oxlint`, `@oxlint/plugins`, `tsrs` and `@effect/tsgo` together; the
   patch only supports the versions in the "Supported Package Versions" table of
-  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.73.2`
-  lists tsrs `7.1.0-beta.tsrs2` and `7.1.0-beta.tsrs3`, and Oxlint `1.91.0` to
-  `1.94.0`. tsrs renamed its versions after `0.25.0-ts7.1.0-beta`, so the newest
-  tsrs on npm may be past the table; pin one the table lists. In a pnpm tree
-  `node_modules/.bin/effect-tsgo` is the locked version, so run `pnpm install`
-  after changing the pin and before patching.
+  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.74.1`
+  lists tsrs `7.1.0-beta.tsrs2`, `7.1.0-beta.tsrs4` and `7.1.0-beta.tsrs5`,
+  Oxlint `1.93.0` to `1.95.0`, and `oxlint-tsgolint` `7.0.2006` and `7.0.2009`.
+  It refuses any other installed version of these, `oxlint-tsgolint` included,
+  and fails `pnpm install`. tsrs renamed its versions after
+  `0.25.0-ts7.1.0-beta`, so the newest tsrs on npm may be past the table; pin
+  one the table lists. In a pnpm tree `node_modules/.bin/effect-tsgo` is the
+  locked version, so run `pnpm install` after changing the pin and before
+  patching.
 - tsrs is also oxlint's type-aware backend. Since Oxlint 1.92, oxlint runs
   `node_modules/.bin/tsrs-lint`, the tsrs package's `tsrs --lint`, before the Go
   `tsgolint` (`try_find_tsgolint_executable` in
   `crates/oxc_linter/src/tsgolint.rs` at `oxlint_v1.93.0` in `oxc-project/oxc`),
   and the patched tsrs carries the `effecttsgo` rules. `oxlint-tsgolint` is no
-  dependency of this repository, but pnpm still installs it as oxlint's peer
-  (`oxlint@1.94.0(oxlint-tsgolint@7.0.2007)` in `pnpm-lock.yaml`); oxlint starts
-  `tsrs-lint` and not it (measured on 2026-11-19), and `OXLINT_TSGOLINT_PATH`
-  overrides the choice. Measured on 2026-11-17 on one machine, three runs each
-  of the full `pnpm lint` over 595 files: 5.8 to 6.9 s wall and 1.33 to 1.37 GB
-  peak RSS on tsrs `0.25.0`, against 11.5 to 13.2 s and 2.5 to 2.7 GB on
-  `oxlint-tsgolint` `7.0.2007` under the same Oxlint 1.93.0, and 13.6 to 16.1 s
-  and 2.3 to 2.5 GB before the upgrade (Oxlint 1.88.0, tsgolint `7.0.2004`).
-  Both backends reported the same 9 diagnostics, at the same lines, before they
-  were fixed. A file that trips `no-floating-promises`, `global-json-in-effect`
-  and `missing-return-yield-star` reports all three on either backend. Oxlint's
+  dependency of this repository. pnpm kept it as oxlint's optional peer,
+  `7.0.2007`, until the `@effect/tsgo` 0.74.1 bump, whose patch refused that
+  version; the re-resolved lockfile installs none (`oxlint@1.94.0` in
+  `pnpm-lock.yaml`). oxlint starts `tsrs-lint` and not it (measured on
+  2026-11-19), and `OXLINT_TSGOLINT_PATH` overrides the choice. Measured on
+  2026-11-17 on one machine, three runs each of the full `pnpm lint` over 595
+  files: 5.8 to 6.9 s wall and 1.33 to 1.37 GB peak RSS on tsrs `0.25.0`,
+  against 11.5 to 13.2 s and 2.5 to 2.7 GB on `oxlint-tsgolint` `7.0.2007` under
+  the same Oxlint 1.93.0, and 13.6 to 16.1 s and 2.3 to 2.5 GB before the
+  upgrade (Oxlint 1.88.0, tsgolint `7.0.2004`). Both backends reported the same
+  9 diagnostics, at the same lines, before they were fixed. A file that trips
+  `no-floating-promises`, `global-json-in-effect` and
+  `missing-return-yield-star` reports all three on either backend. Oxlint's
   `--type-check` would fold the type-check into that pass; `pnpm typecheck`
   stays `tsrs --build`, whose incremental build answers in about 0.1 s when
   nothing changed.

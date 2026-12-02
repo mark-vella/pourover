@@ -118,6 +118,14 @@ the emulated restore, since moved to
 `apps/backend/test/support/EmulatedRestore.ts`. They became `Effect.forEach`
 with `concurrency: "unbounded"`, the fan-out they had.
 
+`@effect/tsgo@0.74.1`, adopted on 2026-12-01 with Oxlint 1.94.0 and tsrs
+`7.1.0-beta.tsrs2`, leaves the `strict` preset at 100 rules and adds one outside
+it, `sql-tagged-row-type-to-sql-schema`, turned on at `error` in the root
+`.oxlintrc.json` the same day with no finding. `missed-pipeable-opportunity` no
+longer reports a call whose assertion signature narrows its argument, such as
+`assert(Exit.isFailure(exit))`, so the 24 directives that suppressed it there
+went.
+
 Each of the 25 rules turned on on 2026-11-15 raised these findings in one
 `pnpm lint` run with it set to `error` that day: `prefer-effect-array` 798,
 `prefer-effect-string` 435, `missed-pipeable-opportunity` 217,

@@ -62,7 +62,7 @@ catalogs:
     "@alchemy.run/test": 2.0.0-beta.86
     "@axe-core/playwright": 4.14.0
     "@effect/vitest": 4.1.7
-    "@effect/tsgo": 0.73.2
+    "@effect/tsgo": 0.74.1
     "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
     "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
     "@foldkit/oxlint-plugin": 0.15.4-canary.54f8bcd443b4
