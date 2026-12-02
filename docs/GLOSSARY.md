@@ -4,8 +4,8 @@ The words this repository uses without defining them where they appear. Each
 entry says what the word means here, with its limit where it has one, and then
 where to read more. A word with more than one meaning here lists each, numbered.
 Words from general programming, such as layer, schema or middleware, are left
-out, and so are words other projects define: Foldkit's, such as Model, Message,
-Command, OutMessage and Subscription, in `FOLDKIT.md`, and Cloudflare's, such as
+out, and so are words other projects define: Effect UI's, such as Model,
+Message, Command and Subscription, in `EFFECT_UI.md`, and Cloudflare's, such as
 Durable Object and KV, in Cloudflare's docs.
 
 [The index of the docs](README.md) lists every file under `docs/`.
@@ -57,8 +57,8 @@ A request to one aggregate instance for a change, such as `Submit`
 (`packages/onboarding/src/Client/Submit.command.ts:28`). It names the events it
 may record and the refusals it may return. The aggregate's `decide` reads only
 its state, the command and its context, and makes no outside call (`AGENTS.md`,
-"Durable onboarding workflows"). A Foldkit Command, capitalised, is a different
-thing: work a web app's update asks its runtime to do.
+"Durable onboarding workflows"). An Effect UI Command, capitalised, is a
+different thing: work a component's update asks its runtime to do.
 
 ### command id
 
@@ -82,7 +82,10 @@ Events are an aggregate instance's stored history. Pourover never renames or
 removes an event type and changes its schema only by adding, because Domain
 decodes each stored event by its tag with the running code's schema
 (`AGENTS.md`, "Contract evolution", "Domain events are append-only"). Stored
-events of one client are deleted: an erase removes them through a seq.
+events of one client are deleted: an erase removes them through a seq. A
+component's events, such as the onboarding page's `DeletedAccount`
+(`apps/www-app/src/pages/onboarding/message.ts:34`), are a different thing: what
+a child tells its parent.
 
 ### seq
 
@@ -114,11 +117,7 @@ that is not the Stream a model can also hold.
    `AccountWrite` (`packages/onboarding/src/Client/AccountWrite.policy.ts:24`).
    It runs at least once, so everything it does must be safe to repeat. A
    handler that dies asks for another delivery (`AccountWrite.policy.ts:82`).
-2. **Foldkit.** A child Block's OutMessage policy, `withOutMessagePolicy`, which
-   says what the parent does with the child's OutMessages
-   (`examples/workspace/src/blocks/commandPalette/composition.ts:18` in
-   `repos/foldkit`).
-3. **Postgres.** The auth role's grant policy, the tables and privileges it may
+2. **Postgres.** The auth role's grant policy, the tables and privileges it may
    hold (`apps/backend/src/auth/AuthGrantPolicy.ts:17`).
 
 ### External System
@@ -136,7 +135,7 @@ current, which a client can read or watch by key. `ClientProgress`
 (`packages/onboarding/src/Client/ClientProgress.view.ts:39-57`) has one key per
 user id, folds every event with the aggregate's own `evolve`, and is what the
 web app's onboarding page watches. It keeps each event it applied as an input
-row, and emits no events of its own. A Foldkit Block's `view`, lowercase, is its
+row, and emits no events of its own. A component's `view`, lowercase, is its
 render function and has nothing to do with this.
 
 ### checkpoint
@@ -153,10 +152,11 @@ keeps it, and `reapply` sets it to the aggregate's version (`AGENTS.md`,
    `@alchemy.run/domain/Story`
    (`repos/alchemy/website/src/content/docs/domain/story.mdx`). Pourover's are
    the `*.story.test.ts` files in `packages/onboarding/test`.
-2. **Foldkit.** A `story.test.ts` beside a web app's code that drives a Block's
-   `update` with Messages and does not run its Commands' handlers
-   (`repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md:315`,
-   `:319`).
+2. **Effect UI.** A `<Component>.story.test.ts` beside a web app's code that
+   drives a component's `update` with Messages and checks its Model and the
+   Commands it asks for, without running them
+   (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:49-54`), such as
+   `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`.
 
 ### receipt
 
@@ -316,24 +316,21 @@ path on (`apps/www-app/src/worker.ts:12`). BackofficeGateway, in
    (`apps/backend/src/auth/recording/worker.ts:6`) records its links for the
    test stacks. Lint keeps every recording entry out of the stages (`AGENTS.md`,
    "Backend entrypoint naming").
-2. **Foldkit entry.** A web app's `src/entry.ts`, which builds its program and
-   starts it in the browser (`apps/www-app/src/entry.ts:11-17`). It is not a
-   Worker; the app's Worker is `src/worker.ts`.
-3. **Subscription entry.** One item in a Block's `makeSubscriptions` registry,
-   such as the progress watch the patched Domain Foldkit adapter returns
-   (`AGENTS.md`, "Patched dependencies", the Foldkit adapter hunks).
+2. **Web app entry.** A web app's `src/entry.ts`, which mounts its root
+   component and starts it in the browser (`apps/www-app/src/entry.ts:11-17`).
+   It is not a Worker; the app's Worker is `src/worker.ts`.
+3. **Foldkit Subscription entry.** One item in a Foldkit Block's
+   `makeSubscriptions` registry, the form the patched Domain Foldkit adapter's
+   `watch` returns (`AGENTS.md`, "Patched dependencies", the Foldkit adapter
+   hunks). No app uses it.
 
 ### binding
 
-1. **Cloudflare.** A name in a Worker's environment for a resource or another
-   Worker, such as the web app's `GATEWAY` (`apps/www-app/src/worker.ts:5`). A
-   service binding lets one Worker call another, even one with no public URL, as
-   the auth and Onboarding Workers are. A plain-text binding, such as
-   `ACCOUNT_RESOLUTION`, carries one value.
-2. **Foldkit.** How a parent Block holds a child Block and passes it what it
-   needs, such as `DialogBinding`
-   (`examples/workspace/src/blocks/commandPalette/composition.ts:13` in
-   `repos/foldkit`).
+A name in a Worker's environment for a resource or another Worker, such as the
+web app's `GATEWAY` (`apps/www-app/src/worker.ts:5`). A service binding lets one
+Worker call another, even one with no public URL, as the auth and Onboarding
+Workers are. A plain-text binding, such as `ACCOUNT_RESOLUTION`, carries one
+value.
 
 A `binding.ts` file holds the Alchemy declaration of a Worker, a Durable Object
 or a Website without its runtime code, so a caller can bind it without importing
@@ -342,18 +339,13 @@ or for a Website a function, as `WwwApp` (`apps/www-app/binding.ts:10`).
 
 ### composition
 
-1. **Effect.** A function that wires the layers of one part from parsed values
-   and leaves the adapters it needs for its caller to provide, such as
-   `composeOnboarding` (`apps/backend/src/onboarding/composeOnboarding.ts:10`).
-   `composeAuth` (`apps/infra/src/composeAuth.ts:93-95`) is named a composition
-   too, but it composes the stack's Alchemy resources and takes the Worker
-   entries' layers as arguments; `AGENTS.md` lists it with the Worker entry
-   constructors, the exception to that rule ("Effect endpoint composition").
-2. **Foldkit.** The value through which a Block's init, update and view are
-   written, such as `CommandPaletteComposition`
-   (`examples/workspace/src/blocks/commandPalette/composition.ts:30` in
-   `repos/foldkit`;
-   `repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md:84`).
+A function that wires the layers of one part from parsed values and leaves the
+adapters it needs for its caller to provide, such as `composeOnboarding`
+(`apps/backend/src/onboarding/composeOnboarding.ts:10`). `composeAuth`
+(`apps/infra/src/composeAuth.ts:93-95`) is named a composition too, but it
+composes the stack's Alchemy resources and takes the Worker entries' layers as
+arguments; `AGENTS.md` lists it with the Worker entry constructors, the
+exception to that rule ("Effect endpoint composition").
 
 ### jurisdiction
 
@@ -381,25 +373,47 @@ Local workerd ignores it, and most local fixtures leave it out.
 
 ### canary
 
-A prerelease Foldkit build published from one source commit. Every `www-*` app
-runs the Blocks and Effect Layers canary, `0.170.0-canary.54f8bcd443b4`
-(`pnpm-workspace.yaml:56`), until foldkit#1655 merges (`AGENTS.md`, "Foldkit web
-apps").
+A prerelease Foldkit build published from one source commit. The pins hold the
+Blocks and Effect Layers canary, `0.170.0-canary.54f8bcd443b4`
+(`pnpm-workspace.yaml:61`), though no app imports it (`AGENTS.md`, "Effect UI
+web apps").
 
 ### Block
 
-A Foldkit unit of a web app with its own Model and Messages, and usually a view,
-declared with `Block.make`
-(`examples/workspace/src/blocks/commandPalette/block.ts:11` in `repos/foldkit`).
-A child Block lives in its parent's `blocks/` folder and is held through a
-Foldkit binding.
+1. **Domain.** One declaration of a Domain model in its own kind-suffixed file:
+   a command, event, policy, View, External System, middleware or rejection,
+   such as `Submit.command.ts` (`AGENTS.md`, "Implementation and domain
+   boundaries"). Domain names each block's Durable Object class after it, as
+   `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
+2. **Foldkit.** A Foldkit unit of a web app with its own Model and Messages,
+   declared with `Block.make`
+   (`examples/workspace/src/blocks/commandPalette/block.ts:11` in
+   `repos/foldkit`). The Domain patch's Foldkit adapter is written for it
+   (`AGENTS.md`, "Patched dependencies"); no app uses one.
+
+### component
+
+An Effect UI unit of a web app with its own Model, Messages, events, `update`
+and `view`, declared with `Html.component`, such as the onboarding page
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:25-56`). A parent writes a
+child into its view; a child it writes inside `h.keepAlive` keeps its Model,
+Commands and Subscriptions while it is not shown
+(`repos/effect-ui/LLMS.md:63-110`).
 
 ### Scene
 
-A Foldkit `scene.test.ts` beside a web app's code that drives a Block's rendered
-view and, like a Story, does not run its Commands' handlers
-(`repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md:315`,
-`:319`).
+An Effect UI `<Component>.scene.test.ts` beside a web app's code that drives a
+component's rendered view as a user does and, like a Story, does not run its
+Commands (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:49-54`), such as
+`apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`.
+
+### Play
+
+An Effect UI test that mounts a component tree on `TestHost` and runs its
+Commands, Subscriptions and Router against the Layers the test provides
+(`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:340-348`), such as
+`apps/www-app/src/App.play.test.ts`, which runs the whole app over the real
+onboarding model on `Domain.InMemory`.
 
 ## Pourover's own words
 
@@ -568,9 +582,10 @@ with its data (the last two inferred from source)
 3. **A deploy gate.** A check that must pass before a stage deploys something,
    such as the placement gate
    ([Domain patch, section 7](guides/domain-jurisdiction-patch.md#7-before-a-stage-runs-the-eu-entries)).
-4. **A Subscription gate.** The `when` condition that starts and stops a Foldkit
-   Subscription's stream, such as the onboarding watch's route gate
-   (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52`).
+4. **A Subscription gate.** The condition under which a component writes a
+   Subscription: its stream starts when the Subscription appears and ends when
+   it goes, such as the onboarding watch's route gate
+   (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`).
 
 ### key
 
