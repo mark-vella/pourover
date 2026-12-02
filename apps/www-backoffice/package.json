@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:runtime",
+    "@effect/ui": "catalog:runtime",
     "@foldkit/ui": "catalog:runtime",
     "@pourover/auth": "workspace:*",
     "clsx": "catalog:runtime",
@@ -20,6 +21,8 @@
     "foldkit": "catalog:runtime"
   },
   "devDependencies": {
+    "@effect/ui-devtools": "catalog:development",
+    "@effect/ui-kit": "catalog:development",
     "@effect/vitest": "catalog:development",
     "@foldkit/devtools": "catalog:development",
     "@foldkit/devtools-mcp": "catalog:development",

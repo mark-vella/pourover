@@ -127,6 +127,13 @@ Pourover departs from it, each with its reason, and those overrides bind every
 `.oxfmtrc.json` ignores it so the formatter cannot rewrite the vendored
 template.
 
+The apps are moving from Foldkit to Effect UI, Foldkit's successor, in steps.
+Effect UI is already pinned and vendored ("Vendored Repositories") but nothing
+imports it yet, so every `www-*` app is still the Foldkit app this section
+describes until a later change moves it. Its guide is `EFFECT_UI.md` at the
+repository root, a symlink to `repos/effect-ui/LLMS.md` that the root
+`.oxfmtrc.json` ignores, as it ignores `FOLDKIT.md`.
+
 Each app copies the layout of that commit's workspace example,
 `repos/foldkit/examples/workspace`:
 
@@ -3316,11 +3323,20 @@ same command with the full SHA:
 Foldkit canary names its full SHA as `sourceCommit` in the preview's
 `preview-release.json`.
 
+Effect UI has no release on npm. Its pins are pkg.pr.new snapshots of the
+archived `Effect-TS/ui` at its last commit, and `repos/effect-ui` was added at
+that commit's full SHA:
+`git subtree add --prefix=repos/effect-ui https://github.com/Effect-TS/ui.git 9a74c8278e18ceea2ef0aa153d1b78fb69a8694a --squash`.
+The archive never moves, so the pins, the subtree and their form in the check
+below go together when Pourover moves to the first Effect release that ships
+`effect/ui`.
+
 | Directory           | Upstream                                          | Upstream ref                                                                                                                                     | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                              |
 | ------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repos/alchemy`     | `https://github.com/alchemy-run/alchemy.git`      | `v<version>`                                                                                                                                     | `packages/alchemy` → `alchemy`; `packages/<name>` → `@alchemy.run/<name>` for `acme`, `better-auth`, `cloudflare`, `docker`, `domain`, `drizzle`, `github`, `planetscale` and `sql`; `packages/alchemy-test` → `@alchemy.run/test`                                                                                                                        |
 | `repos/effect`      | `https://github.com/Effect-TS/effect.git`         | `effect@<version>`                                                                                                                               | `packages/effect` → `effect`; `packages/platform/browser` → `@effect/platform-browser`; `packages/platform/node` → `@effect/platform-node`; `packages/platform/node-shared` → the `@effect/platform-node-shared` override; `packages/sql/pg` → `@effect/sql-pg`; `packages/sql/sqlite-do` → `@effect/sql-sqlite-do`; `packages/vitest` → `@effect/vitest` |
 | `repos/drizzle-orm` | `https://github.com/drizzle-team/drizzle-orm.git` | the full SHA of the pin's suffix (`1.0.0-rc.5-ab785fc` → `ab785fcd99710d6d136ffbfd121b7aeb96e4d51d`)                                             | `drizzle-orm` → `drizzle-orm`; `drizzle-kit` → `drizzle-kit`                                                                                                                                                                                                                                                                                              |
+| `repos/effect-ui`   | `https://github.com/Effect-TS/ui.git`             | the full SHA of the snapshot's commit (`@9a74c82` → `9a74c8278e18ceea2ef0aa153d1b78fb69a8694a`)                                                  | `packages/ui` → `@effect/ui`; `packages/ui-kit` → `@effect/ui-kit`; `packages/ui-devtools` → `@effect/ui-devtools`                                                                                                                                                                                                                                        |
 | `repos/foldkit`     | `https://github.com/foldkit/foldkit.git`          | `foldkit@<version>`, or for a canary pin the full SHA of its suffix (`0.170.0-canary.54f8bcd443b4` → `54f8bcd443b4fd18952403a3d02e212abf872d58`) | `packages/foldkit` → `foldkit`; `packages/ui` → `@foldkit/ui`; `packages/oxlint-plugin-foldkit` → `@foldkit/oxlint-plugin`; `packages/vite-plugin-foldkit` → `@foldkit/vite-plugin`; `packages/devtools` → `@foldkit/devtools`; `packages/devtools-mcp` → `@foldkit/devtools-mcp`                                                                         |
 
 `pnpm check` fails when a vendored `package.json` names another package or a
@@ -3332,8 +3348,12 @@ pin with a commit suffix, `-<sha>` or `-canary.<sha>`, such as drizzle's
 `1.0.0-rc.5-ab785fc` or Foldkit's `0.170.0-canary.54f8bcd443b4`, is compared by
 its release version, because the `package.json` at that commit reads
 `1.0.0-rc.5` or `0.170.0`, and the suffix must start the `git-subtree-split`
-trailer of the latest squash commit for that directory. That trailer comes from
-git history, so a shallow clone that ends before that commit fails with
+trailer of the latest squash commit for that directory. A pkg.pr.new snapshot
+pin, `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, such as
+`https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, must name the package it
+pins as `<name>`, its vendored `package.json` must read `0.0.0`, which a
+snapshot publishes, and `<sha>` must start that trailer too. That trailer comes
+from git history, so a shallow clone that ends before that commit fails with
 `SubtreeHistoryMissing`. A failed git command, such as one outside a repository,
 fails with `GitCommandFailed` and git's stderr. Run git in this package only
 through `runGit`, which clears the repository variables listed by

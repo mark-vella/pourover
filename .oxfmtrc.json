@@ -15,6 +15,7 @@
   "ignorePatterns": [
     "repos/**",
     "FOLDKIT.md",
+    "EFFECT_UI.md",
     ".agent/**",
     ".agents/**",
     ".claude/**",

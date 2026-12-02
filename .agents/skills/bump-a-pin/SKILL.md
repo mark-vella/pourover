@@ -26,7 +26,9 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    `docs/guides/domain-jurisdiction-patch.md`.
 
 3. **Pull the vendored source to the same version**, one squash commit per repository. Read "Vendored Repositories"
-   for the ref and for resolving an abbreviated SHA. Check: `pnpm --filter @pourover/vendored-repos test`, after the
+   for the ref and for resolving an abbreviated SHA. A pin is a release version, a commit suffix (`-<sha>` or
+   `-canary.<sha>`), or a pkg.pr.new snapshot URL (`https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, Effect UI's
+   form); the last two name the subtree's commit. Check: `pnpm --filter @pourover/vendored-repos test`, after the
    commit, because it reads the subtree trailers from git history.
 
 4. **Move the toolchain as a set.** When `oxlint`, `oxlint-tsgolint`, `tsrs` or `@effect/tsgo` moves, find the
