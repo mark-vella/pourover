@@ -321,7 +321,7 @@ describe("a reset token in the address", () => {
       shows: "Choose a new password",
       at: "/reset-password",
     },
-    // A 404 keeps its search in the address, as the Foldkit app kept every address it did not redirect.
+    // A 404 keeps its search in the address: the app replaces only an address its landing redirects.
     {
       path: `/reset-password/%zz?token=${marker}`,
       session: "signed out",

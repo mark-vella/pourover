@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// Transitional: holds the Effect UI app to the markup the Foldkit app recorded; the migration's last unit deletes it.
+// Transitional: holds the Effect UI app to the markup recorded before it moved to Effect UI; the migration's last unit deletes it.
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

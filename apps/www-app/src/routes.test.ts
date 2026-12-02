@@ -97,14 +97,14 @@ describe("routes", () => {
     }).toStrictEqual({ redacted: [true], values: ["Rk8sWz4y"] });
   });
 
-  it("reads a plus in a token as a space and an encoded plus as a plus, as the Foldkit routes did, and prints it back", () => {
+  it("reads a plus in a token as a space and an encoded plus as a plus, as the routes before Effect UI did, and prints it back", () => {
     expect({
       token: tokenOf("/reset-password?token=a+b%2Bc"),
       printed: printed("/reset-password?token=a+b%2Bc"),
     }).toStrictEqual({ token: Option.some("a b+c"), printed: "/reset-password?token=a+b%2Bc" });
   });
 
-  it("reads the last value of a repeated key, as the Foldkit routes did, and keeps every value in the address", () => {
+  it("reads the last value of a repeated key, as the routes before Effect UI did, and keeps every value in the address", () => {
     expect({
       tokens: [tokenOf("/reset-password?token=x&token=y"), tokenOf("/reset-password?token=&token=y")],
       stop: carriesStopReminders(routeOf("/login?stop-reminders=a&stop-reminders=b")),
@@ -183,15 +183,15 @@ describe("routes", () => {
   });
 });
 
-// Measured against the Foldkit routes (`route.ts`) on 2026-12-01; each is reported for the owner to accept or refuse.
-describe("addresses the Foldkit routes read differently", () => {
+// Measured against the routes before Effect UI (`route.ts` at `a12a53341a`) on 2026-12-01; each is reported for the owner to accept or refuse.
+describe("addresses the routes before Effect UI read differently", () => {
   const notFound = (path: string) => {
     const route = routeOf(path);
 
     return ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag;
   };
 
-  it("reads any search with broken percent-encoding as a missing page, whatever its key or route, where Foldkit read the route", () => {
+  it("reads any search with broken percent-encoding as a missing page, whatever its key or route, where the routes before Effect UI read the route", () => {
     expect([
       notFound("/reset-password?token=%zz"),
       notFound("/login?stop-reminders=%zz"),
@@ -200,15 +200,15 @@ describe("addresses the Foldkit routes read differently", () => {
     ]).toStrictEqual(["/reset-password", "/login", "/login", "/account"]);
   });
 
-  it("prints an empty token back with its key, where Foldkit printed the page without it", () => {
+  it("prints an empty token back with its key, where the routes before Effect UI printed the page without it", () => {
     expect(printed("/reset-password?token=")).toBe("/reset-password?token=");
   });
 
-  it("reads a doubled leading slash as a missing page, where Foldkit read the route after it", () => {
+  it("reads a doubled leading slash as a missing page, where the routes before Effect UI read the route after it", () => {
     expect(notFound("//login")).toBe("//login");
   });
 
-  it("names a missing page's path decoded and without its trailing slash, where Foldkit named it as written", () => {
+  it("names a missing page's path decoded and without its trailing slash, where the routes before Effect UI named it as written", () => {
     expect([notFound("/%E2%9C%93"), notFound("/a%2Fb"), notFound("/missing/deep/")]).toStrictEqual([
       "/✓",
       "/a/b",
@@ -226,7 +226,7 @@ describe("addresses whose path does not decode", () => {
     expect(Array.map(paths, ApplicationRoute.resolve)).toStrictEqual([Option.none(), Option.none(), Option.none()]);
   });
 
-  it("reads each, once made readable, as a missing page that names its path as written, as Foldkit did", () => {
+  it("reads each, once made readable, as a missing page that names its path as written, as the routes before Effect UI did", () => {
     const named = Array.map(paths, (path) => {
       const route = routeOf(readableHref(path));
 

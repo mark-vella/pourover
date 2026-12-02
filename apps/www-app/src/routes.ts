@@ -13,7 +13,7 @@ import { ResetToken } from "./domain/ResetToken.ts";
 /**
  * Every search field is optional and an array of raw strings, so the Router keeps every address as written: a narrower
  * Schema would drop a value it cannot decode, or a repeated key, and replace the address without it. The helpers below
- * read the last value, as the Foldkit routes did.
+ * read the last value, as the routes before Effect UI did.
  */
 const StopRemindersSearch = { "stop-reminders": Schema.String.pipe(Schema.Array, Schema.optional) };
 
