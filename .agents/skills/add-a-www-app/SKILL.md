@@ -19,12 +19,16 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
 2. **Make the workspace.** `apps/www-<name>/` with `package.json` named `@pourover/www-<name>`, `tsconfig.json`,
    `tsconfig.app.json`, `tsconfig.node.json`, `vite.config.ts`, `vitest.config.ts`, `index.html` and an `AGENTS.md`
    that points at `EFFECT_UI.md` and `apps/www-backoffice/AGENTS.md`'s departures. Give `DevToolsVite.plugin` in
-   `vite.config.ts` a port no other app takes. Check: `pnpm install`, then
-   `pnpm --filter @pourover/vitest-config test`, which fails when its Vitest config does not load `failEmptyRun`.
+   `vite.config.ts` a port no other app takes. Take buttons, inputs and form fields from `@pourover/ui-www`, as both
+   apps do. Check: `pnpm install`, then `pnpm --filter @pourover/vitest-config test`, which fails when its Vitest
+   config does not load `failEmptyRun`, `workerShare` and `errorEquality`.
 
 3. **Register it at the root.** A reference in `tsconfig.json`, an entry in `knip.jsonc`, and the package in the
    `workspaces` map of `dependency-direction` in `.oxlintrc.json`. Read the `dependency-direction` bullet in "Linting
-   and formatting". Check: `pnpm typecheck`, `pnpm knip` and `pnpm lint`.
+   and formatting". Its solution `tsconfig.json`, with `files: []`, takes no `plugins`, so name it in
+   `PLUGIN_TSCONFIGS` in `tools/oxlint/test/rule-proof.test.ts`, and add its `.oxlintrc.json` to `WORKSPACE.configs`
+   in `tools/oxlint/test/pourover/module-state-lint.test.ts`, which names every config by hand. Check:
+   `pnpm typecheck`, `pnpm knip`, `pnpm lint` and `pnpm --filter @pourover/oxlint-plugins test`.
 
 4. **Fence the browser code.** `apps/www-<name>/.oxlintrc.json` extends the root config, with an `allowed-packages`
    list for `src/**` but `src/worker.ts` that names Effect UI's browser modules one by one, and one for its tests
@@ -34,7 +38,11 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
 5. **Declare its Website beside it.** `apps/www-<name>/binding.ts` and `src/worker.ts`, which hands `/api` to its
    gateway. Copy `apps/www-app/binding.ts` for a public app, and `apps/www-backoffice/binding.ts` only for an app
    behind Cloudflare Access, because that one requires an Access application. Read the `binding.ts` and
-   `compatibility` bullets under "Effect UI web apps". Check: `pnpm typecheck`.
+   `compatibility` bullets under "Effect UI web apps". Give it `public/_headers` with the same three headers and the
+   one-line policy as `apps/www-app/public/_headers`; read the "Each `www-*` app sends" bullet under "Effect UI web
+   apps". `apps/infra/test/local/security-headers.test.ts` imports each app's Website by name, so add a case for the
+   new one there. Check: `pnpm typecheck`, then
+   `pnpm --filter @pourover/infra exec vitest run test/local/security-headers.test.ts`, run alone.
 
 6. **Compose it in the stack.** Add the workspace to `apps/infra/package.json` and its `tsconfig.node.json` to the
    `references` of `apps/infra/tsconfig.json`, as `www-backoffice`'s is. Declare the Website where its gateway is
@@ -59,8 +67,9 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
    `pnpm --filter @pourover/infra exec vitest run test/build/built-websites.test.ts test/build/stack-coverage.test.ts`.
 
 9. **Test it beside the code.** `<Component>.story.test.ts` and `.scene.test.ts`, and `.play.test.ts` for components
-   working together, as `EFFECT_UI.md` keeps them. Check:
-   `pnpm --filter @pourover/www-<name> test`.
+   working together, as `EFFECT_UI.md` keeps them. Give the app's `src/` an area in `tools/proof/src/ProofPlan.ts`,
+   as `apps/www-backoffice/src/` has under `backoffice`; a test file no area owns fails the plan check. Read "The proof
+   plan". Check: `pnpm --filter @pourover/www-<name> test` and `pnpm proof plan check`.
 
 10. **Show its screens.** Its pull request shows each screen at 390 and 1440 px. Read "Pull requests" and
     `docs/guides/pr-media.md` section 3. Check: `pnpm pr-media --pr <number> --sha <sha> --dry-run <files>` prints
