@@ -2930,15 +2930,16 @@ decisions shape the next changes:
   `evolve` takes effect from the next event on both sides.
   `pourover-domain-hosting/no-host-options` rejects any option on
   `Onboarding.layer`, `lazy` included, and `single-host` lets only
-  `composeOnboarding.ts` host the model outside tests (`.oxlintrc.json:89-97`);
-  `ClientProgress.test.ts` pins `version` absent and `events` empty. Let nothing
-  read it: a downstream view or projection would copy its state into its own
-  input log, so the same test fails when any consumer lists it in `from`. And
-  treat a failing fold as a held queue: the aggregate's outbox is one ordered
-  queue, the View's row is staged before every policy's row, and a failing row
-  holds every later one, so a View `evolve` that throws holds that client's
-  `AccountWrite`, `Reminders` and `CaseErasure` deliveries. Only a restore
-  before `reapply` runs can make the View diverge, and `seedView` ends it.
+  `composeOnboarding.ts` host the model outside tests
+  (`.oxlintrc.json:108-116`); `ClientProgress.test.ts` pins `version` absent and
+  `events` empty. Let nothing read it: a downstream view or projection would
+  copy its state into its own input log, so the same test fails when any
+  consumer lists it in `from`. And treat a failing fold as a held queue: the
+  aggregate's outbox is one ordered queue, the View's row is staged before every
+  policy's row, and a failing row holds every later one, so a View `evolve` that
+  throws holds that client's `AccountWrite`, `Reminders` and `CaseErasure`
+  deliveries. Only a restore before `reapply` runs can make the View diverge,
+  and `seedView` ends it.
   `tools/vendored-repos/test/domain-erasure-patch.test.ts` fails when upstream
   changes that delivery order.
 
