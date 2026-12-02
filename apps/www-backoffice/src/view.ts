@@ -345,7 +345,7 @@ const content = (session: Session, h: ApplicationViewBuilder): Html =>
     SignedIn: (signedIn) => signedInView(signedIn, h),
   });
 
-const title = (session: Session): string =>
+export const title = (session: Session): string =>
   Session.match(session, {
     Loading: () => "Backoffice",
     SignedOut: () => "Sign in · Backoffice",

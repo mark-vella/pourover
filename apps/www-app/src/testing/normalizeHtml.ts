@@ -14,13 +14,49 @@ import * as String from "effect/String";
  */
 const frameworkAttributes: ReadonlyArray<string> = [];
 
-/**
- * Form-control attributes whose live value is a DOM property. A renderer may write either the attribute or the
- * property, and the browser shows the property, so the attribute is dropped and the property is printed in its place.
- */
-const liveStateAttributes: ReadonlyArray<string> = ["value", "checked", "selected", "disabled"];
-
 const VOID_ELEMENTS: ReadonlyArray<string> = ["area", "br", "col", "embed", "hr", "img", "input", "source", "wbr"];
+
+/** Elements a space between two of them renders between, so whitespace between two of them is kept as one space. */
+const INLINE_ELEMENTS: ReadonlyArray<string> = [
+  "a",
+  "abbr",
+  "b",
+  "bdi",
+  "bdo",
+  "br",
+  "button",
+  "cite",
+  "code",
+  "data",
+  "dfn",
+  "em",
+  "i",
+  "img",
+  "input",
+  "kbd",
+  "label",
+  "mark",
+  "meter",
+  "output",
+  "progress",
+  "q",
+  "s",
+  "samp",
+  "select",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "textarea",
+  "time",
+  "u",
+  "var",
+  "wbr",
+];
+
+/** Elements whose text renders as written, so it is printed without collapsing its whitespace. */
+const PREFORMATTED_ELEMENTS: ReadonlyArray<string> = ["pre", "textarea"];
 
 const INDENT = "  ";
 
@@ -41,6 +77,27 @@ const classValue = (value: string): string =>
   );
 
 type Attribute = readonly [name: string, value: string];
+
+/**
+ * The attributes of a form control whose live value is a DOM property. A renderer may write either the attribute or
+ * the property, and the browser shows the property, so on these elements the attribute is dropped and `liveState`
+ * prints the property in its place. Every other element keeps them as written.
+ */
+const liveStateAttributes = (element: Element): ReadonlyArray<string> => {
+  if (element instanceof HTMLInputElement) {
+    return ["value", "checked", "disabled"];
+  }
+
+  if (element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+    return ["value", "disabled"];
+  }
+
+  if (element instanceof HTMLOptionElement) {
+    return ["value", "selected", "disabled"];
+  }
+
+  return element instanceof HTMLButtonElement ? ["disabled"] : [];
+};
 
 const isCheckable = (element: Element): boolean =>
   element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio");
@@ -84,11 +141,11 @@ const liveState = (element: Element): ReadonlyArray<Attribute> => {
 };
 
 const attributesOf = (element: Element): ReadonlyArray<Attribute> => {
+  const live = liveStateAttributes(element);
+
   const written = Function.pipe(
     Array.fromIterable(element.attributes),
-    Array.filter(
-      ({ name }) => !Array.contains(frameworkAttributes, name) && !Array.contains(liveStateAttributes, name),
-    ),
+    Array.filter(({ name }) => !Array.contains(frameworkAttributes, name) && !Array.contains(live, name)),
     Array.map(({ name, value }): Attribute => [name, name === "class" ? classValue(value) : collapseWhitespace(value)]),
     Array.filter(([name, value]) => name !== "class" || String.isNonEmpty(value)),
   );
@@ -127,23 +184,36 @@ const childrenOf = (element: Element): ReadonlyArray<Element | string> =>
     );
   });
 
-const lines = (element: Element, depth: number): ReadonlyArray<string> => {
+const isInline = (child: Option.Option<Element | string>): boolean =>
+  Option.exists(
+    child,
+    (node) => !Predicate.isString(node) && Array.contains(INLINE_ELEMENTS, String.toLowerCase(node.tagName)),
+  );
+
+const lines = (element: Element, depth: number, isPreformatted: boolean): ReadonlyArray<string> => {
   const indent = String.repeat(depth)(INDENT);
   const tag = String.toLowerCase(element.tagName);
   const open = `${indent}${openTag(element)}`;
+  const keepsWhitespace = isPreformatted || Array.contains(PREFORMATTED_ELEMENTS, tag);
 
   if (Array.contains(VOID_ELEMENTS, tag)) {
     return [open];
   }
 
-  const inner = Array.flatMap(childrenOf(element), (child): ReadonlyArray<string> => {
+  const children = childrenOf(element);
+
+  const inner = Array.flatMap(children, (child, index): ReadonlyArray<string> => {
     if (!Predicate.isString(child)) {
-      return lines(child, depth + 1);
+      return lines(child, depth + 1, keepsWhitespace);
     }
 
-    const text = collapseWhitespace(child);
+    const text = keepsWhitespace ? child : collapseWhitespace(child);
 
-    return text === " " || String.isEmpty(text) ? [] : [`${indent}${INDENT}"${escapeAttribute(text)}"`];
+    const isBetweenInline = isInline(Array.get(children, index - 1)) && isInline(Array.get(children, index + 1));
+
+    const isDropped = !keepsWhitespace && (String.isEmpty(text) || (text === " " && !isBetweenInline));
+
+    return isDropped ? [] : [`${indent}${INDENT}"${escapeAttribute(text)}"`];
   });
 
   return Array.isReadonlyArrayEmpty(inner)
@@ -154,7 +224,13 @@ const lines = (element: Element, depth: number): ReadonlyArray<string> => {
 /**
  * Prints an element and its subtree one node per line, so that two renderers of the same view agree and a diff names
  * the node that differs. Attributes are sorted, class tokens sorted and deduplicated, whitespace runs collapsed, text
- * escaped, text quoted with its spaces, whitespace-only text and comments dropped, and form controls printed with their live state. Kept: every
- * element, attribute, class and text a user, a stylesheet, a test locator or assistive technology can observe.
+ * escaped, text quoted with its spaces, comments dropped, and form controls printed with their live state. Whitespace-only
+ * text is dropped unless it sits between two inline elements, where it prints as one space; text inside `pre` and
+ * `textarea` prints as written. Kept: every element, attribute, class and text a user, a stylesheet, a test locator or
+ * assistive technology can observe.
  */
-export const normalizeHtml = (element: Element): string => `${Array.join(lines(element, 0), "\n")}\n`;
+export const normalizeHtml = (element: Element): string => `${Array.join(lines(element, 0, false), "\n")}\n`;
+
+/** The document's title on the first line, as the browser tab and a screen reader show it, then the normalized body. */
+export const normalizeDocument = (title: string, body: Element): string =>
+  `<title>${escapeText(title)}</title>\n${normalizeHtml(body)}`;

@@ -1,7 +1,10 @@
+/// <reference types="vite/client" />
 // Transitional: records the Foldkit views' markup so the Effect UI port can be compared with it; the migration's last unit deletes it.
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Invalid, Valid } from "foldkit/fieldValidation";
 import { given, scene, tap } from "foldkit/scene";
@@ -17,7 +20,8 @@ import { patch } from "../node_modules/foldkit/dist/vdom.js";
 import { ApplicationBlock, layer } from "./index.ts";
 import { initEmployeeForm, initLogin } from "./init.ts";
 import { Creation, type EmployeeForm, type Login, LoginRequest, type Model, Session } from "./model.ts";
-import { normalizeHtml } from "./testing/normalizeHtml.ts";
+import { normalizeDocument } from "./testing/normalizeHtml.ts";
+import { title } from "./view.ts";
 
 const subject = { block: ApplicationBlock, layer };
 
@@ -105,7 +109,7 @@ const appRoot = Effect.acquireRelease(
   (container) => Effect.sync(() => container.remove()),
 );
 
-/** Renders the view of `model` through Foldkit's DOM renderer and prints the normalized markup of the app root. */
+/** Renders the view of `model` through Foldkit's DOM renderer and prints its title and the normalized markup of the app root. */
 const renderedMarkup = Effect.fnUntraced(function* (state: Effect.Effect<Model, Schema.SchemaError>) {
   const model = yield* state;
   const container = yield* appRoot;
@@ -118,7 +122,9 @@ const renderedMarkup = Effect.fnUntraced(function* (state: Effect.Effect<Model, 
       const placeholder = document.createElement("div");
       container.append(placeholder);
       patch(placeholder, html);
-      markup = Option.fromNullishOr(container.firstElementChild).pipe(Option.map(normalizeHtml));
+      markup = Option.fromNullishOr(container.firstElementChild).pipe(
+        Option.map((body) => normalizeDocument(title(model.session), body)),
+      );
     }),
   );
 
@@ -133,4 +139,15 @@ describe("golden markup", () => {
       yield* Effect.promise(() => expect(markup).toMatchFileSnapshot(`./testing/golden/${name}.html`));
     }),
   );
+
+  it("records no file for a state it no longer renders", () => {
+    const recorded = Array.sort(Record.keys(import.meta.glob("./testing/golden/*.html")), Order.String);
+
+    const rendered = Array.sort(
+      Array.map(states, ([name]) => `./testing/golden/${name}.html`),
+      Order.String,
+    );
+
+    expect(recorded).toEqual(rendered);
+  });
 });

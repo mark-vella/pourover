@@ -1,7 +1,11 @@
+/// <reference types="vite/client" />
 // Transitional: records the Foldkit views' markup so the Effect UI port can be compared with it; the migration's last unit deletes it.
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Record from "effect/Record";
 import { Invalid, NotValidated, Valid, Validating } from "foldkit/fieldValidation";
 import { given, scene, tap } from "foldkit/scene";
 import { describe, expect } from "vitest";
@@ -44,7 +48,8 @@ import { redactResetToken } from "./domain/ResetToken.ts";
 import { ApplicationBlock, layer } from "./index.ts";
 import type { Model } from "./model.ts";
 import { ApplicationRoute, type LoggedInRoute, type LoggedOutRoute } from "./route.ts";
-import { normalizeHtml } from "./testing/normalizeHtml.ts";
+import { normalizeDocument } from "./testing/normalizeHtml.ts";
+import { title } from "./view.ts";
 
 type ApplicationModel = typeof Model.Type;
 
@@ -342,6 +347,10 @@ const states: ReadonlyArray<readonly [name: string, model: ApplicationModel]> = 
 
   // Account: confirm it's you
   ["account-confirm-you", reauthenticating(Reauthentication.Asked())],
+  [
+    "account-confirm-you-typed",
+    reauthenticating(Reauthentication.Asked(), SignInLink.NotSent(), { password: redactPassword("correct horse") }),
+  ],
   ["account-took-too-long", reauthenticating(Reauthentication.TookTooLong())],
   [
     "account-checking-password",
@@ -385,7 +394,7 @@ const appRoot = Effect.acquireRelease(
   (container) => Effect.sync(() => container.remove()),
 );
 
-/** Renders the view of `model` through Foldkit's DOM renderer and prints the normalized markup of the app root. */
+/** Renders the view of `model` through Foldkit's DOM renderer and prints its title and the normalized markup of the app root. */
 const renderedMarkup = Effect.fnUntraced(function* (model: ApplicationModel) {
   const container = yield* appRoot;
   let markup = Option.none<string>();
@@ -397,7 +406,9 @@ const renderedMarkup = Effect.fnUntraced(function* (model: ApplicationModel) {
       const placeholder = document.createElement("div");
       container.append(placeholder);
       patch(placeholder, html);
-      markup = Option.fromNullishOr(container.firstElementChild).pipe(Option.map(normalizeHtml));
+      markup = Option.fromNullishOr(container.firstElementChild).pipe(
+        Option.map((body) => normalizeDocument(title(model), body)),
+      );
     }),
   );
 
@@ -412,4 +423,15 @@ describe("golden markup", () => {
       yield* Effect.promise(() => expect(markup).toMatchFileSnapshot(`./testing/golden/${name}.html`));
     }),
   );
+
+  it("records no file for a state it no longer renders", () => {
+    const recorded = Array.sort(Record.keys(import.meta.glob("./testing/golden/*.html")), Order.String);
+
+    const rendered = Array.sort(
+      Array.map(states, ([name]) => `./testing/golden/${name}.html`),
+      Order.String,
+    );
+
+    expect(recorded).toEqual(rendered);
+  });
 });
