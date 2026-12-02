@@ -151,8 +151,17 @@ describe("addresses the Foldkit routes read differently", () => {
     return ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag;
   };
 
-  it("reads a search with broken percent-encoding as a missing page, where Foldkit read the token as written", () => {
-    expect(notFound("/reset-password?token=%zz")).toBe("/reset-password");
+  it("reads any search with broken percent-encoding as a missing page, whatever its key or route, where Foldkit read the route", () => {
+    expect([
+      notFound("/reset-password?token=%zz"),
+      notFound("/login?stop-reminders=%zz"),
+      notFound("/login?%zz=1"),
+      notFound("/account?error=%zz"),
+    ]).toStrictEqual(["/reset-password", "/login", "/login", "/account"]);
+  });
+
+  it("prints an empty token back with its key, where Foldkit printed the page without it", () => {
+    expect(printed("/reset-password?token=")).toBe("/reset-password?token=");
   });
 
   it("reads a doubled leading slash as a missing page, where Foldkit read the route after it", () => {
@@ -165,5 +174,21 @@ describe("addresses the Foldkit routes read differently", () => {
       "/a/b",
       "/missing/deep",
     ]);
+  });
+});
+
+// A requirement for the root switch, not a behaviour to keep: the Router dies at start-up on an address its routes
+// cannot read, and its message holds the whole address, a reset token included.
+describe("addresses the routes cannot read", () => {
+  it("reads no route from a path with a broken percent escape: the switch must show the 404 and keep the token out of any error", () => {
+    const paths = ["/%zz", "/login/%zz", "/reset-password/%zz?token=Rk8sWz4y"];
+
+    expect({
+      parsed: Array.map(paths, ApplicationRoute.parse),
+      resolved: Array.map(paths, ApplicationRoute.resolve),
+    }).toStrictEqual({
+      parsed: [Option.none(), Option.none(), Option.none()],
+      resolved: [Option.none(), Option.none(), Option.none()],
+    });
   });
 });
