@@ -32,7 +32,7 @@ export type DeleteTarget = {
  * checked on each key it acts on:
  * - `name`: the key is Alchemy's generated name, read back by the name parser. A Worker's delete acts instead on the
  *   script its `versionOf` or `previewOf` names, or in the dispatch namespace its `namespace` names
- *   (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5589-5672`): each script must parse back too, and a row
+ *   (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5605-5688`): each script must parse back too, and a row
  *   naming a dispatch namespace, which no stack of ours deploys, is refused.
  * - `id`: the key is an id, so the row's own name must parse, and the object the account lists under that id must carry
  *   a name that parses; an id the account does not list deletes nothing in that account. The account's list leaves some

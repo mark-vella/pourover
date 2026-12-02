@@ -1,7 +1,7 @@
 # Domain patch
 
-Pourover runs `@alchemy.run/domain@2.0.0-beta.86` with one pnpm patch,
-`patches/@alchemy.run__domain@2.0.0-beta.86.patch`. It carries five independent
+Pourover runs `@alchemy.run/domain@2.0.0-beta.87` with one pnpm patch,
+`patches/@alchemy.run__domain@2.0.0-beta.87.patch`. It carries five independent
 changes: the Domain queue repair (`AGENTS.md`, "Patched dependencies"), the
 Domain erasure service with its View erasure, the backfill registration fix, the
 read validation of `events` reads and the Domain Foldkit adapter on the pinned
@@ -27,10 +27,11 @@ the option. Section 7 gives the gates before a stage runs that release.
 
 The beta.84 patch backported alchemy-run/alchemy#2601, merge commit
 `5959edd308c9d2320e25d72dad1d0e136e68c5c5`. beta.85 contains it, and beta.86
-keeps it in the moved adapter. Each part of the backport, against the vendored
-beta.86 source (`repos/alchemy`, tag `v2.0.0-beta.86`):
+keeps it in the moved adapter. beta.87 leaves every file below as beta.86 had
+it. Each part of the backport, against the vendored beta.87 source
+(`repos/alchemy`, tag `v2.0.0-beta.87`):
 
-| Backported part                                                                      | beta.86                                                                                                                                 |
+| Backported part                                                                      | beta.87                                                                                                                                 |
 | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `layerDurableObjects({ jurisdiction? })` and `DurableObjectsOptions`                 | Upstream, `packages/domain/src/Cloudflare/index.ts:505-544` and `:597`. It adds `locationHint` and `backfillTimeout` options.           |
 | Every declaration restricts its namespace before any store uses it                   | Upstream, `placed` at `packages/domain/src/Cloudflare/index.ts:108-114`, applied to every declared namespace in `declare` (`:272-280`). |
@@ -59,16 +60,17 @@ smallest hunk that routes `fromBinding` through the same fallback.
 
 | Item                                                  | Value                                                                                  |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| beta.86 patch (all five changes), SHA-256             | `45136cf211f1cb16fffa22ae4e0fb46fc2235b7b7bbbc921461d8c95e8fa291d`                     |
-| Published `src/DurableObjects.ts`, beta.86            | `60ef0d6b…7f37`, byte-equal to `repos/alchemy/packages/domain/src/DurableObjects.ts`   |
-| Published `lib/DurableObjects.js`, beta.86            | `a898ec1e…a17b`                                                                        |
-| Published `lib/DurableObjects.d.ts`, beta.86          | `5724073a…275a`                                                                        |
-| Published `src/Cloudflare/index.ts`, beta.86          | `a5a8c399…638e`, byte-equal to `repos/alchemy/packages/domain/src/Cloudflare/index.ts` |
-| Published `lib/Cloudflare/index.js`, beta.86          | `332bbfda…70ab`                                                                        |
-| Published `lib/Cloudflare/index.d.ts`, beta.86        | `4638be78…1411`                                                                        |
-| Published `src/Api.ts`, beta.86                       | `e2b19281…c7e5`, byte-equal to `repos/alchemy/packages/domain/src/Api.ts`              |
-| Published `src/Watch.ts`, beta.86                     | `27253b77…e1be`, byte-equal to `repos/alchemy/packages/domain/src/Watch.ts`            |
-| Published `src/Foldkit.ts`, beta.86                   | `90a61e19…0104`, byte-equal to `repos/alchemy/packages/domain/src/Foldkit.ts`          |
+| beta.87 patch (all five changes), SHA-256             | `c18af8368788b1d04cee313ff1984e0ae74ca4ac296dce2427e950a01c4832b2`                     |
+| Published `src/DurableObjects.ts`, beta.87            | `60ef0d6b…7f37`, byte-equal to `repos/alchemy/packages/domain/src/DurableObjects.ts`   |
+| Published `lib/DurableObjects.js`, beta.87            | `a898ec1e…a17b`                                                                        |
+| Published `lib/DurableObjects.d.ts`, beta.87          | `5724073a…275a`                                                                        |
+| Published `src/Cloudflare/index.ts`, beta.87          | `a5a8c399…638e`, byte-equal to `repos/alchemy/packages/domain/src/Cloudflare/index.ts` |
+| Published `lib/Cloudflare/index.js`, beta.87          | `332bbfda…70ab`                                                                        |
+| Published `lib/Cloudflare/index.d.ts`, beta.87        | `4638be78…1411`                                                                        |
+| Published `src/Api.ts`, beta.87                       | `e2b19281…c7e5`, byte-equal to `repos/alchemy/packages/domain/src/Api.ts`              |
+| Published `src/Watch.ts`, beta.87                     | `f6f4a1af…3bf7`, byte-equal to `repos/alchemy/packages/domain/src/Watch.ts`            |
+| Published `src/Foldkit.ts`, beta.87                   | `90a61e19…0104`, byte-equal to `repos/alchemy/packages/domain/src/Foldkit.ts`          |
+| beta.86 patch, retired                                | `45136cf211f1cb16fffa22ae4e0fb46fc2235b7b7bbbc921461d8c95e8fa291d`                     |
 | beta.85 Cloudflare patch, retired                     | `82b78b15b75362f7503b568382d87f16aeb6eace85ba1d3bfb4a44705061860f`                     |
 | beta.85 Cloudflare patch before backfill unlisting    | `eaa0091bbea3baeafcc1522169154dcbee8a1db4bbfd21c1e93c6177ca6c5d0c`                     |
 | beta.84 base patch (queue repair only)                | `c1dcab99adfdbbd6b4607ca72143e046a6c8cfd928da86d4901dbd23c6ac356e`                     |
@@ -94,18 +96,26 @@ green (measured on 2026-11-12).
 
 The hunks are written by hand in `src` only. The `lib` files are tsrs's emit of
 the patched `src`, not hand edits. Compiling the unpatched beta.86 `src` the
-same way reproduces the published `lib` JavaScript and declarations of all five
+same way reproduced the published `lib` JavaScript and declarations of all five
 modules byte for byte, apart from the trailing `sourceMappingURL` line the emit
 lacks (measured on 2026-11-12 with tsrs `0.20.1-ts7.1.0-beta`; upstream built
-beta.86 with `0.21.0-ts7.1.0-beta`). To regenerate the patch:
+beta.86 with `0.21.0-ts7.1.0-beta`). The unpatched beta.87 `src` does too
+(measured on 2026-12-01 with tsrs `7.1.0-beta.tsrs2`; upstream's catalog pins
+`0.21.0-ts7.1.0-beta`). beta.87 changed only `Watch.ts` of the five, so the
+beta.87 patch is the beta.86 one with its `Watch.ts` hunks five lines lower, and
+every other patched file, `lib` included, is byte-equal to its beta.86 form
+(measured). To regenerate the patch:
 
-1. Run `pnpm patch @alchemy.run/domain@2.0.0-beta.86 --edit-dir <dir>`. The edit
+1. Run `pnpm patch @alchemy.run/domain@2.0.0-beta.87 --edit-dir <dir>`. The edit
    directory starts from the current patch. Edit the module in `<dir>/src` that
    holds the hunk: `DurableObjects.ts`, `Api.ts`, `Watch.ts`, `Foldkit.ts`, or
-   `Cloudflare/index.ts` for the re-export.
+   `Cloudflare/index.ts` for the re-export. After a version bump, drop the old
+   `patchedDependencies` entry first, so the edit directory starts from the
+   published package, and apply the old patch's `src` hunks to it with
+   `patch -p1`.
 2. Copy `<dir>/src` to a scratch `<build>/pkg/src`. Link
    `<build>/pkg/node_modules` to the installed package's sibling `node_modules`
-   (`node_modules/.pnpm/@alchemy.run+domain@2.0.0-beta.86_…/node_modules`, which
+   (`node_modules/.pnpm/@alchemy.run+domain@2.0.0-beta.87_…/node_modules`, which
    holds `@alchemy.run/cloudflare` and `foldkit` as its resolved optional
    peers), and `<build>/node_modules` to `node_modules/.pnpm/node_modules`, so
    imports and `@cloudflare/workers-types` resolve as they do in place.
@@ -115,8 +125,11 @@ beta.86 with `0.21.0-ts7.1.0-beta`). To regenerate the patch:
    `ESNext`, `lib` `["DOM", "DOM.Iterable", "ES2023"]`, `jsx` `react-jsx`,
    `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`,
    `verbatimModuleSyntax`, `strict`, `skipLibCheck`, `declaration` and
-   `types: []`. It must report no error. It reported none on beta.86, with or
-   without the patch.
+   `types: []`. It must report no error on the patched `src`. It reported none
+   on beta.86, with or without the patch. On beta.87 the patched `src` reports
+   none, and the unpatched one reports four TS2769 errors in `Foldkit.ts`,
+   against the pinned Foldkit canary, which the adapter hunks remove (measured
+   on 2026-12-01); the emit still matches the published `lib`.
 4. Copy the emitted JavaScript of each edited module, and its declarations when
    they differ from the published ones, to `<dir>/lib/`, appending each
    published file's trailing `sourceMappingURL` line, with no newline after it,
@@ -202,7 +215,7 @@ Layer test compares the `eu` Layer with it
 
 ## 5. Erasure, registration, read-validation and adapter hunks
 
-The erasure hunks are Pourover's own, not a backport. Upstream beta.86 has no
+The erasure hunks are Pourover's own, not a backport. Upstream beta.87 has no
 way to delete a Domain object's stored history. They patch `DurableObjects` in
 the forms of section 2, and `Cloudflare/index` re-exports them. A bare line
 number below is in the patched `@alchemy.run/domain/src/DurableObjects.ts` when
@@ -312,7 +325,7 @@ the file named closest before it.
   on any host `makePlatform` serves (inferred; only the Cloudflare host is
   tested).
 
-The registration hunk is Pourover's own too. Upstream beta.86's `send` and
+The registration hunk is Pourover's own too. Upstream beta.87's `send` and
 scheduled-job callback list an aggregate instance in its model's directory
 before they decide (`ensureRegistered` at
 `repos/alchemy/packages/domain/src/DurableObjects.ts:857` and `:885`), so a
@@ -502,19 +515,21 @@ applied and on an untouched key, an emitting View refused, the unlisting of the
 View's directory row in the named state only, `seenThrough` counting the View's
 checkpoint, and `seedView` after an advance, whose next write reaches the View.
 It passed 21 of 21 on beta.86 with this patch, the four View cases included, run
-alone (measured on 2026-11-12). On beta.85, `case-erasure-ledger.test.ts` showed
-a watch across the gap and passed 17 of 17, and `account-deletion.test.ts`
-showed a deleted account held only by `CaseErasureLedger`,
-`Onboarding.CaseErasurePolicy` and `Onboarding.RemindersPolicy` (measured on
-2026-11-11). On beta.86, `case-erasure-ledger.test.ts` passes 18 of 18, with a
-View watch across a restore and `reapply`, and `account-deletion.test.ts` 4 of
-4, where the user id is held by `CaseErasureLedger`,
-`Onboarding.CaseErasurePolicy`, `Onboarding.ClientProgressView` and
-`Onboarding.RemindersPolicy` and by neither directory class (measured on
-2026-11-12 and 2026-11-13, each file alone). Since 2026-11-22 the workerd ledger
-file keeps 4 of those 18 cases, and
+alone (measured on 2026-11-12), and 21 of 21 again on beta.87 with the
+re-created patch, run alone (measured on 2026-12-01). On beta.85,
+`case-erasure-ledger.test.ts` showed a watch across the gap and passed 17 of 17,
+and `account-deletion.test.ts` showed a deleted account held only by
+`CaseErasureLedger`, `Onboarding.CaseErasurePolicy` and
+`Onboarding.RemindersPolicy` (measured on 2026-11-11). On beta.86,
+`case-erasure-ledger.test.ts` passes 18 of 18, with a View watch across a
+restore and `reapply`, and `account-deletion.test.ts` 4 of 4, where the user id
+is held by `CaseErasureLedger`, `Onboarding.CaseErasurePolicy`,
+`Onboarding.ClientProgressView` and `Onboarding.RemindersPolicy` and by neither
+directory class (measured on 2026-11-12 and 2026-11-13, each file alone). Since
+2026-11-22 the workerd ledger file keeps 4 of those 18 cases, and
 `apps/backend/test/onboarding/case-erasure-ledger.test.ts` runs the other 14
-through the same patched calls on the in-process host. Local workerd does not
+through the same patched calls on the in-process host. On beta.87 the workerd
+file passes 4 of 4 alone (measured on 2026-12-01). Local workerd does not
 enforce the 128-key limit or jurisdictions, and no test runs an erase against a
 live drain or alarm pass. The unlisting has a window it cannot close: a
 directory leaf splits by copying a page of rows to its children and then
@@ -535,12 +550,16 @@ patched View handler checks the decoded snapshot state before it streams, and
 the Stream handler the latest entry (`@alchemy.run/domain/src/Api.ts:662`,
 `:727-735`). On the WebSocket, `markCaughtUp` takes the key's current state and
 puts it first in the history push as a judged item that sends nothing
-(`@alchemy.run/domain/src/Watch.ts:131-150`), and `viewPush` and `streamPush`
-pass it (`:194`, `:241`). So a refused reader receives no history and no
-`CaughtUp`. A `validate` that allows past entries but refuses the current state
-now refuses the read at once, as `list` already did; `ClientProgress`'s rule
-depends only on the key. `packages/onboarding/test/ClientProgress.test.ts`
-refuses a foreign `events` and `list` and an anonymous `events` over RPC, and
+(`@alchemy.run/domain/src/Watch.ts:136-155`), and `viewPush` and `streamPush`
+pass it (`:199`, `:246`). So a refused reader receives no history and no
+`CaughtUp`. Since beta.87, `Domain.InMemory` serves a live read's WebSocket too,
+through upstream's `serveSocket` (`Watch.ts:263-310`), which pushes with the
+same `viewPush` and `streamPush`, so the judged item reaches that socket as well
+(alchemy-run/alchemy#3294; traced from source, not tested). A `validate` that
+allows past entries but refuses the current state now refuses the read at once,
+as `list` already did; `ClientProgress`'s rule depends only on the key.
+`packages/onboarding/test/ClientProgress.test.ts` refuses a foreign `events` and
+`list` and an anonymous `events` over RPC, and
 `apps/infra/test/local/case-erasure-ledger.test.ts` a foreign and an anonymous
 live `events` over the real gateway. Stream live `events` is untested; no
 Pourover model has a Stream.
@@ -574,7 +593,7 @@ Each part retires on its own evidence. A source sentinel only starts a review.
   when the vendored queue stops returning from a busy lease or stops deleting
   the lease blindly. It reads only the `queue` function, from
   `const queue = <Row>(` to the next section rule, because the projection drain
-  has its own busy return. Both still hold at beta.86
+  has its own busy return. Both still hold at beta.87
   (`repos/alchemy/packages/domain/src/DurableObjects.ts:352` and `:359`). It
   names the regression files. Remove only the queue hunks, and only after every
   queue case passes without them.
@@ -586,7 +605,7 @@ Each part retires on its own evidence. A source sentinel only starts a review.
   `advanceVersion`, `seenThrough`, `lastEventThrough`, `unlist` or `unregister`
   at a word start, in any case, plus `seed` in the host and `seedView` in the
   contract, whose `Platform.ts` already says `seed` for a Story's history
-  (`domain-erasure-patch.test.ts:75-97`). None matches at beta.86. A second case
+  (`domain-erasure-patch.test.ts:75-97`). None matches at beta.87. A second case
   pins the vendored backfill formats the unlisting restates: the directory key,
   the split forwarding, `childFor`, `leafOf`, `digitsOf`, `ID_KEY`, the
   `registered` early return and the leaf registration. A third pins the order
@@ -686,11 +705,11 @@ these gates come first.
   `7d112d939f`, under the beta.84 patch `6f65fa35…`. On beta.86, where the
   factory is upstream and the patch is `45136cf2…`, now on
   `@alchemy.run/domain`, it passed again on 2026-11-13, at `8ca6b4b91b`, run
-  alone; `main` still pins that patch. Pull request #105 then rewrote the test
-  and its helpers without changing the patch, and the gate has not run since.
-  Its pins now name the beta.85 classes, `<Model>.<Class>`, and it observes only
-  the hosted classes
-  (`apps/infra/test/local/domain-jurisdiction/model.ts:197-207`,
+  alone. Pull request #105 then rewrote the test and its helpers without
+  changing the patch, and the gate has not run since. beta.87 re-created the
+  patch as `c18af836…` with the same hunks, so the gate is due again. Its pins
+  now name the beta.85 classes, `<Model>.<Class>`, and it observes only the
+  hosted classes (`apps/infra/test/local/domain-jurisdiction/model.ts:197-207`,
   `apps/infra/test/domain-placement.test.ts:155`). They include one View class,
   `Counters.CounterTotalView` (`domain-jurisdiction/model.ts:201`), so the gate
   checks a View's placement through the same placed path. It does not check the
@@ -700,7 +719,7 @@ these gates come first.
   (`apps/backend/src/onboarding/ledger/CaseErasureLedger.ts:64`). The retention
   drill at the same commit (`apps/infra/test/account-case-retention.test.ts`)
   read `jurisdiction: "eu"` inside it. Rerun both when the patch hash changes,
-  so before any stage deploys beta.86.
+  so before any stage deploys beta.87.
 - **Cutover gate.** A fresh census of the target stage's account, Workers,
   classes, objects, alarms and queued work. Unknown data is protected. Old
   alarms and producers are quiesced before the switch. On beta.85 the census

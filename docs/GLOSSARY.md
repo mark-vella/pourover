@@ -47,7 +47,7 @@ Work a Domain object runs while every other event on that object waits
 (`@alchemy.run/domain/src/DurableObjects.ts:312-321`). On Cloudflare it is the
 Durable Object's `blockConcurrencyWhile`
 (`@alchemy.run/domain/src/Cloudflare/index.ts:146-150`); in memory it is a lock
-(`@alchemy.run/domain/src/InMemory.ts:398`). Cloudflare resets an object whose
+(`@alchemy.run/domain/src/InMemory.ts:399`). Cloudflare resets an object whose
 `blockConcurrencyWhile` runs past 30 seconds, so the patched host calls no other
 object inside one (`AGENTS.md`, "Patched dependencies", the registration hunk).
 

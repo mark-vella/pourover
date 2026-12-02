@@ -182,7 +182,7 @@ export const classesOf = (observations: ReadonlyArray<NativeObservation>, phase:
   );
 
 /**
- * Reaches an Echo instance from inside its object without changing it: beta.86 serves no aggregate read on an Api
+ * Reaches an Echo instance from inside its object without changing it: since beta.86 Domain serves no aggregate read on an Api
  * (@alchemy.run/domain src/Api.ts:1258-1261), so the gate sends `Touch`, which records nothing.
  */
 export const touchingEcho = Effect.fnUntraced(function* (url: string, id: string) {

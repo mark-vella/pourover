@@ -259,7 +259,7 @@ The gateway hands the onboarding Api's POST and WebSocket upgrade unchanged to t
 
 The commands of one workflow run one at a time, because Domain's host decides each inside the Durable Object's blockConcurrencyWhile and Pourover adds no lock of its own
 
-- **check**, not applicable: Domain.InMemory orders a workflow's commands with its own semaphore (@alchemy.run/domain/src/InMemory.ts:398), not the Cloudflare host's blockConcurrencyWhile (@alchemy.run/domain/src/Cloudflare/index.ts:146-150), so a test here would prove the in-memory host's order, not the deployed one's.
+- **check**, not applicable: Domain.InMemory orders a workflow's commands with its own semaphore (@alchemy.run/domain/src/InMemory.ts:399), not the Cloudflare host's blockConcurrencyWhile (@alchemy.run/domain/src/Cloudflare/index.ts:146-150), so a test here would prove the in-memory host's order, not the deployed one's.
 - **postgres**, not applicable: Commands are ordered inside the Durable Object; Postgres runs none of them.
 - **grants**, not applicable: Commands are ordered inside the Durable Object; no role takes part.
 - **local**, not run: No local-runtime case sends two commands to one workflow at once, though workerd runs the host's blockConcurrencyWhile, so one could prove it.

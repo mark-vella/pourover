@@ -177,9 +177,8 @@
                     ]
                   },
                   "input": {
-                    "not": {
-                      "type": "null"
-                    }
+                    "type": "object",
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -590,9 +589,8 @@
                     ]
                   },
                   "input": {
-                    "not": {
-                      "type": "null"
-                    }
+                    "type": "object",
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -785,9 +783,8 @@
                     ]
                   },
                   "input": {
-                    "not": {
-                      "type": "null"
-                    }
+                    "type": "object",
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -973,9 +970,8 @@
                     ]
                   },
                   "input": {
-                    "not": {
-                      "type": "null"
-                    }
+                    "type": "object",
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1168,9 +1164,8 @@
                     ]
                   },
                   "input": {
-                    "not": {
-                      "type": "null"
-                    }
+                    "type": "object",
+                    "additionalProperties": false
                   }
                 },
                 "required": [

@@ -76,7 +76,7 @@ is the update procedure this record follows.
   `pourover/**/*.ts`, `test/**/*.ts`), so `pnpm typecheck` does not typecheck
   it.
 - The root `.oxlintrc.json` extends `@effect/tsgo`'s `strict` preset and names
-  46 more `effecttsgo` rules at `error` ("Effect language service rules").
+  51 more `effecttsgo` rules at `error` ("Effect language service rules").
   `apps/infra/.oxlintrc.json` turns `effecttsgo/async-function` off for
   `test/browser/**`, because Playwright's test, fixture and page callbacks are
   async functions by its API.
@@ -117,6 +117,16 @@ turned on at `error` in the root `.oxlintrc.json` the same day. Only
 the emulated restore, since moved to
 `apps/backend/test/support/EmulatedRestore.ts`. They became `Effect.forEach`
 with `concurrency: "unbounded"`, the fan-out they had.
+
+`@effect/tsgo@0.74.1`, adopted on 2026-12-01 with Oxlint 1.94.0 and tsrs
+`7.1.0-beta.tsrs2`, leaves the `strict` preset at 100 rules and adds one outside
+it, `sql-tagged-row-type-to-sql-schema`, turned on at `error` in the root
+`.oxlintrc.json` the same day with no finding. `missed-pipeable-opportunity` no
+longer reports a call whose assertion signature narrows its argument, such as
+`assert(Exit.isFailure(exit))`, so the 24 directives that suppressed it there
+went. At this version the schema names 155 rules and five are off: the three
+above, `unstable-api-usage`, and `prefer-schema-over-json`, which upstream
+deprecates for `global-json` and `global-json-in-effect`, both on here.
 
 Each of the 25 rules turned on on 2026-11-15 raised these findings in one
 `pnpm lint` run with it set to `error` that day: `prefer-effect-array` 798,

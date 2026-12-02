@@ -232,7 +232,6 @@ describe("runLocal", () => {
 
           const receipt = yield* receiptFor(root, commit);
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows receipt.
           assert(Option.isSome(receipt));
 
           const files = Array.map(receipt.value.suites, (found) =>
