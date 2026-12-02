@@ -1,19 +1,22 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import { describe, expect } from "vitest";
 
 import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
 import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
 import * as Locator from "@effect/ui/testing/Locator";
+import * as TestHost from "@effect/ui/testing/TestHost";
 import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
-import { EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
+import { BackofficeUnauthorized, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
 import { Valid } from "@pourover/ui-www/Field";
 
-import { AppNoDeps } from "./App.ts";
+import { App, AppNoDeps } from "./App.ts";
 import {
   Creation,
   type EmployeeForm,
@@ -24,6 +27,7 @@ import {
   initEmployeeForm,
   initLogin,
 } from "./model.ts";
+import { BackofficeSession } from "./service/BackofficeSession.ts";
 import { title } from "./view.ts";
 
 const { label, role } = HtmlLocator;
@@ -68,6 +72,25 @@ describe("document title", () => {
   ])("%j is titled %s", (session, expected) => {
     expect(title(session)).toBe(expected);
   });
+
+  it.effect("the mounted app's head carries the title of the session it shows", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, {});
+
+      yield* play.expect(role("heading", { name: "Sign in" })).toExist();
+
+      expect(play.root.head().title).toBe("Sign in \u00b7 Backoffice");
+    }).pipe((effect) =>
+      Effect.flatMap(
+        Layer.build(
+          Layer.mock(BackofficeSession, { identity: Effect.fail(BackofficeUnauthorized.make({})) }).pipe(
+            Layer.provideMerge(TestHost.layer()),
+          ),
+        ),
+        (context) => Effect.provideContext(effect, context),
+      ),
+    ),
+  );
 });
 
 /** The field `labelText` names is invalid: it carries `aria-invalid` and points at its description, which says `message`. */
