@@ -72,6 +72,23 @@ sections below add what this app needs on top of them.
 - **DevTools on port 4774.** `vite.config.ts` gives `DevToolsVite.plugin` the
   default MCP port; the backoffice takes 4775. The root `.mcp.json` points at
   this app's server.
+- **The Router decides some addresses.** These are accepted, each pinned by a
+  test in `src/routes.test.ts`:
+  - A trailing slash is dropped: `/login/` reads as `/login`, and the Router
+    writes the address back without it.
+  - A search with broken percent-encoding, such as `/login?stop-reminders=%zz`,
+    and a path that starts with `//` open the 404 page.
+  - The 404 names its path decoded and without a trailing slash.
+  - A path that does not decode, such as `/%zz`, shows in the address bar as
+    written escaped, `/%25zz`, because `src/router.ts` makes it readable first;
+    the 404 still names `/%zz` (`src/App.play.test.ts`). A broken reset path
+    keeps its search, the token included, in the address, because `readableHref`
+    escapes only the path.
+- **A hot reload restarts the pages.** In development a hot reload saves state
+  through the same restore as history, which skips a `restore: false` component
+  (`repos/effect-ui/packages/ui/src/internal/stateRestore.ts:180-183`,
+  `repos/effect-ui/packages/ui/src/html/internal/hotOn.ts:388`), so each page,
+  the login page among them, starts again from `init` and its address (traced).
 - **Pull requests.** A PR that changes a screen here shows it in its
   description: each changed screen at 390 and 1440 px wide, and a video for an
   interaction, uploaded with `pnpm pr-media` (root `AGENTS.md`, "Pull
