@@ -249,6 +249,19 @@ describe("notices and problems", () => {
   );
 });
 
+describe("autocomplete", () => {
+  it.effect.each([
+    { name: "the sign-in email", model: signedOut(), autocomplete: "email" },
+    { name: "a new employee's email", model: signedIn(), autocomplete: "off" },
+  ] as const)("$name is autocomplete=$autocomplete", ({ model, autocomplete }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model).expect(label("Email")).toHaveAttributes({ type: "email", autocomplete });
+    }),
+  );
+});
+
 describe("busy buttons", () => {
   it.effect.each([
     { name: "idle sign-in", model: signedOut(typedLogin), button: "Email me a sign-in link", busy: "false" },

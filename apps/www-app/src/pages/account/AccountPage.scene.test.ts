@@ -128,6 +128,8 @@ describe("account view", () => {
       s.given(signedIn)
         .expect(Locator.text("Signed in as sam@example.com"))
         .toExist()
+        .expect(confirmation)
+        .toHaveAttribute("autocomplete", "off")
         .expect(deleteButton)
         .toHaveAttribute(ariaDisabled, "true")
         .type(confirmation, "delete")
@@ -934,6 +936,12 @@ describe("changing the password", () => {
       const s = yield* scene;
 
       s.given(signedIn)
+        .expect(Locator.attr("autocomplete", "username"))
+        .toHaveValue("sam@example.com")
+        .expect(label("Current password"))
+        .toHaveAttributes({ type: "password", autocomplete: "current-password" })
+        .expect(label("New password, at least 8 characters"))
+        .toHaveAttributes({ type: "password", autocomplete: "new-password" })
         .expect(changeButton)
         .toHaveAttribute(ariaDisabled, "true")
         .pipe(typedChange)
