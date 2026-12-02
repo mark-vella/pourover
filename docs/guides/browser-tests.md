@@ -47,14 +47,18 @@ folder in the working directory
 (`repos/alchemy/packages/alchemy/src/AlchemyContext.ts:43-44`), so each run
 leaves an empty `apps/infra/.alchemy`.
 
-Ctrl+C stops the run at once and runs no clean-up. Its folder,
-`pourover-browser-` and six random characters under the OS temp folder, stays,
-and so do the stack's workerd processes and the Vite dev server's child, whose
-working directory it is. The processes were left the same way before the stack
-moved there (measured on 2026-12-02). On Linux, `fuser -v <folder>` lists them,
-and `fuser -k -TERM <folder>; rm -rf <folder>` stops them and removes the
-folder. A run from another checkout makes its own folder, so check that no run
-is still using one before you remove it.
+Ctrl+C stops the run at once and runs no clean-up (measured on 2026-12-02). Its
+folder, `pourover-browser-` and six random characters under the OS temp folder,
+stays, and so do the stack's four workerd processes, whose working directory it
+is, the Vite dev server's child with its own workerd, and Playwright's report
+folder, `pourover-browser-report-` and six characters. The processes were left
+the same way before the stack moved there. On Linux, `fuser -v <folder>` lists
+the stack's workerd, and `fuser -k -TERM <folder>; rm -rf <folder>` stops them
+and removes the folder. The Vite child works in `apps/www-app` and leads a
+process group with its workerd: `pgrep -af ViteChildRunner` shows it with its
+checkout's path, and `kill -TERM -- -<pid>` stops the group. A run from another
+checkout, and a `dev:local` or `pnpm shots` run, has a folder and a Vite child
+of its own, so check what is still running before you remove one.
 
 The reason is the disk. workerd writes each Durable Object commit to SQLite and
 syncs it to disk on the one thread that serves the Worker, and the Onboarding
