@@ -57,8 +57,9 @@ the stack's workerd, and `fuser -k -TERM <folder>; rm -rf <folder>` stops them
 and removes the folder. The Vite child works in `apps/www-app` and leads a
 process group with its workerd: `pgrep -af ViteChildRunner` shows it with its
 checkout's path, and `kill -TERM -- -<pid>` stops the group. A run from another
-checkout, and a `dev:local` or `pnpm shots` run, has a folder and a Vite child
-of its own, so check what is still running before you remove one.
+checkout has a folder and a Vite child of its own, and a `dev:local` or
+`pnpm shots` run has a Vite child too, so check what is still running before you
+stop or remove anything.
 
 The reason is the disk. workerd writes each Durable Object commit to SQLite and
 syncs it to disk on the one thread that serves the Worker, and the Onboarding
