@@ -25,8 +25,16 @@ const outside = (filename: string, file: string) => ({
   errors: [{ messageId: "outside", data: { file } }],
 });
 
+const nested = [{ workspaces: ["apps/*", "packages/*", "packages/ui/*", "tools/*"] }];
+
 ruleTester.run("in-test-folder", inTestFolder, {
   valid: [
+    {
+      name: "allows a test in a nested workspace's test folder, whichever pattern comes first",
+      filename: "packages/ui/www/test/Field.test.ts",
+      code,
+      options: nested,
+    },
     ...Array.map(
       [
         "apps/backend/test/auth/Session.test.ts",
@@ -91,6 +99,15 @@ ruleTester.run("in-test-folder", inTestFolder, {
     misplaced(String.raw`apps\www-app\test\Foo.test.ts`, "apps/www-app/test/Foo.test.ts", "apps/www-app/src"),
     // A folder named `test` inside src or deeper is not the workspace's own test folder.
     misplaced("apps/infra/src/test/Foo.test.ts", "apps/infra/src/test/Foo.test.ts", "apps/infra/test"),
+    {
+      name: "refuses a test under a nested workspace's src",
+      filename: "packages/ui/www/src/Field.test.ts",
+      code,
+      options: nested,
+      errors: [
+        { messageId: "misplaced", data: { file: "packages/ui/www/src/Field.test.ts", folder: "packages/ui/www/test" } },
+      ],
+    },
     outside("Foo.test.ts", "Foo.test.ts"),
     outside("test/Foo.test.ts", "test/Foo.test.ts"),
     outside("docs/guides/example.test.ts", "docs/guides/example.test.ts"),

@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - packages/ui/*
   - tools/*
 
 # @effect/tsgo patches oxlint and tsrs inside node_modules; a shared global virtual store

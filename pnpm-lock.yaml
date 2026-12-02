@@ -810,6 +810,31 @@ importers:
         specifier: catalog:development
         version: 5.0.5(@types/node@26.6.5)(happy-dom@21.0.4)(vite@8.3.4(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/ui/www:
+    dependencies:
+      '@effect/ui':
+        specifier: catalog:runtime
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.1.7)
+      effect:
+        specifier: catalog:runtime
+        version: 4.1.7
+    devDependencies:
+      '@effect/vitest':
+        specifier: catalog:development
+        version: 4.1.7(effect@4.1.7)(vitest@5.0.5(@types/node@26.6.5)(happy-dom@21.0.4)(vite@8.3.4(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.1)))
+      '@pourover/vitest-config':
+        specifier: workspace:*
+        version: link:../../../tools/vitest-config
+      foldkit:
+        specifier: catalog:runtime
+        version: 0.170.0-canary.54f8bcd443b4(@effect/platform-browser@4.1.7(effect@4.1.7))(effect@4.1.7)
+      happy-dom:
+        specifier: catalog:development
+        version: 21.0.4
+      vitest:
+        specifier: catalog:development
+        version: 5.0.5(@types/node@26.6.5)(happy-dom@21.0.4)(vite@8.3.4(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.1))
+
   tools/citations:
     dependencies:
       '@effect/platform-node':

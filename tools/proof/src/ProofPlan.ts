@@ -230,13 +230,15 @@ export const areas = {
     ],
   },
   tooling: {
-    title: "Mail, database migrations, RPC transport, repository tooling, and the test suites' own runners and helpers",
+    title:
+      "Mail, database migrations, RPC transport, the web apps' shared form fields and controls, repository tooling, and the test suites' own runners and helpers",
     covered: false,
     paths: [
       "apps/backend/test/mail/",
       "apps/backend/test/rpc/",
       "apps/backend/test/RedactedQueryNames.test.ts",
       "packages/db/test/",
+      "packages/ui/www/test/",
       "tools/citations/test/",
       "tools/oxlint/anti-slop/",
       "tools/oxlint/test/",

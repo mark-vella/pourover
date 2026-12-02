@@ -96,7 +96,7 @@ pourover/
 │   ├── db/                     # Postgres and Durable Object schemas, migrations
 │   ├── onboarding/             # Onboarding Domain model and its public Api
 │   └── ui/
-│       ├── www/                # Shared Foldkit web UI
+│       ├── www/                # Shared web UI: form fields, Button, Input
 │       └── native/             # Shared Expo / React Native UI
 ├── tools/                      # Repository tooling
 └── repos/                      # Read-only reference repositories
