@@ -103,27 +103,29 @@ pourover/
 ```
 
 The `native-` app prefix identifies Expo / React Native, and `www-` identifies
-Foldkit web. Shared UI lives in `packages/ui/native` and `packages/ui/www`,
-respectively.
+web, on Foldkit or Effect UI. Shared UI lives in `packages/ui/native` and
+`packages/ui/www`, respectively.
 
 ### Foldkit web apps
 
-Build every `apps/www-*` app on Foldkit's Blocks and Effect Layers canary
-(foldkit/foldkit#1655), never on stable Foldkit's `Runtime.run` with resources.
-The snapshot is source commit `54f8bcd443b4fd18952403a3d02e212abf872d58`,
-published as `foldkit@0.170.0-canary.54f8bcd443b4`, with every other Foldkit
-package at its own version and the same `-canary.54f8bcd443b4` suffix:
-`@foldkit/ui@0.170.0`, `@foldkit/vite-plugin@0.29.0`,
-`@foldkit/oxlint-plugin@0.15.4`, `@foldkit/devtools@0.170.0` and
-`@foldkit/devtools-mcp@0.26.0`. Pin it in `pnpm-workspace.yaml` and keep
-`repos/foldkit` at that commit before adding a `www-*` app.
+Build every Foldkit `apps/www-*` app on Foldkit's Blocks and Effect Layers
+canary (foldkit/foldkit#1655), never on stable Foldkit's `Runtime.run` with
+resources. The snapshot is source commit
+`54f8bcd443b4fd18952403a3d02e212abf872d58`, published as
+`foldkit@0.170.0-canary.54f8bcd443b4`, with every other Foldkit package at its
+own version and the same `-canary.54f8bcd443b4` suffix: `@foldkit/ui@0.170.0`,
+`@foldkit/vite-plugin@0.29.0`, `@foldkit/oxlint-plugin@0.15.4`,
+`@foldkit/devtools@0.170.0` and `@foldkit/devtools-mcp@0.26.0`. Pin it in
+`pnpm-workspace.yaml` and keep `repos/foldkit` at that commit before adding a
+`www-*` app.
 
 Foldkit's own guide for that snapshot is `FOLDKIT.md` at the repository root, a
 symlink to
 `repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md`. Read it
-before working in any `apps/www-*` app. `apps/www-app/AGENTS.md` lists where
-Pourover departs from it, each with its reason, and those overrides bind every
-`www-*` app. Never replace the symlink with a copy or write through it; the root
+before working in any Foldkit `apps/www-*` app. `apps/www-app/AGENTS.md` lists
+where Pourover departs from it, each with its reason, and those overrides bind
+every Foldkit `www-*` app; `apps/www-backoffice` keeps its own in its
+`AGENTS.md`. Never replace the symlink with a copy or write through it; the root
 `.oxfmtrc.json` ignores it so the formatter cannot rewrite the vendored
 template.
 
@@ -135,7 +137,7 @@ Its guide is `EFFECT_UI.md` at the repository root, a symlink to
 `repos/effect-ui/LLMS.md` that the root `.oxfmtrc.json` ignores, as it ignores
 `FOLDKIT.md`.
 
-Each app copies the layout of that commit's workspace example,
+Each Foldkit app copies the layout of that commit's workspace example,
 `repos/foldkit/examples/workspace`:
 
 - `src/entry.ts` builds the program with `Program.make` (`block`, `layer`,
@@ -268,12 +270,13 @@ Choose resource ownership by scope:
   in production as local workerd's copy of the asset layer does. Loosen the
   policy only for a source the built app loads, named in the same change.
 - `WwwBackoffice(gateway, compatibility, access)` in
-  `apps/www-backoffice/binding.ts` is the same over BackofficeGateway and
-  requires an Access application; it has no unprotected form. `composeAuth`
-  declares the Website, the gateway and that application, through
-  `composeBackoffice` in `apps/infra/src/Backoffice.ts`, only when
-  `BACKOFFICE_OWNER_EMAIL` and `BACKOFFICE_ACCESS_ISSUER` are both set and
-  valid; otherwise it declares none of them.
+  `apps/www-backoffice/binding.ts` is a `Cloudflare.Website.Vite` with the same
+  `rootDir`, `main` and declared `assets`, so it routes as `WwwApp` does, binds
+  BackofficeGateway as `GATEWAY`, and requires an Access application; it has no
+  unprotected form. `composeAuth` declares the Website, the gateway and that
+  application, through `composeBackoffice` in `apps/infra/src/Backoffice.ts`,
+  only when `BACKOFFICE_OWNER_EMAIL` and `BACKOFFICE_ACCESS_ISSUER` are both set
+  and valid; otherwise it declares none of them.
 - Every deployed Worker pins one Cloudflare compatibility date, `compatibility`
   in `apps/backend/src/compatibility.ts`. The gateway, auth and Onboarding
   Workers import it, because their entry modules build their props when the
@@ -318,9 +321,10 @@ connections to the shared database.
   dependency wiring. Keep reusable domain logic in packages. Domain packages may
   own reusable HTTP/RPC handler functions or layers that depend on contracts and
   Effect services; apps provide their runtime dependencies.
-- `apps/www-*` are Foldkit client applications, built as "Foldkit web apps"
-  above prescribes. They import contracts from packages, such as `@pourover/api`
-  or a domain package's `Domain.Api`, never from `apps/backend`.
+- `apps/www-*` are client web applications, built as "Foldkit web apps" above
+  prescribes, or on Effect UI as `apps/www-backoffice/AGENTS.md` does. They
+  import contracts from packages, such as `@pourover/api` or a domain package's
+  `Domain.Api`, never from `apps/backend`.
 - `apps/infra` deploys the work through Alchemy stacks that declare shared
   infrastructure and compose app-owned resources. Dependencies point from infra
   to apps and packages; apps and packages must not import infra modules.
@@ -1083,12 +1087,14 @@ and Effect do. Anything with a fixed role keeps a fixed lowercase name.
 - Folders are lowercase: apps, packages and backend domain directories such as
   `apps/backend/src/onboarding`. Only subdomain folders inside a Domain package
   are PascalCase, such as `packages/onboarding/src/Client`.
-- `apps/www-*` are the named exception. They follow `FOLDKIT.md` and Foldkit's
-  workspace example ("Foldkit web apps" above): lowercase role files such as
-  `block.ts`, `layer.ts`, `update.ts` and `view.ts`, camelCase feature folders
-  such as `blocks/loggedIn/`, and a compact child in one camelCase file such as
-  `blocks/loggedOut/page/home.ts`. Their other modules follow the rules here,
-  such as `src/service/AuthSession.ts` for an Effect Service.
+- `apps/www-*` are the named exception. The Foldkit apps follow `FOLDKIT.md` and
+  Foldkit's workspace example ("Foldkit web apps" above): lowercase role files
+  such as `block.ts`, `layer.ts`, `update.ts` and `view.ts`, camelCase feature
+  folders such as `blocks/loggedIn/`, and a compact child in one camelCase file
+  such as `blocks/loggedOut/page/home.ts`. Their other modules follow the rules
+  here, such as `src/service/AuthSession.ts` for an Effect Service.
+  `apps/www-backoffice` keeps the lowercase role files beside one component,
+  `src/App.ts`, as its own `AGENTS.md` says.
 - A test lives in its workspace's `test/` directory, never under `src/`, at the
   path of the module it tests: `apps/backend/src/auth/Session.ts` is tested by
   `apps/backend/test/auth/Session.test.ts`. Helpers, fakes and fixtures that
@@ -3973,8 +3979,8 @@ or report a test result.
     change ("Linting and formatting").
   - **References that do not apply.** `PLATFORM_NODE.md` covers a Node process
     edge, which only `tools/*` have; Workers get their platform from Alchemy.
-    `EFFECT_ATOM.md` covers React state; the web apps are Foldkit ("Foldkit web
-    apps"). No code uses Redis.
+    `EFFECT_ATOM.md` covers React state; the web apps are Foldkit or Effect UI
+    ("Foldkit web apps"). No code uses Redis.
 - **The anti-slop rules are all on, at `error`.** `anti-slop` has 20 rules and
   `anti-slop-effect` has 7; the root `.oxlintrc.json` lists them. Fix a finding
   in the rule's own terms before suppressing it:
@@ -4437,8 +4443,9 @@ is missing.
     the real oxlint with the root, `apps/www-app` and `packages/auth` configs
     over fixtures in a temporary workspace, so it fails when any of their import
     rules is removed.
-  - Foldkit web apps (`apps/www-*`, such as `apps/www-app`): also extend
-    `./node_modules/@foldkit/oxlint-plugin/recommended.json`. `apps/www-app`
+  - Foldkit web apps (today only `apps/www-app`): also extend
+    `./node_modules/@foldkit/oxlint-plugin/recommended.json`;
+    `apps/www-backoffice` does not, and keeps its own allowlist. `apps/www-app`
     browser code, `src/**` but `src/worker.ts`, has a
     `pourover-import-boundaries/allowed-packages` allowlist: `effect`,
     `@effect/platform-browser`, `foldkit`, `@foldkit/ui`, `clsx`,
@@ -4925,10 +4932,10 @@ is missing.
   anywhere but `tsconfig.base.json`, read through relative `extends`, unless
   `PLUGIN_TSCONFIGS` names it. TypeScript replaces that array rather than
   merging it, so any other value, `[]` included, drops the Effect plugin's
-  options there. The two Foldkit apps' solution files, which own no file, are
-  its entries. The claim is the table below, not that no rule can go quiet. It
-  lists every way the K1b reviews of 2026-11-18 and 2026-11-19 and their fixers
-  found, and whether this test catches it. The vendored rules' own suites run in
+  options there. The two web apps' solution files, which own no file, are its
+  entries. The claim is the table below, not that no rule can go quiet. It lists
+  every way the K1b reviews of 2026-11-18 and 2026-11-19 and their fixers found,
+  and whether this test catches it. The vendored rules' own suites run in
   `tools/oxlint`'s `test` script (`tools/oxlint/anti-slop/UPSTREAM.md`,
   "Tests").
 
