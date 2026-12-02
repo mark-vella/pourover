@@ -1,5 +1,6 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
@@ -12,7 +13,7 @@ import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
 import * as Router from "@effect/ui/Router";
 import * as TestHost from "@effect/ui/testing/TestHost";
 import * as UiSchema from "@effect/ui/UiSchema";
-import { expect, it, vi } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { ApplicationRoute, LoggedInRoute } from "../../routes.ts";
 import { Onboarding } from "../../service/Onboarding.ts";
@@ -71,26 +72,49 @@ const Shell = Html.component({
   ],
 });
 
-const shows = (container: Element, text: string) =>
-  Effect.promise(() => vi.waitFor(() => expect(container.textContent).toContain(text)));
+/**
+ * Completes once the container shows `text`. From the start, every change the observer delivers records what the
+ * container shows into `seen`, and the change that shows `text` is recorded before the wait completes.
+ */
+const shows = (container: Element, text: string, seen: globalThis.Array<string> = []) =>
+  Effect.callback<void>((resume) => {
+    const isShown = () => String.includes(text)(container.textContent);
 
-it.layer(Layer.mergeAll(hosted, atOnboardingRouter, TestHost.layer()), { buildPerTest: true })(
-  "onboarding page over the real onboarding model, in a Play",
-  (test) => {
-    test.effect("starts the workflow, saves a profile, and the watch moves the page to the terms", () =>
-      Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+    const observer = new MutationObserver(() => {
+      seen.push(container.textContent);
 
-        yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
-        yield* play.type(label("Display name"), "Sam");
-        yield* play.change(label("Country"), "MT");
-        yield* play.submit(role("form"));
-        yield* play.expect(role("heading", { name: "Accept the terms" })).toExist();
-        yield* play.expect(role("button", { name: "I accept the terms" })).toHaveAttribute("aria-disabled", false);
-      }),
-    );
-  },
-);
+      if (isShown()) {
+        observer.disconnect();
+        resume(Effect.void);
+      }
+    });
+
+    observer.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
+
+    if (isShown()) {
+      observer.disconnect();
+      resume(Effect.void);
+    }
+
+    return Effect.sync(() => observer.disconnect());
+  });
+
+it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(TestHost.layer())), {
+  buildPerTest: true,
+})("onboarding page over the real onboarding model, in a Play", (test) => {
+  test.effect("starts the workflow, saves a profile, and the watch moves the page to the terms", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+
+      yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
+      yield* play.type(label("Display name"), "Sam");
+      yield* play.change(label("Country"), "MT");
+      yield* play.submit(role("form"));
+      yield* play.expect(role("heading", { name: "Accept the terms" })).toExist();
+      yield* play.expect(role("button", { name: "I accept the terms" })).toHaveAttribute("aria-disabled", false);
+    }),
+  );
+});
 
 it.layer(Layer.mergeAll(hosted, atOnboardingRouter), { buildPerTest: true, excludeTestServices: true })(
   "onboarding page over the real onboarding model, in the browser host",
@@ -117,13 +141,13 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter), { buildPerTest: true, exclu
 
         // Every microtask checkpoint after a DOM change, which comes before any paint, records what the page shows.
         const seen: globalThis.Array<string> = [];
-        const observer = new MutationObserver(() => seen.push(container.textContent));
 
-        observer.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
-        yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()));
+        const returned = yield* Effect.forkScoped(shows(container, "Tell us about you", seen), {
+          startImmediately: true,
+        });
 
         yield* router.push(atOnboarding);
-        yield* shows(container, "Tell us about you");
+        yield* Fiber.join(returned);
 
         const shownOnReturn = Array.map(seen, (text) =>
           String.includes("Tell us about you")(text)
