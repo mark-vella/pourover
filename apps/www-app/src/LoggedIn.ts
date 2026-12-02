@@ -15,7 +15,7 @@ import { AccountPage } from "./pages/account/AccountPage.ts";
 import { OnboardingPage } from "./pages/onboarding/OnboardingPage.ts";
 import { ApplicationRoute, LoggedInRoute, notFoundPath } from "./routes.ts";
 import { AuthSession } from "./service/AuthSession.ts";
-import { Onboarding } from "./service/Onboarding.ts";
+import { Onboarding, type OnboardingService } from "./service/Onboarding.ts";
 
 /**
  * The route the shell shows, the address the Router held when the shell last took a route from it, which each page is
@@ -70,9 +70,12 @@ class SignOut extends Command.Service<SignOut>()("@pourover/www-app/LoggedIn/Sig
   );
 }
 
+type StartFailure = Effect.Error<ReturnType<OnboardingService["start"]>>;
+
 /**
  * Starts or resumes the workflow for a client who lands on a page other than onboarding, as the onboarding page does
- * when it is first placed; a repeated start records nothing. Only a lost session is told, so the shell can leave.
+ * when it is first placed; a repeated start records nothing. Only a lost session is told, so the shell can leave;
+ * every other failure is logged and dropped, because the onboarding page starts again and shows it.
  */
 class StartOnboarding extends Command.Service<StartOnboarding>()("@pourover/www-app/LoggedIn/StartOnboarding", {
   args: { userId: UserId },
@@ -82,12 +85,23 @@ class StartOnboarding extends Command.Service<StartOnboarding>()("@pourover/www-
     Effect.gen(function* () {
       const onboarding = yield* Onboarding;
 
-      return ({ userId }) =>
-        onboarding.start({ userId }).pipe(
+      return ({ userId }) => {
+        const dropped = (log: (message: string) => Effect.Effect<void>) => (error: StartFailure) =>
+          log("Onboarding start failed").pipe(
+            Effect.annotateLogs({ userId, error: error._tag }),
+            Effect.as(Component.noop),
+          );
+
+        return onboarding.start({ userId }).pipe(
           Effect.as(Component.noop),
-          Effect.catchTag("Unauthorized", () => Effect.succeed(LoggedInMessage.FailedStartOnboarding())),
-          Effect.orElseSucceed(() => Component.noop),
+          Effect.catchTags({
+            Unauthorized: () => Effect.succeed(LoggedInMessage.FailedStartOnboarding()),
+            OnboardingForbidden: dropped(Effect.logError),
+            AuthenticationUnavailable: dropped(Effect.logWarning),
+            OnboardingUnavailable: dropped(Effect.logWarning),
+          }),
         );
+      };
     }),
   );
 }

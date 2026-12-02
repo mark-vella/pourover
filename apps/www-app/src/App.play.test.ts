@@ -3,9 +3,11 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as References from "effect/References";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
@@ -15,12 +17,13 @@ import * as Locator from "@effect/ui/testing/Locator";
 import * as TestHost from "@effect/ui/testing/TestHost";
 import { describe, expect, it } from "@effect/vitest";
 
-import type { Session } from "@pourover/onboarding/Session.middleware";
+import { OnboardingForbidden } from "@pourover/onboarding/OnboardingForbidden.rejection";
+import { type Session, AuthenticationUnavailable as SessionUnavailable } from "@pourover/onboarding/Session.middleware";
 
 import { App, appProps } from "./App.ts";
 import { ApplicationRoute, readableHref } from "./routes.ts";
 import { AuthSession, type AuthSessionService, AuthenticationUnavailable } from "./service/AuthSession.ts";
-import { Onboarding } from "./service/Onboarding.ts";
+import { Onboarding, type OnboardingService, OnboardingUnavailable } from "./service/Onboarding.ts";
 import { clientOnInMemory, samActor, signedInAsSam, signedInAt } from "./testing/hostedOnboarding.ts";
 
 /** Runs `effect` in what `layer` builds, for this test's scope. */
@@ -46,6 +49,7 @@ const callsOf = Effect.fnUntraced(function* (name: string) {
 const unused = Effect.die("not used by this test");
 
 type Answers = Readonly<{
+  start: (start: ReturnType<OnboardingService["start"]>) => ReturnType<OnboardingService["start"]>;
   current: AuthSessionService["current"];
   signIn: AuthSessionService["signIn"];
   signOut: AuthSessionService["signOut"];
@@ -54,6 +58,7 @@ type Answers = Readonly<{
 }>;
 
 const answers: Answers = {
+  start: (start) => start,
   current: Effect.succeedNone,
   signIn: () => Effect.succeed(samActor),
   signOut: Effect.void,
@@ -92,7 +97,7 @@ const onboarding = (given: Answers, session: Layer.Layer<Session>) =>
 
       return {
         ...real,
-        start: (input) => Effect.andThen(record(calls, "start"), real.start(input)),
+        start: (input) => Effect.andThen(record(calls, "start"), given.start(real.start(input))),
         stopReminders: (input) => Effect.andThen(given.stopReminders(record(calls, "stop")), real.stopReminders(input)),
       };
     }),
@@ -239,11 +244,53 @@ describe("landing", () => {
         yield* play.expect(role("alert")).toHaveCount(1);
 
         const reads = yield* callsOf("email");
+        const starts = yield* callsOf("start");
 
         const at = yield* currentUrl;
 
-        expect({ url: at, reads: reads.length }).toStrictEqual({ url: "/account", reads: 1 });
+        expect({ url: at, reads: reads.length, starts: starts.length }).toStrictEqual({
+          url: "/account",
+          reads: 1,
+          starts: 1,
+        });
       }).pipe(within(world("/account?error=INVALID_TOKEN", signedIn))),
+  );
+
+  it.effect.each([
+    { failure: OnboardingForbidden.make({}), logLevel: "Error" },
+    { failure: SessionUnavailable.make({}), logLevel: "Warn" },
+    { failure: OnboardingUnavailable.make({}), logLevel: "Warn" },
+  ])("a signed-in visit to /account whose start fails with $failure._tag logs it and stays", (landing) =>
+    Effect.gen(function* () {
+      const logs: globalThis.Array<unknown> = [];
+
+      const logger = Logger.make(({ logLevel, message, fiber }) => {
+        const annotations = fiber.getRef(References.CurrentLogAnnotations);
+
+        logs.push({ logLevel, message, userId: annotations["userId"], error: annotations["error"] });
+      });
+
+      const at = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(App, appProps);
+
+        yield* play.expect(shown("Signed in as sam@example.com")).toExist();
+        yield* TestHost.settle;
+
+        return yield* currentUrl;
+      }).pipe(Effect.provideService(References.CurrentLoggers, new Set([logger])));
+
+      expect({ url: at, logs }).toStrictEqual({
+        url: "/account",
+        logs: [
+          {
+            logLevel: landing.logLevel,
+            message: ["Onboarding start failed"],
+            userId: "u-sam",
+            error: landing.failure._tag,
+          },
+        ],
+      });
+    }).pipe(within(world("/account", { ...signedIn, start: () => Effect.fail(landing.failure) }))),
   );
 
   it.effect("a signed-out visit to the stop link keeps the stop through the login page and the sign-in", () =>
