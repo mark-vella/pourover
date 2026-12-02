@@ -21,6 +21,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { OnboardingForbidden } from "@pourover/onboarding/OnboardingForbidden.rejection";
+import type { Progress } from "@pourover/onboarding/Progress";
 import { type Session, AuthenticationUnavailable as SessionUnavailable } from "@pourover/onboarding/Session.middleware";
 
 import { App, appProps } from "./App.ts";
@@ -189,6 +190,9 @@ const shown = Locator.text;
 const onboardingHeading = role("heading", { name: "Tell us about you" });
 
 const signInHeading = role("heading", { name: "Sign In" });
+
+/** A start's reply, for a test that lets the start succeed while the session refuses everything else. */
+const startReply: Progress = { state: "not-started", next: ["profile"] };
 
 const remindersOff = "Reminder emails are off.";
 
@@ -727,7 +731,7 @@ describe("in the app", () => {
         const at = yield* currentUrl;
 
         expect({ url: at, watches }).toStrictEqual({ url: "/login", watches: ["watch", "watch ended"] });
-      }).pipe(within(world("/onboarding", signedIn, withoutSession))),
+      }).pipe(within(world("/onboarding", { ...signedIn, start: () => Effect.succeed(startReply) }, withoutSession))),
   );
 
   it.effect(
