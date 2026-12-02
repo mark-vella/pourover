@@ -76,7 +76,7 @@ is the update procedure this record follows.
   `pourover/**/*.ts`, `test/**/*.ts`), so `pnpm typecheck` does not typecheck
   it.
 - The root `.oxlintrc.json` extends `@effect/tsgo`'s `strict` preset and names
-  46 more `effecttsgo` rules at `error` ("Effect language service rules").
+  51 more `effecttsgo` rules at `error` ("Effect language service rules").
   `apps/infra/.oxlintrc.json` turns `effecttsgo/async-function` off for
   `test/browser/**`, because Playwright's test, fixture and page callbacks are
   async functions by its API.
