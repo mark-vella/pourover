@@ -13,10 +13,11 @@ type Site = Readonly<{ rootDir: string; main: string; assets: Cloudflare.AssetsC
 // asset settings on local workerd's asset layer, which applies the build's `_headers`
 // (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1665-1693`). The output lives in `apps/infra/dist`,
 // outside the app, where its dev server does not watch. `Command.Build` splits its command on whitespace, so the
-// command holds only a path relative to the app. It records the output relative to its process's starting folder, and
-// the asset layer resolves it against its own (`Assets.ts:475` in repos/alchemy/packages/cloudflare/src/Workers), which
-// differ when `test:browser` runs the stack from a temp folder, so the Worker gets the absolute path, still after the
-// build.
+// command holds only a path relative to the app. It records the output relative to its process's starting folder. On
+// local workerd the asset layer resolves the directory against the sidecar's working directory
+// (repos/alchemy/packages/cloudflare-runtime/src/core/bindings/assets/Assets.ts:250) and reads `_headers` against
+// Alchemy's starting folder (repos/alchemy/packages/cloudflare/src/Workers/Assets.ts:250). These differ when
+// `test:browser` runs the stack from a temp folder, so the Worker gets the absolute path, still after the build.
 export const builtWebsite = Effect.fnUntraced(function* (
   id: string,
   { rootDir, main, assets }: Site,
