@@ -135,10 +135,11 @@ Each app follows the guide's "Organizing an app"
 - `src/App.ts` is the root component, and `src/routes.ts` holds the app's route
   union, outside `pages/`. A page is `src/pages/<route>/<Page>.ts`, with its
   lowercase role files and tests beside it, such as
-  `src/pages/onboarding/update.ts` and `OnboardingPage.story.test.ts`.
-  `src/components/` holds view functions more than one page uses, and
-  `src/domain/` the app's own Schemas. `apps/www-backoffice` has one screen, so
-  it keeps one component, `src/App.ts`, with its role files beside it.
+  `src/pages/onboarding/update.ts` and `OnboardingPage.story.test.ts`, or one
+  file, `src/pages/HomePage.ts`, for a page that is a view function.
+  `src/components/` holds view functions the two shells share, and `src/domain/`
+  the app's own Schemas. `apps/www-backoffice` has one screen, so it keeps one
+  component, `src/App.ts`, with its role files beside it.
 - Shared data and I/O are Effect Services that `ApplicationLayer` provides from
   `src/services.ts`. Components keep interaction state. Wrap a Domain client's
   commands, such as `ClientOnboardingApi`'s, in such a Service. Follow a Domain
@@ -3880,17 +3881,18 @@ or report a test result.
     lock for a wall-clock time. Pinned: the root `.oxlintrc.json` turns on
     `no-restricted-properties` for `Effect.sleep`, `Effect.delay` and
     `page.waitForTimeout` in every `*.test.ts` and `*.spec.ts`, every `.ts` file
-    under a `test/` folder, every file under `src/testing/` and the web apps'
-    `src/vitestSetup.ts`, with a message that names the in-process host, and
-    `apps/infra/.oxlintrc.json` turns it off only for the ten files above, by
-    name. `tools/oxlint/test/pourover/effect-services-lint.test.ts` refuses a
-    sleep in an unlisted local workerd test or fixture, an unlisted browser
-    fixture and a test directly under `apps/infra/test`, and passes it in two
-    listed files. So a new file that sleeps fails lint until it joins the list
-    on purpose. The rule matches the member `Effect.sleep` or `Effect.delay`
-    only, so an aliased `Effect` namespace, `Clock.sleep`, `Schedule.spaced`, a
-    `Schedule`-driven retry and polling on real time pass anywhere, and a sleep
-    a `TestClock` drives is refused as well.
+    under a `test/` folder, every file under `src/testing/` and any
+    `src/vitestSetup.ts`, which no web app has today, with a message that names
+    the in-process host, and `apps/infra/.oxlintrc.json` turns it off only for
+    the ten files above, by name.
+    `tools/oxlint/test/pourover/effect-services-lint.test.ts` refuses a sleep in
+    an unlisted local workerd test or fixture, an unlisted browser fixture and a
+    test directly under `apps/infra/test`, and passes it in two listed files. So
+    a new file that sleeps fails lint until it joins the list on purpose. The
+    rule matches the member `Effect.sleep` or `Effect.delay` only, so an aliased
+    `Effect` namespace, `Clock.sleep`, `Schedule.spaced`, a `Schedule`-driven
+    retry and polling on real time pass anywhere, and a sleep a `TestClock`
+    drives is refused as well.
 
   - **Spans.** The skill gives every public operation a stable
     `Effect.fn("domain.operation")` or an `Effect.withSpan`

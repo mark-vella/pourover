@@ -25,7 +25,7 @@ sections below add what this app needs on top of them.
   `src/router.ts` builds the browser Router the entry provides.
 - **Pages.** `src/pages/<route>/<Page>.ts`, one folder per route with the page's
   role files and tests beside it, and `src/pages/HomePage.ts`, a view function.
-  `src/components/` holds view functions more than one page uses.
+  `src/components/` holds view functions both shells use, such as the 404.
 - **Services.** `src/service/` has two: `AuthSession` (Better Auth's
   `/api/auth/*` and `GET /api/me`) and `Onboarding` (the `ClientOnboardingApi`
   commands, with a 20-second deadline). `Onboarding.layerAt` also provides the

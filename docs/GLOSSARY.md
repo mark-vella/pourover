@@ -381,10 +381,11 @@ web apps").
 ### Block
 
 1. **Domain.** One declaration of a Domain model in its own kind-suffixed file:
-   a command, event, policy, View, External System, middleware or rejection,
-   such as `Submit.command.ts` (`AGENTS.md`, "Implementation and domain
-   boundaries"). Domain names each block's Durable Object class after it, as
-   `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
+   an aggregate, command, event, policy, View, External System, middleware,
+   rejection or Api, such as `Submit.command.ts` (`AGENTS.md`, "Implementation
+   and domain boundaries"). Each aggregate, policy and View gets a Durable
+   Object class named after it, as `<Model>.<Block><Kind>` (`AGENTS.md`,
+   "Backend entrypoint naming").
 2. **Foldkit.** A Foldkit unit of a web app with its own Model and Messages,
    declared with `Block.make`
    (`examples/workspace/src/blocks/commandPalette/block.ts:11` in
