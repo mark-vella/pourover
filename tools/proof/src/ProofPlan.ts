@@ -133,6 +133,9 @@ export const areas = {
       "apps/backend/test/api/OnboardingRoutes.test.ts",
       "apps/www-app/src/blocks/loggedIn/blocks/onboarding/",
       "apps/www-app/src/blocks/loggedIn/blocks/account/",
+      "apps/www-app/src/pages/account/AccountPage.scene.test.ts",
+      "apps/www-app/src/pages/account/command.test.ts",
+      "apps/www-app/src/pages/account/model.test.ts",
       "apps/www-app/src/service/Onboarding.test.ts",
       "apps/www-app/src/progress-watch.test.ts",
       "apps/www-app/src/init.test.ts",
@@ -253,6 +256,7 @@ export const areas = {
       "apps/www-app/src/golden.test.ts",
       "apps/www-app/src/testing/normalizeHtml.test.ts",
       "apps/www-app/src/testing/goldenPage.test.ts",
+      "apps/www-app/src/pages/account/AccountPage.golden.test.ts",
       "apps/infra/test/browser/www-app.test.ts",
       "apps/infra/test/browser/shot-cases.test.ts",
       "apps/infra/test/browser/StageLock.test.ts",
@@ -450,6 +454,12 @@ const accountScene = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/sc
 const accountCommand = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/command.test.ts");
 
 const accountModel = testsIn("apps/www-app/src/blocks/loggedIn/blocks/account/model.test.ts");
+
+const accountPageScene = testsIn("apps/www-app/src/pages/account/AccountPage.scene.test.ts");
+
+const accountPageCommand = testsIn("apps/www-app/src/pages/account/command.test.ts");
+
+const accountPageModel = testsIn("apps/www-app/src/pages/account/model.test.ts");
 
 const onboardingService = testsIn("apps/www-app/src/service/Onboarding.test.ts");
 
@@ -1741,6 +1751,34 @@ export const promises = {
         accountScene("a correct password signs in again, then resends the deletion under the id it was refused under"),
         accountScene(
           "cancel returns to the delete form with the typed address cleared, and the next deletion gets a new id",
+        ),
+        accountPageCommand("a first deletion goes out for the user's own workflow under a fresh id of the user's own"),
+        accountPageCommand("a resent deletion goes out under the id it was first sent with"),
+        accountPageCommand(
+          "signing in again sends the signed-in address and the typed password, back to the account page",
+        ),
+        besides(
+          "the Effect UI account page's records hold no password and restore no page",
+          accountPageModel(
+            "the recorded page carries no password, keeps the other fields, and does not decode back, so no record restores it",
+          ),
+        ),
+        accountPageScene(
+          "shows who is signed in and keeps deletion closed until the client's own email address is typed",
+        ),
+        accountPageScene("a deletion that commits signs out on this device, then reports the account deleted"),
+        accountPageScene("a lost reply says the deletion is unconfirmed, and the retry resends under the same id"),
+        accountPageScene(
+          "a deletion refused for an old sign-in asks the client to confirm it's you, with both ways offered",
+        ),
+        accountPageScene(
+          "a correct password signs in again, then resends the deletion under the id it was refused under",
+        ),
+        accountPageScene(
+          "cancel returns to the delete form with the typed address cleared, and the next deletion gets a new id",
+        ),
+        accountPageScene(
+          "an expired link's address opens the delete form with its notice, which the address clean-up keeps",
         ),
         onboardingService("sends DeleteAccount for the target under the caller's command id and returns the reply"),
         onboardingService("keeps OnboardingForbidden typed"),
