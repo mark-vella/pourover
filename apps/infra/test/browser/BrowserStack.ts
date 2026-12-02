@@ -129,6 +129,26 @@ export const playwrightAgainst = ({
   );
 
 /**
+ * Makes `folder` the working directory until the scope closes, then moves back. Alchemy keeps the stack's state, bundles
+ * and workerd's Durable Object storage in `.alchemy` under the working directory (AlchemyContextLive,
+ * repos/alchemy/packages/alchemy/src/AlchemyContext.ts:39-52; repos/alchemy/packages/cloudflare/src/LocalRuntime.ts:73-77),
+ * and the deploy builds that layer itself (repos/alchemy/packages/alchemy/src/EvalStack.ts:38-50), so the `dotAlchemy` option is not seen there (measured:
+ * state, bundles and workerd storage still landed in apps/infra/.alchemy). Working inside `folder` is what puts every
+ * file Alchemy writes for the stack there.
+ */
+export const workIn = (folder: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const previous = process.cwd();
+
+      process.chdir(folder);
+
+      return previous;
+    }),
+    (previous) => Effect.sync(() => process.chdir(previous)),
+  );
+
+/**
  * Deploys {@link Stack} on local workerd under `stage`, with its own Alchemy folder, and waits until the app answers
  * through the gateway. It first takes the stage (`StageLock.ts`), so a second run of the same stage is refused and a run
  * killed with SIGKILL is cleared. Closing the scope destroys the stack and stops the dev sidecar that runs workerd, as
@@ -145,21 +165,7 @@ export const serveBrowserStack = Effect.fn("BrowserStack.serve")(function* (stag
     `browser stage ${stage}: Ctrl+C, SIGTERM or closing the terminal stops it and destroys the stack. If it is killed with SIGKILL, run ${cleanCommand}.`,
   );
 
-  // Alchemy resolves its `.alchemy` folder against the working directory (AlchemyContextLive,
-  // repos/alchemy/packages/alchemy/src/AlchemyContext.ts:39-52), and the deploy builds that layer itself
-  // (EvalStack.ts:38-50), so the `dotAlchemy` option is not seen there (measured: state, bundles and workerd storage
-  // still landed in apps/infra/.alchemy). So the command works inside its stage's folder until the stack is destroyed,
-  // and every file Alchemy writes for it lands there.
-  yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const previous = process.cwd();
-
-      process.chdir(lock.folder);
-
-      return previous;
-    }),
-    (previous) => Effect.sync(() => process.chdir(previous)),
-  );
+  yield* workIn(lock.folder);
 
   const options: Core.MakeOptions = { providers, state: Alchemy.localState(), dev: true, stage };
 

@@ -11,7 +11,7 @@ import { expect } from "@effect/vitest";
 
 import { awaitAppReady } from "../local/www-app/awaitAppReady.ts";
 import { destroyUnlessKept } from "../Scenario.ts";
-import { browserStack, playwrightAgainst, playwrightRunner, providers } from "./BrowserStack.ts";
+import { browserStack, playwrightAgainst, playwrightRunner, providers, workIn } from "./BrowserStack.ts";
 import { PlaywrightReport, ranIn } from "./projectRuns.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -22,27 +22,16 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 const Stack = browserStack({ builtApp: true });
 
-// Alchemy keeps the stack's state, bundles and workerd's Durable Object storage in `.alchemy` under the working
-// directory, read when each hook builds its runtime (`AlchemyContext.ts:39-52` in repos/alchemy/packages/alchemy/src,
-// `LocalRuntime.ts:73-77` in repos/alchemy/packages/cloudflare/src). workerd syncs each Durable Object commit to disk
-// on the one thread that serves the Onboarding Worker, so a disk busy with other writes stalls the stack for seconds
-// (docs/guides/browser-tests.md section 2). So this hook makes a fresh folder under the OS temp folder the working
-// directory before the next hook deploys. Closing the stack's scope, after the destroy, moves back and removes it.
+// workerd syncs each Durable Object commit to disk on the one thread that serves the Onboarding Worker, so a disk busy
+// with other writes stalls the stack for seconds (docs/guides/browser-tests.md section 2). So this hook works in a
+// fresh folder under the OS temp folder before the next hook deploys. Closing the stack's scope, after the destroy,
+// moves back and removes it.
 const workFolder = beforeAll(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-browser-" });
 
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const previous = process.cwd();
-
-        process.chdir(folder);
-
-        return previous;
-      }),
-      (previous) => Effect.sync(() => process.chdir(previous)),
-    );
+    yield* workIn(folder);
   }),
 );
 
