@@ -1,5 +1,6 @@
-The definitive C.A.F.E. stack starter repository: Cloudflare, Alchemy and
-Effect, with web apps on Effect UI. Still WIP, based on:
+The definitive C.A.F.E. stack starter repository: Cloudflare, Alchemy, Foldkit
+and Effect. Foldkit joined Effect, and the web apps use its successor, Effect
+UI. Still WIP, based on:
 
 - https://github.com/Effect-TS/cafe/
 - https://github.com/joelhooks/rat-stack
@@ -155,19 +156,6 @@ Each app follows the guide's "Organizing an app"
 - Each app has two TypeScript projects: `tsconfig.app.json` (DOM, `src/**` but
   `src/worker.ts`) and `tsconfig.node.json` (`binding.ts`, `src/worker.ts` and
   the configs). Both emit declarations.
-
-No app imports Foldkit. `packages/ui/www` still lists `foldkit` as a
-devDependency: `packages/ui/www/test/Field.test.ts` holds the package's Field to
-the results of `foldkit/fieldValidation`. That comparison, the pins in
-`pnpm-workspace.yaml`, `repos/foldkit`, `FOLDKIT.md` and the Domain patch's
-Foldkit adapter hunks ("Patched dependencies") remain until a later change
-removes them. Until then, upgrade the Foldkit canary in one change: every
-Foldkit pin in `pnpm-workspace.yaml` and the `repos/foldkit` subtree move to the
-same snapshot together. `minimumReleaseAgeExclude` lists `foldkit` and
-`@foldkit/*` by name, so a new canary needs no entry there. The patched Domain
-Foldkit adapter is built against that snapshot, so rerun its guard with the new
-one, and rerun `pnpm --filter @pourover/ui-www test`, whose comparison reads the
-new snapshot.
 
 All backend Worker and Durable Object implementations live in `apps/backend`.
 This directory may contain multiple independently deployed Workers; do not
@@ -2880,10 +2868,11 @@ decisions shape the next changes:
   alone, 1 of 1). Pull request #105 then rewrote the gate's test and helpers
   without changing the patch, and the gate has not run since. The beta.87
   upgrade re-created the patch with the same hunks, only shifted in `Watch.ts`,
-  under a new hash, `c18af836…`, so the gate is due again. Rerun it whenever
-  that hash changes. It observes the classes its fixture model's host builds
-  (`apps/infra/test/domain-placement/NativeObservation.ts`), the `CounterTotal`
-  View's `Counters.CounterTotalView` among them
+  under a new hash, `c18af836…`, so the gate is due again. Dropping one hunk
+  group, every other hunk byte for byte, gave `4a45363c…`, and the gate stays
+  due. Rerun it whenever that hash changes. It observes the classes its fixture
+  model's host builds (`apps/infra/test/domain-placement/NativeObservation.ts`),
+  the `CounterTotal` View's `Counters.CounterTotalView` among them
   (`apps/infra/test/local/domain-jurisdiction/model.ts:178`, `:201`;
   `apps/infra/test/domain-placement.test.ts:155`), but not the run classes or
   the `DomainDirectory`, which it does not list. The retention drill at the same
@@ -3312,13 +3301,10 @@ git subtree pull --prefix=repos/<dir> <url> <ref> --squash
 ```
 
 A remote serves a commit only by its full SHA, and a pin suffix such as
-drizzle's `ab785fc` or Foldkit's canary `54f8bcd443b4` is abbreviated. Resolve
-it first, for example with
+drizzle's `ab785fc` is abbreviated. Resolve it first, for example with
 `gh api repos/drizzle-team/drizzle-orm/commits/<suffix> --jq .sha`, then run the
 same command with the full SHA:
-`git subtree pull --prefix=repos/drizzle-orm <url> <full-sha> --squash`. A
-Foldkit canary names its full SHA as `sourceCommit` in the preview's
-`preview-release.json`.
+`git subtree pull --prefix=repos/drizzle-orm <url> <full-sha> --squash`.
 
 Effect UI has no release on npm. Its pins are pkg.pr.new snapshots of the
 archived `Effect-TS/ui` at its last commit, and `repos/effect-ui` was added at
@@ -3331,25 +3317,23 @@ comments, so a line number in `repos/effect-ui` is not the line in the installed
 package (measured in review on 2026-12-01: the code is the same). Cite
 `repos/effect-ui`.
 
-| Directory           | Upstream                                          | Upstream ref                                                                                                                                     | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                              |
-| ------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos/alchemy`     | `https://github.com/alchemy-run/alchemy.git`      | `v<version>`                                                                                                                                     | `packages/alchemy` → `alchemy`; `packages/<name>` → `@alchemy.run/<name>` for `acme`, `better-auth`, `cloudflare`, `docker`, `domain`, `drizzle`, `github`, `planetscale` and `sql`; `packages/alchemy-test` → `@alchemy.run/test`                                                                                                                        |
-| `repos/effect`      | `https://github.com/Effect-TS/effect.git`         | `effect@<version>`                                                                                                                               | `packages/effect` → `effect`; `packages/platform/browser` → `@effect/platform-browser`; `packages/platform/node` → `@effect/platform-node`; `packages/platform/node-shared` → the `@effect/platform-node-shared` override; `packages/sql/pg` → `@effect/sql-pg`; `packages/sql/sqlite-do` → `@effect/sql-sqlite-do`; `packages/vitest` → `@effect/vitest` |
-| `repos/drizzle-orm` | `https://github.com/drizzle-team/drizzle-orm.git` | the full SHA of the pin's suffix (`1.0.0-rc.5-ab785fc` → `ab785fcd99710d6d136ffbfd121b7aeb96e4d51d`)                                             | `drizzle-orm` → `drizzle-orm`; `drizzle-kit` → `drizzle-kit`                                                                                                                                                                                                                                                                                              |
-| `repos/effect-ui`   | `https://github.com/Effect-TS/ui.git`             | the full SHA of the snapshot's commit (`@9a74c82` → `9a74c8278e18ceea2ef0aa153d1b78fb69a8694a`)                                                  | `packages/ui` → `@effect/ui`; `packages/ui-kit` → `@effect/ui-kit`; `packages/ui-devtools` → `@effect/ui-devtools`                                                                                                                                                                                                                                        |
-| `repos/foldkit`     | `https://github.com/foldkit/foldkit.git`          | `foldkit@<version>`, or for a canary pin the full SHA of its suffix (`0.170.0-canary.54f8bcd443b4` → `54f8bcd443b4fd18952403a3d02e212abf872d58`) | `packages/foldkit` → `foldkit`; `packages/ui` → `@foldkit/ui`; `packages/oxlint-plugin-foldkit` → `@foldkit/oxlint-plugin`; `packages/vite-plugin-foldkit` → `@foldkit/vite-plugin`; `packages/devtools` → `@foldkit/devtools`; `packages/devtools-mcp` → `@foldkit/devtools-mcp`                                                                         |
+| Directory           | Upstream                                          | Upstream ref                                                                                         | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos/alchemy`     | `https://github.com/alchemy-run/alchemy.git`      | `v<version>`                                                                                         | `packages/alchemy` → `alchemy`; `packages/<name>` → `@alchemy.run/<name>` for `acme`, `better-auth`, `cloudflare`, `docker`, `domain`, `drizzle`, `github`, `planetscale` and `sql`; `packages/alchemy-test` → `@alchemy.run/test`                                                                                                                        |
+| `repos/effect`      | `https://github.com/Effect-TS/effect.git`         | `effect@<version>`                                                                                   | `packages/effect` → `effect`; `packages/platform/browser` → `@effect/platform-browser`; `packages/platform/node` → `@effect/platform-node`; `packages/platform/node-shared` → the `@effect/platform-node-shared` override; `packages/sql/pg` → `@effect/sql-pg`; `packages/sql/sqlite-do` → `@effect/sql-sqlite-do`; `packages/vitest` → `@effect/vitest` |
+| `repos/drizzle-orm` | `https://github.com/drizzle-team/drizzle-orm.git` | the full SHA of the pin's suffix (`1.0.0-rc.5-ab785fc` → `ab785fcd99710d6d136ffbfd121b7aeb96e4d51d`) | `drizzle-orm` → `drizzle-orm`; `drizzle-kit` → `drizzle-kit`                                                                                                                                                                                                                                                                                              |
+| `repos/effect-ui`   | `https://github.com/Effect-TS/ui.git`             | the full SHA of the snapshot's commit (`@9a74c82` → `9a74c8278e18ceea2ef0aa153d1b78fb69a8694a`)      | `packages/ui` → `@effect/ui`; `packages/ui-kit` → `@effect/ui-kit`; `packages/ui-devtools` → `@effect/ui-devtools`                                                                                                                                                                                                                                        |
 
 `pnpm check` fails when a vendored `package.json` names another package or a
 version other than its catalog or `overrides` pin in `pnpm-workspace.yaml`.
 `vendoredPackages` in `tools/vendored-repos/src/VendoredRepos.ts` owns the
 mapping above; add an entry when you pin another package that a vendored
 repository publishes. An override pin is looked up by the package it targets. A
-pin with a commit suffix, `-<sha>` or `-canary.<sha>`, such as drizzle's
-`1.0.0-rc.5-ab785fc` or Foldkit's `0.170.0-canary.54f8bcd443b4`, is compared by
-its release version, because the `package.json` at that commit reads
-`1.0.0-rc.5` or `0.170.0`, and the suffix must start the `git-subtree-split`
-trailer of the latest squash commit for that directory. A pkg.pr.new snapshot
-pin, `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, such as
+pin with a commit suffix, `-<sha>`, such as drizzle's `1.0.0-rc.5-ab785fc`, is
+compared by its release version, because the `package.json` at that commit reads
+`1.0.0-rc.5`, and the suffix must start the `git-subtree-split` trailer of the
+latest squash commit for that directory. A pkg.pr.new snapshot pin,
+`https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, such as
 `https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, must name the package it
 pins as `<name>`, its vendored `package.json` must read `0.0.0`, which a
 snapshot publishes, and `<sha>` must start that trailer too. The check does not
@@ -3370,14 +3354,13 @@ Drizzle patch, the last bullet of this section.
 - `patches/@alchemy.run__domain@2.0.0-beta.87.patch` patches the Domain host,
   which beta.86 moved from `@alchemy.run/cloudflare/src/Domain/index.ts` into
   `@alchemy.run/domain/src/DurableObjects.ts`, shared by the Cloudflare, Rivet
-  and Effect Cluster adapters, and the Domain package's `Api.ts`, `Watch.ts`,
-  `Foldkit.ts` and `Cloudflare/index.ts`. `@alchemy.run/cloudflare` is no longer
-  patched. It holds five hunk groups, each with its own guard in
-  `tools/vendored-repos/test` and its own retirement condition: the queue, the
-  registration, erasure (history, inbox and View), read validation and the
-  Foldkit adapter. A citation `@alchemy.run/domain/src/<file>:N` reads the
-  installed, patched package; `packages/domain/src/<file>:N` in `repos/alchemy`
-  reads upstream.
+  and Effect Cluster adapters, and the Domain package's `Api.ts`, `Watch.ts` and
+  `Cloudflare/index.ts`. `@alchemy.run/cloudflare` is no longer patched. It
+  holds four hunk groups, each with its own guard in `tools/vendored-repos/test`
+  and its own retirement condition: the queue, the registration, erasure
+  (history, inbox and View) and read validation. A citation
+  `@alchemy.run/domain/src/<file>:N` reads the installed, patched package;
+  `packages/domain/src/<file>:N` in `repos/alchemy` reads upstream.
 - The queue hunks keep the shared Domain queue's drain callback scheduled when
   its lease is busy (`drain`,
   `@alchemy.run/domain/src/DurableObjects.ts:430-452`). They also check lease
@@ -3641,40 +3624,23 @@ Drizzle patch, the last bullet of this section.
   fails when the vendored `events` handlers or `markCaughtUp` change; retire the
   hunks once upstream judges the key before history and that test's refusal case
   passes without them.
-- The Foldkit adapter hunks make `@alchemy.run/domain/Foldkit` run on the pinned
-  Foldkit canary. Upstream's adapter builds Commands with `execute`, which the
-  canary's `Command.define` rejects at load, and its watch is a raw Subscription
-  entry that a Block's registry does not host (measured on 2026-11-12). The
-  patched `src/Foldkit.ts` builds each Command and query with a `handler` that
-  yields the Api client once (`:120`, `:212-255`, `:288-325`), and `watch`
-  returns an entry for a Block's `makeSubscriptions` with
-  `{ name, messages, key, isEnabled?, toMessage, onFailure, onDefect }`, whose
-  `isEnabled` becomes the entry's `when` (`:380`, `:403-412`, `watchRead` at
-  `:490-538`). `watchRead` logs `Domain watch defect` at ERROR with the full
-  Cause before `onDefect` maps it. `events` is not migrated, because nothing
-  uses it. No app imports the adapter.
-  `tools/vendored-repos/test/domain-foldkit-patch.test.ts` fails when the
-  vendored `commandDefinitions`, `queryDefinition` or `watchRead` stop building
-  with `execute` and a raw entry; retire the hunks once upstream targets the
-  Foldkit release that Blocks and Effect Layers (foldkit#1655) land in, and
-  `pnpm --filter @pourover/www-app test` and `www-app.test.ts` pass without
-  them.
 - Every snippet guard refuses an anchor that occurs more than once in the
   vendored source (`ambiguousAnchors` in
   `tools/vendored-repos/test/support/ambiguousAnchors.ts`), because a presence
   or order check on a duplicated anchor can read a copy that is not the code it
   guards.
-- The Domain patch changes `DurableObjects`, `Api`, `Watch`, `Foldkit` and
+- The Domain patch changes `DurableObjects`, `Api`, `Watch` and
   `Cloudflare/index`, the last for the re-export, each in `src` and `lib`
   JavaScript, with `lib` declarations where the declared types change
-  (`DurableObjects`, `Foldkit` and `Cloudflare/index`). The `lib` files are
-  tsrs's emit of the patched `src`, which reproduces the published `lib` from
-  the unpatched `src` byte for byte, apart from the trailing `sourceMappingURL`
-  line (measured on 2026-11-12 for each file, and again on beta.87 on
-  2026-12-01). `docs/guides/domain-jurisdiction-patch.md` gives the build
-  (section 2), the erasure, registration, read-validation and adapter hunks and
-  the beta.86 layout they follow (section 5), each retirement condition
-  (section 6) and the patch hash (section 2).
+  (`DurableObjects` and `Cloudflare/index`). The `lib` files are tsrs's emit of
+  the patched `src`, which reproduces the published `lib` from the unpatched
+  `src` byte for byte, apart from the trailing `sourceMappingURL` line (measured
+  on 2026-11-12 for each file, and again on beta.87 on 2026-12-01). The emit of
+  the four patched modules equals the patch's `lib` files (measured on
+  2026-12-02). `docs/guides/domain-jurisdiction-patch.md` gives the build
+  (section 2), the erasure, registration and read-validation hunks and the
+  beta.86 layout they follow (section 5), each retirement condition (section 6)
+  and the patch hash (section 2).
 - The hunk groups retire separately. The Domain patch is keyed by the exact
   version, and pnpm refuses to install an unused patch, so every
   `@alchemy.run/domain` bump must re-create or delete it.
@@ -3749,8 +3715,9 @@ or report a test result.
   - **Where tests live.** The skill's rule holds since 2026-11-15: every test,
     fake and test helper lives in its workspace's `test/` directory ("File
     naming"). Two things stay where they are. `apps/www-*` keep their tests
-    beside the code, as `EFFECT_UI.md` prescribes, with `src/testing/**`. The
-    recording Worker entries (`auth/recording/worker.ts`,
+    beside the code, as Effect UI's testing guide puts them
+    (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`), with
+    `src/testing/**`. The recording Worker entries (`auth/recording/worker.ts`,
     `onboarding/recording/worker.ts`) are deployable entries for the test
     stacks, not fakes, and `apps/infra/.oxlintrc.json` keeps them out of every
     stage. Pinned: `pourover-test-placement/in-test-folder` refuses a test file

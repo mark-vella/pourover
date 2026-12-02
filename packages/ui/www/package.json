@@ -16,7 +16,6 @@
   "devDependencies": {
     "@effect/vitest": "catalog:development",
     "@pourover/vitest-config": "workspace:*",
-    "foldkit": "catalog:runtime",
     "happy-dom": "catalog:development",
     "vitest": "catalog:development"
   }

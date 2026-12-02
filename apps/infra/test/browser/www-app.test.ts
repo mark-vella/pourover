@@ -11,7 +11,7 @@ import { expect } from "@effect/vitest";
 
 import { awaitAppReady } from "../local/www-app/awaitAppReady.ts";
 import { destroyUnlessKept } from "../Scenario.ts";
-import { browserStack, playwrightAgainst, playwrightRunner, providers } from "./BrowserStack.ts";
+import { browserStack, playwrightAgainst, playwrightRunner, providers, workIn } from "./BrowserStack.ts";
 import { PlaywrightReport, ranIn } from "./projectRuns.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -22,8 +22,21 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 
 const Stack = browserStack({ builtApp: true });
 
+// workerd syncs each Durable Object commit to disk on the one thread that serves the Onboarding Worker, so a disk busy
+// with other writes stalls the stack for seconds (docs/guides/browser-tests.md section 2). So this hook works in a
+// fresh folder under the OS temp folder before the next hook deploys. Closing the stack's scope, after the destroy,
+// moves back and removes it.
+const workFolder = beforeAll(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-browser-" });
+
+    yield* workIn(folder);
+  }),
+);
+
 const stack = beforeAll(
-  deploy(Stack).pipe(
+  Effect.andThen(workFolder, deploy(Stack)).pipe(
     Effect.flatMap(({ app, built }) =>
       built === undefined
         ? Effect.die("the browser stack was asked for its built app and returned no URL for it")

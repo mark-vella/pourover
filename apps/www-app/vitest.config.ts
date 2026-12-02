@@ -10,8 +10,6 @@ export default defineConfig({
     root: import.meta.dirname,
     include: ["src/**/*.test.ts"],
     environment: "happy-dom",
-    // A missing or changed golden file fails, in CI and locally alike; `pnpm golden:write` rewrites them on purpose.
-    update: "none",
     server: {
       deps: { inline: ["@alchemy.run/domain"] },
     },

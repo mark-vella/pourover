@@ -48,7 +48,6 @@ const requiredTerms = [
   "composition",
   "jurisdiction",
   "workflow",
-  "canary",
   "Block",
   "component",
   "Scene",
