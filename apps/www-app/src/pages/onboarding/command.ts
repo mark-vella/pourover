@@ -64,9 +64,8 @@ export class SendStep extends Command.Service<SendStep>()("@pourover/www-app/pag
 
           return yield* sent.pipe(
             Effect.as(OnboardingPageMessage.SucceededStep()),
-            Effect.catch((error) =>
-              Effect.succeed(OnboardingPageMessage.FailedStep({ intent, problem: toProblem(error), commandId })),
-            ),
+            Effect.mapError(toProblem),
+            Effect.catch((problem) => Effect.succeed(OnboardingPageMessage.FailedStep({ intent, problem, commandId }))),
           );
         });
     }),
@@ -86,10 +85,11 @@ export class StopReminders extends Command.Service<StopReminders>()(
 
       return ({ userId }) =>
         onboarding.stopReminders({ userId }).pipe(
-          Effect.map((progress) => OnboardingPageMessage.SucceededStopReminders({ progress })),
-          Effect.catch((error) =>
-            Effect.succeed(OnboardingPageMessage.FailedStopReminders({ problem: toProblem(error) })),
-          ),
+          Effect.mapBoth({
+            onSuccess: (progress) => OnboardingPageMessage.SucceededStopReminders({ progress }),
+            onFailure: toProblem,
+          }),
+          Effect.catch((problem) => Effect.succeed(OnboardingPageMessage.FailedStopReminders({ problem }))),
         );
     }),
   );

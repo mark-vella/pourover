@@ -1,6 +1,5 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -13,13 +12,8 @@ import { UserId } from "@pourover/onboarding/UserId";
 
 import { Password } from "../../domain/Password.ts";
 import { ApplicationRoute } from "../../routes.ts";
-import {
-  AuthSession,
-  type AuthenticationUnavailable,
-  type EmailNotVerified,
-  type InvalidCredentials,
-} from "../../service/AuthSession.ts";
-import { type DeletionFailure, Onboarding } from "../../service/Onboarding.ts";
+import { AuthSession } from "../../service/AuthSession.ts";
+import { Onboarding } from "../../service/Onboarding.ts";
 import { AccountPageMessage } from "./message.ts";
 import { PasswordChangeProblem, PasswordProblem, Problem } from "./model.ts";
 
@@ -30,21 +24,14 @@ const LINK_RESEND_WAIT = Duration.seconds(30);
 /** Where a sign-in again, by password or by link, lands: this page. */
 const accountCallback = () => ApplicationRoute.Account.href();
 
-const toProblem = (error: DeletionFailure): Problem =>
-  Match.valueTags(error, {
-    OnboardingForbidden: () => Problem.Forbidden(),
-    ReauthenticationRequired: () => Problem.ReauthenticationRequired(),
-    Unauthorized: () => Problem.SignedOut(),
-    AuthenticationUnavailable: () => Problem.Unavailable(),
-    OnboardingUnavailable: () => Problem.Unavailable(),
-  });
+const failedDeletion = (problem: Problem, commandId: ClientCommandId) =>
+  Effect.succeed(AccountPageMessage.FailedDeleteAccount({ problem, commandId }));
 
-const toPasswordProblem = (error: InvalidCredentials | EmailNotVerified | AuthenticationUnavailable): PasswordProblem =>
-  Match.valueTags(error, {
-    InvalidCredentials: () => PasswordProblem.Wrong(),
-    EmailNotVerified: () => PasswordProblem.Unverified(),
-    AuthenticationUnavailable: () => PasswordProblem.Unchecked(),
-  });
+const failedSignInAgain = (problem: PasswordProblem, commandId: ClientCommandId) =>
+  Effect.succeed(AccountPageMessage.FailedSignInAgain({ commandId, problem }));
+
+const failedPasswordChange = (problem: PasswordChangeProblem) =>
+  Effect.succeed(AccountPageMessage.FailedChangePassword({ problem }));
 
 export class LoadSignedInEmail extends Command.Service<LoadSignedInEmail>()(
   "@pourover/www-app/pages/account/command/LoadSignedInEmail",
@@ -85,9 +72,13 @@ export class DeleteAccount extends Command.Service<DeleteAccount>()(
 
           return yield* onboarding.deleteAccount({ userId, commandId }).pipe(
             Effect.as(AccountPageMessage.SucceededDeleteAccount()),
-            Effect.catch((error) =>
-              Effect.succeed(AccountPageMessage.FailedDeleteAccount({ problem: toProblem(error), commandId })),
-            ),
+            Effect.catchTags({
+              OnboardingForbidden: () => failedDeletion(Problem.Forbidden(), commandId),
+              ReauthenticationRequired: () => failedDeletion(Problem.ReauthenticationRequired(), commandId),
+              Unauthorized: () => failedDeletion(Problem.SignedOut(), commandId),
+              AuthenticationUnavailable: () => failedDeletion(Problem.Unavailable(), commandId),
+              OnboardingUnavailable: () => failedDeletion(Problem.Unavailable(), commandId),
+            }),
           );
         });
     }),
@@ -109,9 +100,11 @@ export class SignInAgain extends Command.Service<SignInAgain>()("@pourover/www-a
       return ({ commandId, email, password }) =>
         authSession.signIn({ credentials: { email, password }, callbackURL: accountCallback() }).pipe(
           Effect.as(AccountPageMessage.SucceededSignInAgain({ commandId })),
-          Effect.catch((error) =>
-            Effect.succeed(AccountPageMessage.FailedSignInAgain({ commandId, problem: toPasswordProblem(error) })),
-          ),
+          Effect.catchTags({
+            InvalidCredentials: () => failedSignInAgain(PasswordProblem.Wrong(), commandId),
+            EmailNotVerified: () => failedSignInAgain(PasswordProblem.Unverified(), commandId),
+            AuthenticationUnavailable: () => failedSignInAgain(PasswordProblem.Unchecked(), commandId),
+          }),
         );
     }),
   );
@@ -168,20 +161,14 @@ export class ChangePassword extends Command.Service<ChangePassword>()(
       return ({ currentPassword, newPassword }) =>
         authSession.changePassword({ currentPassword, newPassword }).pipe(
           Effect.as(AccountPageMessage.SucceededChangePassword()),
-          Effect.catch((error) =>
-            Effect.succeed(
-              AccountPageMessage.FailedChangePassword({
-                problem: Match.valueTags(error, {
-                  WrongPassword: () => PasswordChangeProblem.Wrong(),
-                  NoPassword: () => PasswordChangeProblem.NoPassword(),
-                  PasswordRejected: () => PasswordChangeProblem.Rejected(),
-                  TooManyRequests: () => PasswordChangeProblem.TooManyRequests(),
-                  SessionEnded: () => PasswordChangeProblem.SignedOut(),
-                  AuthenticationUnavailable: () => PasswordChangeProblem.Unavailable(),
-                }),
-              }),
-            ),
-          ),
+          Effect.catchTags({
+            WrongPassword: () => failedPasswordChange(PasswordChangeProblem.Wrong()),
+            NoPassword: () => failedPasswordChange(PasswordChangeProblem.NoPassword()),
+            PasswordRejected: () => failedPasswordChange(PasswordChangeProblem.Rejected()),
+            TooManyRequests: () => failedPasswordChange(PasswordChangeProblem.TooManyRequests()),
+            SessionEnded: () => failedPasswordChange(PasswordChangeProblem.SignedOut()),
+            AuthenticationUnavailable: () => failedPasswordChange(PasswordChangeProblem.Unavailable()),
+          }),
         );
     }),
   );
