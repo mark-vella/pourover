@@ -36,12 +36,29 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
 
 5. **Move Effect UI in one change.** Its three snapshot pins (`@effect/ui`, `@effect/ui-kit`, `@effect/ui-devtools`)
    and `repos/effect-ui` move to the same commit together. `EFFECT_UI.md` follows the subtree; read the guide's diff in
-   the pull and update `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure. When an
-   Effect release ships `effect/ui`, move to it instead: rewrite the `@effect/ui*` specifiers, drop the pkg.pr.new pins,
-   the subtree with `EFFECT_UI.md`, the pkg.pr.new pin form in `tools/vendored-repos` and `allowedExperimentalApis` in
-   `tsconfig.base.json` (the "Vendored Repositories" paragraph on Effect UI). Check:
-   `pnpm --filter @pourover/www-app test`, `pnpm --filter @pourover/www-backoffice test` and
-   `pnpm --filter @pourover/ui-www test`.
+   the pull and update `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure.
+
+   When an Effect release ships `effect/ui`, move to it instead (the "Vendored Repositories" paragraph on Effect UI).
+   Rewrite every specifier: `@effect/ui/X` becomes `effect/ui/X` and `@effect/ui-kit/X` becomes `effect/ui/kit/X`,
+   test modules included (`@effect/ui/testing/X`, `@effect/ui/html/testing/X`). Read the release's `exports` for
+   where `@effect/ui-devtools` moved before you rewrite it. Then change every place that names the packages, found
+   with `rg -l '@effect/ui|effect-ui|EFFECT_UI' -g '!repos' --hidden`:
+   - the three pins in the `runtime` and `development` catalogs of `pnpm-workspace.yaml`, and their comment;
+   - each `package.json` that lists them: `apps/www-app`, `apps/www-backoffice` and `packages/ui/www`;
+   - the `allowed-packages` allowlists in the `.oxlintrc.json` of those three workspaces;
+   - `allowedExperimentalApis` in `tsconfig.base.json`;
+   - the three `effect-ui` entries of `vendoredPackages` in `tools/vendored-repos/src/VendoredRepos.ts`, its
+     pkg.pr.new pin form (`pkgPrNewSnapshot`, `pkgPrNewVersion`) and the cases that use it in
+     `tools/vendored-repos/test/VendoredRepos.test.ts`;
+   - `repos/effect-ui` (remove the subtree), the `EFFECT_UI.md` symlink and its entry in `.oxfmtrc.json`, and the
+     `repos/effect-ui` row of the "Vendored Repositories" table in `AGENTS.md`;
+   - `devToolPackages` in `apps/infra/test/build/BundleRules.ts`, the `DevToolsVite` import in each app's
+     `vite.config.ts`, and the devtools server in `.mcp.json` if its address moves;
+   - every `repos/effect-ui/...` citation and `EFFECT_UI.md` mention, in `AGENTS.md`, `README.md`, the apps'
+     `AGENTS.md`, the guides, the skills and test comments, which step 8 checks for the documents.
+
+   Check: `pnpm --filter @pourover/www-app test`, `pnpm --filter @pourover/www-backoffice test`,
+   `pnpm --filter @pourover/ui-www test` and `pnpm --filter @pourover/vendored-repos test`.
 
 6. **Read what the release changes.** For Alchemy, read its post under `repos/alchemy/website/src/content/docs/blog/`
    after step 3. Read "Contract evolution" for what a Domain release that changes the wire or the class names needs,
