@@ -600,7 +600,7 @@ describe("onboarding view", () => {
 
       s.given(UiStruct.evolve(loaded(progress), { reminderStop }))
         .expect(Locator.text(shown))
-        .toExist()
+        .toHaveAttribute("role", "status")
         .expect(role("alert"))
         .toBeAbsent();
     }),
@@ -929,5 +929,46 @@ describe("an expired account case", () => {
           .expect(role("alert"))
           .toBeAbsent();
       }),
+  );
+});
+
+describe("what the page announces", () => {
+  it.effect.each([
+    { name: "finishing", progress: finishing, text: "We are setting up your account. This takes a moment." },
+    {
+      name: "resolution required",
+      progress: resolutionRequired,
+      text: "Your onboarding is saved, but we could not finish setting up your account. It is on hold until the problem is resolved, and this page updates when it is.",
+    },
+    {
+      name: "abandoned",
+      progress: abandoned,
+      text: "Your onboarding is saved, but setting up your account has stopped and will not continue on its own.",
+    },
+    { name: "completed", progress: completed, text: "Your onboarding is complete." },
+    {
+      name: "expired",
+      progress: { state: "not-started", next: [] } satisfies Progress,
+      text: "We are removing the onboarding details you gave us, your display name and country. Your account stays. You can start onboarding again soon, and this page updates when you can.",
+    },
+  ])("announces the $name screen in its status region", ({ progress, text }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(loaded(progress)).expect(announcer).toHaveText(text).expect(announcer).toHaveAttribute("role", "status");
+    }),
+  );
+
+  it.effect.each([
+    { problem: Problem.SignedOut(), text: "Your session has ended. Sign in again." },
+    { problem: Problem.Forbidden(), text: "This onboarding belongs to another account." },
+  ])("a page stopped by $problem._tag says why in an alert", ({ problem, text }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(UiStruct.evolve(initial, { workflow: Workflow.Failed({ problem }) }))
+        .expect(role("alert"))
+        .toHaveText(text);
+    }),
   );
 });

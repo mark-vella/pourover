@@ -29,7 +29,6 @@
     ".windsurf/**",
     "tools/oxlint/anti-slop/**",
     "docs/proof/**",
-    "packages/onboarding/openapi/**",
-    "apps/www-*/src/testing/golden/**"
+    "packages/onboarding/openapi/**"
   ]
 }

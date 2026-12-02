@@ -36,8 +36,7 @@ sections below add what this app needs on top of them.
 - **Tests.** `src/App.play.test.ts` drives the whole app on Effect UI's test
   host over the real onboarding model (`src/testing/hostedOnboarding.ts`);
   `src/App.browser.test.ts` mounts it on the browser host in happy-dom for the
-  progress watch and the reset token; `src/golden.test.ts` compares every screen
-  state's markup and title with the files under `src/testing/golden/`.
+  progress watch and the reset token.
 
 ## What this app adds to the backoffice's departures
 

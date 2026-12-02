@@ -431,6 +431,36 @@ describe("landing", () => {
   );
 });
 
+describe("document title", () => {
+  it.effect.each([
+    { url: "/", session: "signed out", shows: role("heading", { name: "Welcome to Pourover" }), title: "Pourover" },
+    { url: "/login", session: "signed out", shows: signInHeading, title: "Login | Pourover" },
+    {
+      url: "/reset-password?token=Rk8sWz4y",
+      session: "signed out",
+      shows: role("heading", { name: "Choose a new password" }),
+      title: "ResetPassword | Pourover",
+    },
+    { url: "/missing", session: "signed out", shows: shown(notFound("/missing")), title: "NotFound | Pourover" },
+    { url: "/onboarding", session: "signed in", shows: onboardingHeading, title: "Onboarding | Pourover" },
+    {
+      url: "/account",
+      session: "signed in",
+      shows: shown("Signed in as sam@example.com"),
+      title: "Account | Pourover",
+    },
+    { url: "/missing", session: "signed in", shows: shown(notFound("/missing")), title: "NotFound | Pourover" },
+  ] as const)("$url, $session, is titled $title", ({ url, session, shows, title }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(shows).toExist();
+
+      expect(play.root.head().title).toBe(title);
+    }).pipe(within(world(url, session === "signed in" ? signedIn : signedOut))),
+  );
+});
+
 describe("in the app", () => {
   it.effect("a successful sign-in lands on onboarding, which starts the workflow", () =>
     Effect.gen(function* () {

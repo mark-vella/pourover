@@ -22,7 +22,7 @@ import { AuthSession, InvalidCredentials, PasswordRejected } from "../../service
 import { EmailField, PasswordField, RequestPasswordReset, ResetPassword, SendMagicLink, SignIn } from "./command.ts";
 import { LoginPage, LoginPageNoDeps } from "./LoginPage.ts";
 import { LoginPageMessage } from "./message.ts";
-import { AuthProblem, initModel } from "./model.ts";
+import { AuthProblem, Mode, Submission, initModel } from "./model.ts";
 
 const { label, role } = HtmlLocator;
 
@@ -233,6 +233,48 @@ describe("password reset", () => {
         .toHaveText("Sign-in is unavailable right now. Try again in a moment.")
         .expect(role("button", { name: "Set new password" }))
         .toHaveAttribute(ariaDisabled, false);
+    }),
+  );
+});
+
+describe("login notices", () => {
+  const typed = UiStruct.evolve(initModel(), { email: Valid({ value: "sam@example.com" }) });
+
+  it.effect.each([
+    {
+      model: UiStruct.evolve(typed, {
+        mode: Mode.SignUp(),
+        submission: Submission.Failed({ problem: AuthProblem.SignUpRejected() }),
+      }),
+      role: "alert",
+      text: "Check your name, email and password",
+    },
+    {
+      model: UiStruct.evolve(typed, {
+        mode: Mode.SignUp(),
+        submission: Submission.SentVerification({ email: "sam@example.com" }),
+      }),
+      role: "status",
+      text: "Check sam@example.com for a link to verify your account.",
+    },
+    {
+      model: UiStruct.evolve(typed, { submission: Submission.SentMagicLink({ email: "sam@example.com" }) }),
+      role: "status",
+      text: "Check sam@example.com for a sign-in link.",
+    },
+    {
+      model: UiStruct.evolve(initModel(), {
+        mode: Mode.ChooseNewPassword({ token: redactResetToken("t0ken") }),
+        submission: Submission.Failed({ problem: AuthProblem.PasswordRejected() }),
+      }),
+      role: "alert",
+      text: "Choose a password of 8 to 128 characters",
+    },
+  ] as const)("shows $text as its one $role region", ({ model, role: shownRole, text }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model).expect(role(shownRole)).toHaveText(text);
     }),
   );
 });

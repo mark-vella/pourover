@@ -35,7 +35,15 @@ import {
   WaitBeforeSendingLinkAgain,
 } from "./command.ts";
 import { AccountPageEvents, AccountPageMessage } from "./message.ts";
-import { Deletion, Identity, PasswordChangeProblem, PasswordProblem, Problem, initModel } from "./model.ts";
+import {
+  Deletion,
+  Identity,
+  PasswordChange,
+  PasswordChangeProblem,
+  PasswordProblem,
+  Problem,
+  initModel,
+} from "./model.ts";
 
 const { label, role } = HtmlLocator;
 
@@ -285,6 +293,35 @@ describe("account view", () => {
         .toExist()
         .expect(deleteButton)
         .toHaveAttribute(ariaDisabled, "true");
+    }),
+  );
+});
+
+describe("account problems", () => {
+  it.effect.each([
+    {
+      model: UiStruct.evolve(initModel(userId, atAccount), { identity: Identity.Unavailable() }),
+      text: "We could not load your account details.",
+    },
+    {
+      model: UiStruct.evolve(signedIn, {
+        passwordChange: PasswordChange.Failed({ problem: PasswordChangeProblem.Rejected() }),
+      }),
+      text: "Choose a new password of 8 to 128 characters.",
+    },
+    {
+      model: UiStruct.evolve(signedIn, {
+        passwordChange: PasswordChange.Failed({ problem: PasswordChangeProblem.SignedOut() }),
+      }),
+      text: "Your session has ended. Sign in again.",
+    },
+  ])("shows $text in an alert", ({ model, text }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model)
+        .expect(holding(role("alert"), text))
+        .toExist();
     }),
   );
 });
