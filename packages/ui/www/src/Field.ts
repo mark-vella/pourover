@@ -129,18 +129,10 @@ export const match = <A, B, C = B, D = B, E = B>(
     readonly onValid: (value: A) => D;
     readonly onInvalid: (invalid: { readonly value: A; readonly errors: Array.NonEmptyReadonlyArray<string> }) => E;
   },
-): B | C | D | E => {
-  if (fields.$is("NotValidated")(field)) {
-    return handlers.onNotValidated(field.value);
-  }
-
-  if (fields.$is("Validating")(field)) {
-    return handlers.onValidating(field.value);
-  }
-
-  if (fields.$is("Valid")(field)) {
-    return handlers.onValid(field.value);
-  }
-
-  return handlers.onInvalid({ value: field.value, errors: field.errors });
-};
+) =>
+  fields.$match(field, {
+    NotValidated: ({ value }) => handlers.onNotValidated(value),
+    Validating: ({ value }) => handlers.onValidating(value),
+    Valid: ({ value }) => handlers.onValid(value),
+    Invalid: ({ value, errors }) => handlers.onInvalid({ value, errors }),
+  });
