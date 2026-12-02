@@ -1,8 +1,5 @@
 {
   "mcpServers": {
-    "foldkit-devtools": {
-      "command": "pnpm",
-      "args": ["--filter", "@pourover/www-app", "exec", "foldkit-devtools-mcp"]
-    }
+    "effect-ui-devtools": { "type": "http", "url": "http://127.0.0.1:4774/mcp" }
   }
 }

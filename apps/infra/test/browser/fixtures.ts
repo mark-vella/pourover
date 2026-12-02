@@ -47,8 +47,8 @@ const visitorOf = (page: Page, email: string): Visitor => {
   return { email, liveReads };
 };
 
-// The Foldkit DevTools overlay that the dev server injects, hidden from every screenshot.
-const withoutDevTools = "#foldkit-devtools { display: none !important; }";
+// The Effect UI DevTools overlay and its highlight box that the dev server injects, hidden from every screenshot.
+const withoutDevTools = "[data-effect-ui-devtools], [data-effect-ui-devtools-highlight] { display: none !important; }";
 
 /** Writes a full-page screenshot of `page`, `<viewport width>-<screen>.png`, where `shotsDir` names. */
 type Shoot = (screen: string, page?: Page) => Promise<void>;
