@@ -10,7 +10,6 @@
             "allow": [
               "effect",
               "effect/**",
-              "@effect/ui",
               "@effect/ui/Command",
               "@effect/ui/Component",
               "@effect/ui/Feature",
@@ -30,7 +29,6 @@
               "@effect/ui/Validation",
               "@effect/ui/View",
               "@effect/ui/Virtualizer",
-              "@effect/ui/html",
               "@effect/ui/html/BrowserHost",
               "@effect/ui/html/BrowserRouter",
               "@effect/ui/html/Canvas",
@@ -59,7 +57,6 @@
             "allow": [
               "effect",
               "effect/**",
-              "@effect/ui",
               "@effect/ui/Command",
               "@effect/ui/Component",
               "@effect/ui/Feature",
@@ -79,7 +76,6 @@
               "@effect/ui/Validation",
               "@effect/ui/View",
               "@effect/ui/Virtualizer",
-              "@effect/ui/html",
               "@effect/ui/html/BrowserHost",
               "@effect/ui/html/BrowserRouter",
               "@effect/ui/html/Canvas",
