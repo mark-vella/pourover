@@ -86,7 +86,7 @@ pourover/
 ├── apps/                       # Runnable / deployable applications
 │   ├── native-app/             # Main Expo / React Native mobile app
 │   ├── www-app/                # Main Foldkit web app
-│   ├── www-backoffice/         # Foldkit backoffice web app
+│   ├── www-backoffice/         # Effect UI backoffice web app
 │   ├── www-marketing/          # Foldkit marketing website
 │   ├── backend/                # Worker and Durable Object implementations
 │   └── infra/                  # Alchemy stacks and deployment composition
@@ -128,11 +128,12 @@ Pourover departs from it, each with its reason, and those overrides bind every
 template.
 
 The apps are moving from Foldkit to Effect UI, Foldkit's successor, in steps.
-Effect UI is already pinned and vendored ("Vendored Repositories") but nothing
-imports it yet, so every `www-*` app is still the Foldkit app this section
-describes until a later change moves it. Its guide is `EFFECT_UI.md` at the
-repository root, a symlink to `repos/effect-ui/LLMS.md` that the root
-`.oxfmtrc.json` ignores, as it ignores `FOLDKIT.md`.
+Effect UI is pinned and vendored ("Vendored Repositories"), and
+`apps/www-backoffice` already runs on it, as its own `AGENTS.md` describes; the
+www-app follows, and until it does it is the Foldkit app this section describes.
+Its guide is `EFFECT_UI.md` at the repository root, a symlink to
+`repos/effect-ui/LLMS.md` that the root `.oxfmtrc.json` ignores, as it ignores
+`FOLDKIT.md`.
 
 Each app copies the layout of that commit's workspace example,
 `repos/foldkit/examples/workspace`:
