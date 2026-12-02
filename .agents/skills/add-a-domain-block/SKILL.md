@@ -33,8 +33,9 @@ page does not repeat it.
    a new maintenance command until `tools/client-maintenance` has its subcommand; read
    `docs/guides/client-maintenance.md`. Check: `pnpm --filter @pourover/client-maintenance test`.
 
-   A command or read the www-app sends also gets its call in `apps/www-app/src/service/Onboarding.ts`. Read "A Domain
-   View is watched through Alchemy's Foldkit adapter" in `apps/www-app/AGENTS.md` for a read. Check:
+   A command the www-app sends also gets its call in `apps/www-app/src/service/Onboarding.ts`. A View the page
+   watches gets a Subscription over the Api client, as `apps/www-app/src/pages/onboarding/watchClientProgress.ts`
+   is. Check:
    `pnpm --filter @pourover/www-app test`.
 
 5. **Implement an External System or middleware in the backend.** The package declares it; its adapter lives in
