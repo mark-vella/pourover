@@ -1,29 +1,34 @@
 /// <reference types="vite/client" />
-// Transitional: records the Foldkit views' markup so the Effect UI port can be compared with it; the migration's last unit deletes it.
+// Transitional: holds the Effect UI app's markup to the Foldkit views' recorded markup; the migration's last unit deletes it.
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { Invalid, Valid } from "foldkit/fieldValidation";
-import { given, scene, tap } from "foldkit/scene";
-import { modifyFields } from "foldkit/struct";
 import { describe, expect } from "vitest";
 
+import * as BrowserCase from "@effect/ui/html/testing/BrowserCase";
+import * as Case from "@effect/ui/testing/Case";
+import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
+import { Invalid, Valid } from "@pourover/ui-www/Field";
 
-// Foldkit's own DOM renderer, which `foldkit` does not export: the patch its runtime runs on every render.
-import { patch } from "../node_modules/foldkit/dist/vdom.js";
-import { ApplicationBlock, layer } from "./index.ts";
-import { initEmployeeForm, initLogin } from "./init.ts";
-import { Creation, type EmployeeForm, type Login, LoginRequest, type Model, Session } from "./model.ts";
+import { App } from "./App.ts";
+import {
+  Creation,
+  type EmployeeForm,
+  type Login,
+  LoginRequest,
+  type Model,
+  Session,
+  initEmployeeForm,
+  initLogin,
+} from "./model.ts";
+import { BackofficeSession } from "./service/BackofficeSession.ts";
 import { normalizeDocument } from "./testing/normalizeHtml.ts";
-import { title } from "./view.ts";
-
-const subject = { block: ApplicationBlock, layer };
 
 const owner = { userId: "u-owner", email: "owner@example.test" };
 
@@ -31,18 +36,18 @@ const signedOut = (login: Login = initLogin(), ended = false): Model => ({
   session: Session.SignedOut({ login, ended }),
 });
 
-const typedLogin = modifyFields(initLogin(), { email: () => Valid({ value: "owner@example.test" }) });
+const typedLogin = UiStruct.evolve(initLogin(), { email: Valid({ value: "owner@example.test" }) });
 
 const signedIn = (form: EmployeeForm = initEmployeeForm()): Model => ({
   session: Session.SignedIn({ identity: owner, form }),
 });
 
-const filled = modifyFields(initEmployeeForm(), {
-  name: () => Valid({ value: "Ada Lovelace" }),
-  email: () => Valid({ value: "Ada@Example.test" }),
+const filled = UiStruct.evolve(initEmployeeForm(), {
+  name: Valid({ value: "Ada Lovelace" }),
+  email: Valid({ value: "Ada@Example.test" }),
 });
 
-const withCreation = (creation: Creation): Model => signedIn(modifyFields(filled, { creation: () => creation }));
+const withCreation = (creation: Creation): Model => signedIn(UiStruct.evolve(filled, { creation }));
 
 const plainStates: ReadonlyArray<readonly [name: string, model: Model]> = [
   ["loading", { session: Session.Loading() }],
@@ -51,18 +56,18 @@ const plainStates: ReadonlyArray<readonly [name: string, model: Model]> = [
   [
     "signed-out-invalid-email",
     signedOut(
-      modifyFields(initLogin(), {
-        email: () => Invalid({ value: "owner", errors: ["Enter a valid email address"] }),
+      UiStruct.evolve(initLogin(), {
+        email: Invalid({ value: "owner", errors: ["Enter a valid email address"] }),
       }),
     ),
   ],
-  ["signed-out-sending", signedOut(modifyFields(typedLogin, { request: () => LoginRequest.Sending() }))],
+  ["signed-out-sending", signedOut(UiStruct.evolve(typedLogin, { request: LoginRequest.Sending() }))],
   [
     "signed-out-sent",
-    signedOut(modifyFields(typedLogin, { request: () => LoginRequest.Sent({ email: "owner@example.test" }) })),
+    signedOut(UiStruct.evolve(typedLogin, { request: LoginRequest.Sent({ email: "owner@example.test" }) })),
   ],
-  ["signed-out-refused", signedOut(modifyFields(typedLogin, { request: () => LoginRequest.Refused() }))],
-  ["signed-out-unavailable", signedOut(modifyFields(typedLogin, { request: () => LoginRequest.Unavailable() }))],
+  ["signed-out-refused", signedOut(UiStruct.evolve(typedLogin, { request: LoginRequest.Refused() }))],
+  ["signed-out-unavailable", signedOut(UiStruct.evolve(typedLogin, { request: LoginRequest.Unavailable() }))],
   ["denied", { session: Session.Denied() }],
   ["unavailable", { session: Session.Unavailable() }],
   ["signing-out", { session: Session.SigningOut() }],
@@ -71,9 +76,9 @@ const plainStates: ReadonlyArray<readonly [name: string, model: Model]> = [
   [
     "signed-in-invalid",
     signedIn(
-      modifyFields(initEmployeeForm(), {
-        name: () => Invalid({ value: " ", errors: ["Name is required"] }),
-        email: () => Invalid({ value: "ada", errors: ["Enter a valid email address"] }),
+      UiStruct.evolve(initEmployeeForm(), {
+        name: Invalid({ value: " ", errors: ["Name is required"] }),
+        email: Invalid({ value: "ada", errors: ["Enter a valid email address"] }),
       }),
     ),
   ],
@@ -99,6 +104,9 @@ const states: ReadonlyArray<readonly [name: string, model: Effect.Effect<Model, 
   ["signed-in-created", created],
 );
 
+// A state starts from its Model, so no Command runs and nothing reaches the session.
+const noSession = Layer.mock(BackofficeSession, {});
+
 const appRoot = Effect.acquireRelease(
   Effect.sync(() => {
     const container = document.createElement("div");
@@ -109,26 +117,17 @@ const appRoot = Effect.acquireRelease(
   (container) => Effect.sync(() => container.remove()),
 );
 
-/** Renders the view of `model` through Foldkit's DOM renderer and prints its title and the normalized markup of the app root. */
+/** Mounts the app at `model` in this document and prints the document's title and the normalized markup of the app root. */
 const renderedMarkup = Effect.fnUntraced(function* (state: Effect.Effect<Model, Schema.SchemaError>) {
   const model = yield* state;
   const container = yield* appRoot;
-  let markup = Option.none<string>();
+  const { golden } = Case.make(App, { golden: { model, layer: noSession } });
 
-  yield* scene(
-    subject,
-    given(model),
-    tap(({ html }) => {
-      const placeholder = document.createElement("div");
-      container.append(placeholder);
-      patch(placeholder, html);
-      markup = Option.fromNullishOr(container.firstElementChild).pipe(
-        Option.map((body) => normalizeDocument(title(model.session), body)),
-      );
-    }),
-  );
+  yield* BrowserCase.mount(golden, container);
 
-  return yield* Effect.fromOption(markup);
+  const body = yield* Effect.fromNullishOr(container.firstElementChild);
+
+  return normalizeDocument(document.title, body);
 }, Effect.scoped);
 
 describe("golden markup", () => {

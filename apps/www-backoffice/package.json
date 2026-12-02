@@ -14,21 +14,17 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:runtime",
+    "@effect/platform-browser": "catalog:runtime",
     "@effect/ui": "catalog:runtime",
-    "@foldkit/ui": "catalog:runtime",
     "@pourover/auth": "workspace:*",
+    "@pourover/ui-www": "workspace:*",
     "clsx": "catalog:runtime",
-    "effect": "catalog:runtime",
-    "foldkit": "catalog:runtime"
+    "effect": "catalog:runtime"
   },
   "devDependencies": {
     "@effect/ui-devtools": "catalog:development",
     "@effect/ui-kit": "catalog:development",
     "@effect/vitest": "catalog:development",
-    "@foldkit/devtools": "catalog:development",
-    "@foldkit/devtools-mcp": "catalog:development",
-    "@foldkit/oxlint-plugin": "catalog:development",
-    "@foldkit/vite-plugin": "catalog:development",
     "@pourover/vitest-config": "workspace:*",
     "@tailwindcss/vite": "catalog:development",
     "happy-dom": "catalog:development",
