@@ -13,10 +13,8 @@ export const betterAuthWorkers: ReadonlyArray<string> = ["Auth"];
 // Packages that only develop or test an app, refused in every bundle whichever manifest section lists them. None
 // belongs in what a deploy ships. `DevToolsVite.plugin` adds the DevTools client only under `vite dev`
 // (`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`), so `@effect/ui-devtools` in a bundle means
-// the app's own code imports it. Foldkit's two DevTools packages stay listed while its pins remain.
+// the app's own code imports it.
 const devToolPackages: ReadonlyArray<string> = [
-  "@foldkit/devtools",
-  "@foldkit/devtools-mcp",
   "@effect/ui-devtools",
   "@effect/vitest",
   "vitest",
