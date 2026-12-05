@@ -181,7 +181,13 @@ release the same way.
 
 All backend Worker and Durable Object implementations live in `apps/backend`.
 This directory may contain multiple independently deployed Workers; do not
-create separate app directories for each backend domain.
+create separate app directories for each backend domain. Add a Worker only for
+what it isolates, and name that in the change that adds it: a credential, such
+as the auth Worker's database role and account write key; data, such as the
+Onboarding Worker's Domain objects; or a public surface, such as the gateway. A
+hop through a service binding costs no latency or money, but every Worker adds a
+deploy order and a mixed-version window ("Contract evolution"), which DDIA calls
+the main cost of splitting services (2nd edition, pp. 21-22).
 
 Choose resource ownership by scope:
 
