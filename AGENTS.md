@@ -1171,14 +1171,20 @@ The main API Worker is a thin public gateway: it routes requests to domain
 Workers through service bindings and performs minimal work itself. Browsers
 reach it through the app origin: the www-app Worker hands `/api/*` unchanged to
 the gateway through its own `GATEWAY` binding (`apps/www-app/src/worker.ts`).
-Domain Workers own database interactions and coordinate their Durable Objects
-through namespace bindings. Keep domain Workers internal through service
-bindings unless an explicit public endpoint is required. The auth and onboarding
-Workers set `workersDev: false` and declare no routes or domain, so they have no
-public URL. Keep each Durable Object with its owning backend implementation. Use
-PascalCase for exported Durable Object classes, such as `AuthFlow`. Domain names
-its own classes after their model and block since beta.85, as
-`<Model>.<Block><Kind>` (`className` and `named` in
+The gateway keeps its own stable workers.dev URL on purpose (owner's decision,
+2026-12-05): a client outside the browser, such as the planned native app, calls
+the API there, so the address an installed app ships with does not depend on the
+web app's Worker. No Pourover Worker or Website gets a custom domain. The
+gateway and both Websites set
+`workersDev: { enabled: true, previewsEnabled: false }`, so no version gets a
+preview URL of its own. Domain Workers own database interactions and coordinate
+their Durable Objects through namespace bindings. Keep domain Workers internal
+through service bindings unless an explicit public endpoint is required. The
+auth and onboarding Workers set `workersDev: false` and declare no routes or
+domain, so they have no public URL. Keep each Durable Object with its owning
+backend implementation. Use PascalCase for exported Durable Object classes, such
+as `AuthFlow`. Domain names its own classes after their model and block since
+beta.85, as `<Model>.<Block><Kind>` (`className` and `named` in
 `@alchemy.run/domain/src/DurableObjects.ts:2588-2589` and
 `@alchemy.run/domain/src/Cloudflare/index.ts:270-271`), one class per block, not
 one per model, whatever the beta.86 release note says:

@@ -17,6 +17,9 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
   {
     main: import.meta.url,
     compatibility,
+    // The one public address of the API for clients outside the browser, such as the native app. A version's own
+    // preview URL serves no client, so it is off; the stable URL that `url` names stays.
+    workersDev: { enabled: true, previewsEnabled: false },
     observability: {
       enabled: true,
       logs: { enabled: true, invocationLogs: true },
