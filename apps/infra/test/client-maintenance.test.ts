@@ -618,7 +618,7 @@ test(
         ],
       },
       workersDev: {
-        Api: null,
+        Api: { enabled: true, previewsEnabled: false },
         Auth: null,
         ClientMaintenance: { enabled: true, previewsEnabled: false },
         Onboarding: false,

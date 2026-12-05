@@ -13,6 +13,8 @@ export const WwwBackoffice = (
   access: Cloudflare.WorkerAccessConfig,
 ) =>
   Cloudflare.Website.Foldkit("WwwBackoffice", {
+    // Only the stable workers.dev URL serves the app; a version's own preview URL serves nobody.
+    workersDev: { enabled: true, previewsEnabled: false },
     ...wwwBackofficeSite,
     compatibility,
     observability: {
