@@ -92,11 +92,13 @@ const MAX_STACK_FRAMES = 16;
 // Strict V8 frame grammar: code locations only. Forbids http(s):// URLs, query strings, fragments, spaces, quotes and
 // bare `@` addresses (allowing `@` only inside rooted `file:///...` or `/...` paths such as `.pnpm/@scope+pkg@ver/`).
 const FRAME_LOCATION =
-  "(?:<anonymous>|native|(?:(?:file:///|/|node:|cloudflare(?:-internal)?:)[A-Za-z0-9_./@+=-]+|[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\\.[A-Za-z0-9]+):\\d+:\\d+)";
+  "(?:<anonymous>|native|index \\d+|(?:(?:file:///|/|node:|cloudflare(?:-internal)?:)[A-Za-z0-9_./@+=-]+|[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\\.[A-Za-z0-9]+):\\d+:\\d+)";
 
-const FRAME_SEGMENT = "(?:#?[A-Za-z_$][A-Za-z0-9_$]{0,63}|<anonymous>)";
+const EFFECT_SYMBOL = "~effect/[A-Za-z0-9_/-]+";
 
-const FRAME_FUNCTION = `(?:~effect/[A-Za-z0-9_/-]+|(?:async |new |get |set )?${FRAME_SEGMENT}(?:\\.${FRAME_SEGMENT})*(?: \\[as [A-Za-z_$][A-Za-z0-9_$]{0,63}\\])?)`;
+const FRAME_SEGMENT = `(?:#?[A-Za-z_$][A-Za-z0-9_$]{0,63}|<anonymous>|${EFFECT_SYMBOL})`;
+
+const FRAME_FUNCTION = `(?:(?:async |new |get |set )?${FRAME_SEGMENT}(?:\\.${FRAME_SEGMENT})*(?: \\[as (?:[A-Za-z_$][A-Za-z0-9_$]{0,63}|${EFFECT_SYMBOL})\\])?)`;
 
 const SafeV8Frame = Schema.String.check(
   Schema.isPattern(
@@ -138,7 +140,7 @@ const errorFrames = (error: Error): ReadonlyArray<string> => {
 
   const stack = error.stack;
 
-  if (!Predicate.isString(stack)) {
+  if (!Predicate.isString(stack) || !Predicate.isString(error.name) || !Predicate.isString(error.message)) {
     return [];
   }
 

@@ -769,6 +769,84 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "keeps V8 frames across Effect combinators and Promise.all, and handles Errors with non-string name or message",
+  () =>
+    Effect.gen(function* () {
+      const reasons: globalThis.Array<readonly [string, string]> = [];
+
+      const capture = Logger.make(({ cause }) => {
+        for (const reason of cause.reasons) {
+          reasons.push([
+            reason._tag,
+            Predicate.isTagged(reason, "Fail")
+              ? globalThis.String(reason.error)
+              : Predicate.isTagged(reason, "Die")
+                ? globalThis.String(reason.defect)
+                : "Interrupt",
+          ]);
+        }
+      });
+
+      const flatMapExit = yield* Effect.succeed(1).pipe(
+        Effect.flatMap(() => Effect.die(new Error(`flatMap failure for ${canary}`))),
+        Effect.exit,
+      );
+
+      const catchExit = yield* Effect.fail("boom").pipe(
+        Effect.catch(() => Effect.die(new Error(`catch failure for ${canary}`))),
+        Effect.exit,
+      );
+
+      const promiseAllCause = yield* Effect.promise(() =>
+        Promise.all([
+          Promise.resolve().then(() => Promise.reject(new Error(`promiseAll failure for ${canary}`))),
+          Promise.resolve(1),
+        ]).then(() => Cause.empty, Cause.die),
+      );
+
+      const badHeader = new Error(`hidden ${canary}`);
+      Object.defineProperty(badHeader, "message", { value: undefined, configurable: true });
+
+      const redactedContext = yield* Layer.build(
+        OnboardingLogCauses.pipe(Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture])))),
+      );
+
+      yield* Effect.all(
+        [
+          Effect.logError("flatMap", Exit.isFailure(flatMapExit) ? flatMapExit.cause : Cause.empty),
+          Effect.logError("catch", Exit.isFailure(catchExit) ? catchExit.cause : Cause.empty),
+          Effect.logError("promiseAll", promiseAllCause),
+          Effect.logError("badHeader", Cause.die(badHeader)),
+        ],
+        { concurrency: 1 },
+      ).pipe(Effect.provideContext(redactedContext));
+
+      const [flatMapOut, catchOut, promiseAllOut, badHeaderOut] = reasons;
+
+      const allText = Array.join(
+        Array.map(reasons, ([, text]) => text),
+        "\n---\n",
+      );
+
+      expect({
+        flatMapHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(flatMapOut?.[1] ?? ""),
+        catchHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(catchOut?.[1] ?? ""),
+        promiseAllHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(promiseAllOut?.[1] ?? ""),
+        promiseAllHasIndexFrame: String.includes("Promise.all (index 0)")(promiseAllOut?.[1] ?? ""),
+        badHeader: badHeaderOut,
+        carriesCanary: String.includes(canary)(allText),
+      }).toStrictEqual({
+        flatMapHasTestFrame: true,
+        catchHasTestFrame: true,
+        promiseAllHasTestFrame: true,
+        promiseAllHasIndexFrame: true,
+        badHeader: ["Die", "Error (defect, value redacted)"],
+        carriesCanary: false,
+      });
+    }).pipe(Effect.scoped),
+);
+
 it("pins a compatibility date at or after Cloudflare's tracing support", () => {
   expect(compatibility.date >= Cloudflare.Workers.MIN_CLOUDFLARE_TRACING_DATE).toBe(true);
 });
