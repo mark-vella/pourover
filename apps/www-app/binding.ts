@@ -9,6 +9,8 @@ export const wwwAppSite = {
 
 export const WwwApp = (gateway: Cloudflare.Worker, compatibility: { readonly date: string }) =>
   Cloudflare.Website.Vite("WwwApp", {
+    // Only the stable workers.dev URL serves the app; a version's own preview URL serves nobody.
+    workersDev: { enabled: true, previewsEnabled: false },
     ...wwwAppSite,
     compatibility,
     observability: {
