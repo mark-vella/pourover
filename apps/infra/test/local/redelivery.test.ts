@@ -321,10 +321,11 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
 
 // The hung receive never runs its transaction, so it writes no `seen:` marker. The repeated Submit's marker, with its
 // row gone, shows the aggregate redelivered it and the policy took it. Workerd resets the policy 30 s into the hung
-// receive's blockConcurrencyWhile, and the aggregate's call then fails; its next try on a new stub reaches the reset
-// policy at once. Retried on the same stub, every try fails at once with the reset's error until Alchemy's transit
-// retries run out, about a minute later, so the marker lands about 95 s after the fault, past this window (measured;
-// `makeRpcStub` in @alchemy.run/cloudflare src/Workers/Rpc.ts renews a stub only after a placeholder reset).
+// receive's blockConcurrencyWhile, and the aggregate's call then fails; its next try takes a new stub and reaches the
+// reset policy at once, because Pourover's @alchemy.run/cloudflare patch renews a stub after any failed call
+// (docs/guides/rpc-stub-patch.md). Unpatched, `makeRpcStub` renews only after a placeholder reset, every try fails at
+// once with the reset's error until Alchemy's transit retries run out, and the marker lands about 95 s after the
+// fault, past this window (measured).
 test(
   "aggregate outbox: a policy receive that hangs until workerd resets the policy is " +
     "redelivered without another Submit",
