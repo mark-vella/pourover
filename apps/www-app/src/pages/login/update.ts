@@ -1,8 +1,7 @@
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-
-import type * as Component from "@effect/ui/Component";
-import * as UiStruct from "@effect/ui/UiStruct";
+import type * as Component from "effect/ui/Component";
+import * as UiStruct from "effect/ui/UiStruct";
 
 import { NotValidated } from "@pourover/ui-www/Field";
 

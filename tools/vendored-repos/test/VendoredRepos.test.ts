@@ -12,7 +12,6 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import {
   GitCommandFailed,
   SubtreeHistoryMissing,
-  type VendoredPackage,
   VendoredPackageJsonInvalid,
   WorkspaceYamlInvalid,
   findDrift,
@@ -79,35 +78,6 @@ const inheritEnvironment = (variables: Record.ReadonlyRecord<string, string>) =>
   );
 
 const drizzleSplit = "ab785fcd99710d6d136ffbfd121b7aeb96e4d51d";
-
-const effectUiSplit = "9a74c8278e18ceea2ef0aa153d1b78fb69a8694a";
-
-const effectUiPackages: ReadonlyArray<VendoredPackage> = [
-  { repo: "effect-ui", packageJson: "packages/ui/package.json", pinnedIn: "runtime", name: "@effect/ui" },
-  {
-    repo: "effect-ui",
-    packageJson: "packages/ui-kit/package.json",
-    pinnedIn: "development",
-    name: "@effect/ui-kit",
-  },
-];
-
-const effectUiFixture = Effect.fn("effectUiFixture")(function* (uiPin: string, uiVersion: string) {
-  const root = yield* writeFixture([
-    [
-      "pnpm-workspace.yaml",
-      `catalogs:\n  runtime:\n    "@effect/ui": ${uiPin}\n  development:\n    "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82\n`,
-    ],
-    ["repos/effect-ui/packages/ui/package.json", packageJson("@effect/ui", uiVersion)],
-    ["repos/effect-ui/packages/ui-kit/package.json", packageJson("@effect/ui-kit", "0.0.0")],
-  ]);
-
-  yield* commitSubtreeSquash(root, "effect-ui", effectUiSplit);
-
-  const pins = yield* readPins(root);
-
-  return yield* findDrift(root, pins, effectUiPackages);
-});
 
 describe("vendored repos", () => {
   it.layer(NodeServices.layer)((withFiles) => {
@@ -204,56 +174,6 @@ describe("vendored repos", () => {
 
         expect(drift).toEqual([
           { name: "drizzle-orm", pinned: "1.0.0-rc.5-deadbee", vendored: `drizzle-orm@1.0.0-rc.5 at ${drizzleSplit}` },
-        ]);
-      }),
-    );
-
-    withFiles.effect("compares a pkg.pr.new snapshot pin by its package name and subtree commit", () =>
-      Effect.gen(function* () {
-        const drift = yield* effectUiFixture("https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82", "0.0.0");
-
-        expect(drift).toEqual([]);
-      }),
-    );
-
-    withFiles.effect("reports a pkg.pr.new snapshot pin that names another subtree commit", () =>
-      Effect.gen(function* () {
-        const drift = yield* effectUiFixture("https://pkg.pr.new/Effect-TS/ui/@effect/ui@41c0b7e", "0.0.0");
-
-        expect(drift).toEqual([
-          {
-            name: "@effect/ui",
-            pinned: "https://pkg.pr.new/Effect-TS/ui/@effect/ui@41c0b7e",
-            vendored: `@effect/ui@0.0.0 at ${effectUiSplit}`,
-          },
-        ]);
-      }),
-    );
-
-    withFiles.effect("reports a pkg.pr.new snapshot pin that names another package", () =>
-      Effect.gen(function* () {
-        const drift = yield* effectUiFixture("https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82", "0.0.0");
-
-        expect(drift).toEqual([
-          {
-            name: "@effect/ui",
-            pinned: "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82",
-            vendored: `@effect/ui@0.0.0 at ${effectUiSplit}`,
-          },
-        ]);
-      }),
-    );
-
-    withFiles.effect("reports a pkg.pr.new snapshot pin whose vendored copy is not the snapshot's 0.0.0", () =>
-      Effect.gen(function* () {
-        const drift = yield* effectUiFixture("https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82", "4.2.0");
-
-        expect(drift).toEqual([
-          {
-            name: "@effect/ui",
-            pinned: "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-            vendored: `@effect/ui@4.2.0 at ${effectUiSplit}`,
-          },
         ]);
       }),
     );

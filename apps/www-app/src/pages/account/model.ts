@@ -2,9 +2,8 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
-
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as UiStruct from "@effect/ui/UiStruct";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as UiStruct from "effect/ui/UiStruct";
 
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { UserId } from "@pourover/onboarding/UserId";

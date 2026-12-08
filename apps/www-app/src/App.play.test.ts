@@ -10,13 +10,13 @@ import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as String from "effect/String";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Router from "effect/ui/Router";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as Router from "@effect/ui/Router";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
 import { describe, expect, it } from "@effect/vitest";
 
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
@@ -395,6 +395,21 @@ describe("landing", () => {
     }).pipe(within(world("/reset-password"))),
   );
 
+  it.effect("a reset link whose token does not decode asks for a new link, and the address drops the token", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(role("heading", { name: "Reset your password" })).toExist();
+      yield* TestHost.settle;
+
+      const at = yield* currentUrl;
+      const calls = yield* Calls;
+      const made = yield* Ref.get(calls);
+
+      expect({ at, made }).toStrictEqual({ at: "/reset-password", made: [] });
+    }).pipe(within(world("/reset-password?token=%zz"))),
+  );
+
   it.effect.each([
     { url: "/%zz", session: "signed out", path: "/%zz", back: "Go Home" },
     { url: "/login/%zz", session: "signed out", path: "/login/%zz", back: "Go Home" },
@@ -765,18 +780,18 @@ describe("in the app", () => {
       ),
   );
 
-  it.effect("a link the routes cannot read is left to a full page load, which the app's Router makes readable", () =>
+  it.effect("a link to a path that does not decode opens the 404 in the app, with no page load", () =>
     Effect.gen(function* () {
       const history = Router.memoryHistory("/");
 
-      yield* Effect.gen(function* () {
+      const at = yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(App, appProps);
 
         yield* play.expect(role("heading", { name: "Welcome to Pourover" })).toExist();
+        yield* push("/%zz");
+        yield* play.expect(shown(notFound("/%zz"))).toExist();
 
-        const router = yield* Router.Router;
-
-        yield* router.navigate("/%zz");
+        return yield* currentUrl;
       }).pipe(
         within(
           Layer.mergeAll(
@@ -787,10 +802,7 @@ describe("in the app", () => {
         ),
       );
 
-      expect({ loaded: history.loaded(), readable: Array.map(history.loaded(), readableHref) }).toStrictEqual({
-        loaded: ["/%zz"],
-        readable: ["/%25zz"],
-      });
+      expect({ at, loaded: history.loaded() }).toStrictEqual({ at: "/%zz", loaded: [] });
     }),
   );
 });

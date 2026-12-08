@@ -1,6 +1,6 @@
-import * as Component from "@effect/ui/Component";
-import * as Head from "@effect/ui/Head";
-import * as Html from "@effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as Head from "effect/ui/Head";
+import * as Html from "effect/ui/html/Html";
 
 import { CreateEmployee, LoadIdentity, SendMagicLink, SignOut } from "./command.ts";
 import { Message } from "./message.ts";

@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-import * as Command from "@effect/ui/Command";
+import * as Command from "effect/ui/Command";
 
 import { CreationProblem, IdentityProblem, LoginProblem, Message } from "./message.ts";
 import { BackofficeSession } from "./service/BackofficeSession.ts";

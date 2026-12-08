@@ -12,9 +12,9 @@ import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as String from "effect/String";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import * as BrowserHost from "@effect/ui/html/BrowserHost";
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";

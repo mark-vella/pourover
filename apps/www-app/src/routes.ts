@@ -5,8 +5,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import type * as Types from "effect/Types";
-
-import * as Route from "@effect/ui/Route";
+import * as Route from "effect/ui/Route";
 
 import { ResetToken } from "./domain/ResetToken.ts";
 

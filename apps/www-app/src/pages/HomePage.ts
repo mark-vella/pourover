@@ -1,6 +1,5 @@
 import * as Option from "effect/Option";
-
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 import { Notice } from "../domain/Notice.ts";
 import { ApplicationRoute } from "../routes.ts";
