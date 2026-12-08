@@ -1,5 +1,6 @@
 import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -282,6 +283,8 @@ type Answer = { readonly exitCode: number; readonly stderr: string };
 
 // A Docker CLI in this process. The `silent` call never answers, and `asked` holds it once the run has made it; every
 // other call answers as `answers` says, by its first words, and one it does not name fails.
+const exitStatus = Data.taggedEnum<ChildProcessSpawner.ExitStatus>();
+
 const standInDocker = ({
   answers,
   silent,
@@ -295,6 +298,7 @@ const standInDocker = ({
     ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode,
+      exitStatus: Effect.map(exitCode, (code) => exitStatus.Exited({ code })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       stdin: Sink.drain,

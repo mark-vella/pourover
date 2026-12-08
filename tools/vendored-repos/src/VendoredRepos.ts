@@ -193,10 +193,9 @@ export const readPins = Effect.fn("VendoredRepos.readPins")(function* (root: str
   const workspace = path.join(root, "pnpm-workspace.yaml");
   const text = yield* fs.readFileString(workspace);
 
-  const parsed = yield* Effect.try({
-    try: () => Yaml.parse(text),
-    catch: (cause) => WorkspaceYamlInvalid.make({ workspace, cause }),
-  });
+  const parsed = yield* Effect.fromResult(Yaml.parse(text)).pipe(
+    Effect.mapError((cause) => WorkspaceYamlInvalid.make({ workspace, cause })),
+  );
 
   const { catalogs, overrides } = yield* decodeWorkspace(parsed);
 
