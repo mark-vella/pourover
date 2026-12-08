@@ -58,19 +58,20 @@ routes `fromBinding` through the same fallback.
 
 ## 2. Provenance
 
-| Item                                                  | Value                                                              |
-| ----------------------------------------------------- | ------------------------------------------------------------------ |
-| beta.88 patch (queue and erasure), SHA-256            | `78d7779c46d1e58767cffb872295fbf5f5002009e73319bb69d1ec1327dd6bc6` |
-| beta.88 patch before the durable take-back, retired   | `251255746298d9b3ed68201ba6ae91958c4bef1248f42fe18feddeb9692557aa` |
-| beta.87 patch (all four changes), retired             | `4a45363cd6e0534b326cc21d87803cb18faf6224d9c703428251deb810689566` |
-| beta.87 patch with the Foldkit adapter, retired       | `c18af8368788b1d04cee313ff1984e0ae74ca4ac296dce2427e950a01c4832b2` |
-| beta.86 patch, retired                                | `45136cf211f1cb16fffa22ae4e0fb46fc2235b7b7bbbc921461d8c95e8fa291d` |
-| beta.85 Cloudflare patch, retired                     | `82b78b15b75362f7503b568382d87f16aeb6eace85ba1d3bfb4a44705061860f` |
-| beta.85 Cloudflare patch before backfill unlisting    | `eaa0091bbea3baeafcc1522169154dcbee8a1db4bbfd21c1e93c6177ca6c5d0c` |
-| beta.84 base patch (queue repair only)                | `c1dcab99adfdbbd6b4607ca72143e046a6c8cfd928da86d4901dbd23c6ac356e` |
-| beta.84 combined patch (queue and jurisdiction)       | `be570648629e3f080880d4949e6339bcc43c041ee52e4155dfbba70425bcd8c9` |
-| beta.84 combined patch (queue, jurisdiction, erasure) | `6f65fa355644e067825b80b09c77832d32d23361a844abae2ae8eefa95369685` |
-| beta.84 Domain internal-export patch, retired         | `cc10e3f86264d79fc5992f485c2854af943294200d6d52b9c42344a818b1cd4a` |
+| Item                                                       | Value                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| beta.88 patch (queue and erasure), SHA-256                 | `566307886f361e4f6b5968299a4aae19fce05372a4e41fef628c7c189b6b86f8` |
+| beta.88 patch before the failed-listing take-back, retired | `78d7779c46d1e58767cffb872295fbf5f5002009e73319bb69d1ec1327dd6bc6` |
+| beta.88 patch before the durable take-back, retired        | `251255746298d9b3ed68201ba6ae91958c4bef1248f42fe18feddeb9692557aa` |
+| beta.87 patch (all four changes), retired                  | `4a45363cd6e0534b326cc21d87803cb18faf6224d9c703428251deb810689566` |
+| beta.87 patch with the Foldkit adapter, retired            | `c18af8368788b1d04cee313ff1984e0ae74ca4ac296dce2427e950a01c4832b2` |
+| beta.86 patch, retired                                     | `45136cf211f1cb16fffa22ae4e0fb46fc2235b7b7bbbc921461d8c95e8fa291d` |
+| beta.85 Cloudflare patch, retired                          | `82b78b15b75362f7503b568382d87f16aeb6eace85ba1d3bfb4a44705061860f` |
+| beta.85 Cloudflare patch before backfill unlisting         | `eaa0091bbea3baeafcc1522169154dcbee8a1db4bbfd21c1e93c6177ca6c5d0c` |
+| beta.84 base patch (queue repair only)                     | `c1dcab99adfdbbd6b4607ca72143e046a6c8cfd928da86d4901dbd23c6ac356e` |
+| beta.84 combined patch (queue and jurisdiction)            | `be570648629e3f080880d4949e6339bcc43c041ee52e4155dfbba70425bcd8c9` |
+| beta.84 combined patch (queue, jurisdiction, erasure)      | `6f65fa355644e067825b80b09c77832d32d23361a844abae2ae8eefa95369685` |
+| beta.84 Domain internal-export patch, retired              | `cc10e3f86264d79fc5992f485c2854af943294200d6d52b9c42344a818b1cd4a` |
 
 The published beta.88 `src` of the patched modules is byte-equal to
 `repos/alchemy/packages/domain/src` (`VendoredRepos.test.ts` holds the copy at
@@ -139,13 +140,17 @@ keeps receipts and seen markers for good,
 factory with no option.
 
 `apps/infra/test/local/domain-jurisdiction.test.ts` passes on beta.88 on local
-workerd, 4 of 4 run alone (measured on 2026-12-08). Its three Workers start
-together and race for one dev port. In 5 of 8 runs that day, under this patch
-and the one before it, one or two Workers logged "ready" but never "Started in",
-and every case that called it failed: a first watch timed out, `/calls` never
-answered 200, or the faulty Worker answered 502. The case that failed moved with
-the Worker that did not start, and a rerun passed 4 of 4 (measured). Read such a
-failure as that race before reading it as the patch. Its model
+workerd, 4 of 4 in each of five runs alone, with the workerd start patch
+(measured on 2026-12-08; `workerd-start-patch.md`). Without that patch it fails
+often, and not because of this patch. Workers of one stack share the Workflows
+engine's storage folder, so when they start together one workerd can die at once
+with `SQLITE_BUSY`. Alchemy retries a start that fails with a `SystemError`, but
+on beta.88 every workerd first prints a notice that `new_module_registry` became
+the default, Alchemy's classifier takes that line for a fatal config error, and
+the start is never retried. The dev server then reports a Worker ready that has
+no runtime, and every case that calls it fails: a first watch times out,
+`/calls` never answers 200, or the faulty Worker answers 502.
+`workerd-start-patch.md` gives the measurements. Its model
 (`domain-jurisdiction/model.ts`) declares every kind the factory restricts:
 three aggregates, a view, two policies, a saga, a projection and a stream, plus
 a run route per backfilled consumer and the model's directory, twelve routes of
@@ -205,21 +210,21 @@ and lease. The patch keeps three checks:
 - No check stops a row already started, so a row can run twice. Account writes
   and mail must still tolerate repeats.
 
-**Erasure.** `DomainErasure` (`@alchemy.run/domain/src/DurableObjects.ts:5000`)
-from `layerErasure` (`:5071`) has the seven calls of beta.87 with the same
+**Erasure.** `DomainErasure` (`@alchemy.run/domain/src/DurableObjects.ts:5039`)
+from `layerErasure` (`:5110`) has the seven calls of beta.87 with the same
 signatures and answers. It reaches the objects the platform `makePlatform` built
 declared, through the same namespaces and so the same jurisdiction: each hosted
 model's aggregates, policies, views and directory walk are kept in a record
-(`HostedNamespaces`, `:4035-4058`) under an own enumerable symbol key of the
-platform (`:4806`), so a `Platform.of({ ...platform })` wrapper keeps it. A
+(`HostedNamespaces`, `:4074-4097`) under an own enumerable symbol key of the
+platform (`:4845`), so a `Platform.of({ ...platform })` wrapper keeps it. A
 platform without it, such as `Domain.InMemory`, fails at layer build. A call
 names an aggregate, policy or view, and reaches the one hosted model that
-declares it (`hostedOnce`, `:5080`); a name that two hosted models declare dies.
+declares it (`hostedOnce`, `:5119`); a name that two hosted models declare dies.
 
 - `eraseHistory(ref, request)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:2478-2534`, called at `:5102`)
+  (`@alchemy.run/domain/src/DurableObjects.ts:2517-2573`, called at `:5141`)
   runs in one storage transaction on the aggregate instance, through upstream's
-  `whenFree` (`:2341`), so it waits, as a command does, while a decision's
+  `whenFree` (`:2380`), so it waits, as a command does, while a decision's
   intent or a rewrite holds the instance. It answers `Behind` and changes
   nothing when the version is below `request.through`. Otherwise it deletes the
   events, receipts and undelivered outbox rows at or below that seq, and keeps
@@ -231,7 +236,7 @@ declares it (`hostedOnce`, `:5080`); a name that two hosted models declare dies.
   retention, and a `ClientCommandId` starts with the user id. It cancels the
   scheduled commands whose names the request lists, or every one when the stored
   state has the tag `cancelAllScheduledInState` names (`cancelScheduled`,
-  `:2452-2477`): each pending job through the instance's callback API, with its
+  `:2491-2516`): each pending job through the instance's callback API, with its
   `scheduled:<name>` token, its `armed:<name>` arming, and the `aged-at:` and
   `aged:cancelled:` index rows of a cancelled name. Deleting `armed:` means a
   later arming under the name arms it again, even with the same command id.
@@ -240,9 +245,9 @@ declares it (`hostedOnce`, `:5080`); a name that two hosted models declare dies.
 - When the stored state has the tag `unlistInState` names, the erase also takes
   the instance out of its model's backfill directory. In its transaction it
   deletes `bf:id` and sets `registered` and the id-free `bf:unlisted` mark
-  (`markUnlisted`, `@alchemy.run/domain/src/DurableObjects.ts:1246-1250`). After
+  (`markUnlisted`, `@alchemy.run/domain/src/DurableObjects.ts:1253-1257`). After
   the transaction it walks the instance's row out of the directory, from its
-  leaf down each split node (`unlist` on the network, `:4187-4193`, over the
+  leaf down each split node (`unlist` on the network, `:4226-4232`, over the
   directory node's `unlist`, `:1126-1134`). beta.88 also lists each policy
   object under its delivery key, `<Name>Policy` with the source stream,
   `ClientOnboarding/<userId>`, for an unkeyed policy (`registryName`,
@@ -250,8 +255,8 @@ declares it (`hostedOnce`, `:5080`); a name that two hosted models declare dies.
   `:2858-2862`, in `repos/alchemy`; the kernel's unkeyed route,
   `packages/domain/src/Kernel.ts:836-840` there). So the erase then marks each
   unkeyed policy of the model that reads the aggregate (`unlist`,
-  `@alchemy.run/domain/src/DurableObjects.ts:3369`) and walks its row out too
-  (`:5115-5123`). Keyed policies are not reached: no source names their objects.
+  `@alchemy.run/domain/src/DurableObjects.ts:3408`) and walks its row out too
+  (`:5154-5162`). Keyed policies are not reached: no source names their objects.
   A failed walk dies after the erase's transaction has committed, so the erase
   dies too, and its caller retries it: Pourover's `CaseErasure` dies for
   redelivery. A repeat still finds the state in the named tag, so it walks every
@@ -264,63 +269,87 @@ declares it (`hostedOnce`, `:5080`); a name that two hosted models declare dies.
   sets. A listing already past that check when the erase commits, its directory
   call in flight, checks the mark in one transaction with its own write once the
   directory answers (`ensureRegistered`,
-  `@alchemy.run/domain/src/DurableObjects.ts:1272-1293`). When the mark is set
+  `@alchemy.run/domain/src/DurableObjects.ts:1281-1300`). When the mark is set
   it stores nothing and, in that transaction, schedules a take-back job, so the
-  job survives the object dying right after (`:1290`). The job is a durable
-  callback that each aggregate instance, policy object and View key registers
-  (`takeBackCallback`, `:1229-1240`, registered at `:1508`, `:3312` and
-  `:2732`). It carries the row's ref, the source and the id, because the walk
-  needs them and the erase deleted `bf:id`. It walks the row out, and a walk
-  that fails dies, so the platform delivers the job again, after 2 seconds,
-  doubling, then hourly, and never drops it (`defaultRetryPolicy`,
-  `alchemy/src/Workers/Workerd/AlarmCallback.ts:47-51`). A walk that succeeds
-  ends the job, and with it the object's last copy of the id. No command,
-  delivery or View write has to reach the object for the retry, which matters
-  because a deleted workflow gets none, and the erase may already have deleted
-  the outbox row of the delivery that listed. An object that has settled makes
-  no directory call and no extra read: every listing still returns at
+  job survives the object dying right after (`scheduleTakeBack`, `:1306-1314`).
+  A listing that fails does the same, its directory call or that transaction
+  alike, because the directory may have stored the row before the failure, as a
+  leaf does when its link to its parent fails or a call loses its answer in
+  transit; when the schedule itself fails, it walks the row out at once
+  (`takeBackAfterFailure`, `:1322-1332`; the failures are caught at `:1289` and
+  `:1299`). A spare walk converges (measured: "a listing whose directory stored
+  the row and then failed takes the row back once an erase unlisted the
+  instance"; a failed schedule is traced only, because the fixture cannot fail
+  the object's own storage). The job is a durable callback that each aggregate
+  instance, policy object and View key registers (`takeBackCallback`,
+  `:1229-1247`, registered at `:1547`, `:3351` and `:2771`). It carries the
+  row's ref, the source and the id, because the walk needs them and the erase
+  deleted `bf:id`. It walks the row out, and a walk that fails dies, so the
+  platform delivers the job again, after 2 seconds, doubling, then hourly,
+  forever: it never drops a job (`defaultRetryPolicy`,
+  `alchemy/src/Workers/Workerd/AlarmCallback.ts:47-51`). Each failure logs
+  `Directory take-back failed; the job is delivered again, and reapply repeats the walk`
+  at ERROR, annotated with the row's `source` and never the id
+  (`@alchemy.run/domain/src/DurableObjects.ts:1231-1238`; measured on local
+  workerd, where the dev sidecar relays it as `INFO`, with
+  `{ source: 'Ledger' }` and `{ source: 'ProbePolicy' }`), beside Alchemy's own
+  `Durable Object alarm callback failed` line, which logs the cause and names no
+  take-back (`AlarmCallback.ts:568`). Only a directory node that keeps failing
+  keeps it retrying; `pnpm client-maintenance reapply` repeats the erase, and so
+  the walk, for a named client. A take-back scheduled from a listing in the
+  backfill job's alarm pass, as an aggregate's or a View key's is, inherits that
+  pass's attempt count, because it names no progress
+  (`AlarmCallback.ts:340-356`): its first walk waits at least 2 seconds, longer
+  when that pass was itself a retry. One scheduled from a policy's delivery
+  walks at once. Measured: a take-back whose first walk failed finished in 6.3
+  seconds for an aggregate and 2.2 seconds for a policy object. A walk that
+  succeeds ends the job, and with it the object's last copy of the id. No
+  command, delivery or View write has to reach the object for the retry, which
+  matters because a deleted workflow gets none, and the erase may already have
+  deleted the outbox row of the delivery that listed. An object that has settled
+  makes no directory call and no extra read: every listing still returns at
   `registered` first, as upstream's does. Every other write of `bf:id`, the
   commit's `listAfterCommit`
-  (`@alchemy.run/domain/src/DurableObjects.ts:1305-1310`) and a view key's
-  delivery and backfill writes (`:3110`, `:3198`, `:3263`, `:3271`, `:3278`),
-  goes through `keepId` (`:1257-1261`), which writes nothing once the mark is
+  (`@alchemy.run/domain/src/DurableObjects.ts:1344-1349`) and a view key's
+  delivery and backfill writes (`:3149`, `:3237`, `:3302`, `:3310`, `:3317`),
+  goes through `keepId` (`:1264-1268`), which writes nothing once the mark is
   set. beta.88's View stores the id on any delivery that finds none (`receive`,
   `packages/domain/src/DurableObjects.ts:2745-2746` in `repos/alchemy`), so that
   check is what keeps a late delivery from storing it again (measured: "a view
   key an unlisting erase took out of the directory stores no backfill id when a
   later event reaches it").
 - `purgeInbox(policy, ref, through)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:3340-3354`) deletes an unkeyed
+  (`@alchemy.run/domain/src/DurableObjects.ts:3379-3393`) deletes an unkeyed
   policy's undelivered inbox rows for one source through a seq, and keeps its
   `seen` markers.
-- `seenThrough(ref)` (`@alchemy.run/domain/src/DurableObjects.ts:5142`) answers
+- `seenThrough(ref)` (`@alchemy.run/domain/src/DurableObjects.ts:5181`) answers
   the highest seq that any policy of the model reading that aggregate has
-  accepted for the instance, from its `seen` markers (`:3355-3367`), or any View
-  keyed by it has applied, from its checkpoint (`:3221`). It dies for a keyed
+  accepted for the instance, from its `seen` markers (`:3394-3406`), or any View
+  keyed by it has applied, from its checkpoint (`:3260`). It dies for a keyed
   policy or a View that reads the aggregate but is keyed otherwise.
 - `advanceVersion(ref, to)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:2535-2560`) raises the version in
+  (`@alchemy.run/domain/src/DurableObjects.ts:2574-2599`) raises the version in
   one transaction, through `whenFree`, never lowers it, keeps the state, and
   moves every `routed` cursor equal to the old version to `to`, so a live view
   or projection stays live across the gap.
 - `lastEventThrough(ref, through)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:2429-2444`) reads the stored event
+  (`@alchemy.run/domain/src/DurableObjects.ts:2468-2483`) reads the stored event
   with the highest seq at or below `through`, or `None`.
 - `eraseView(view, ref, request)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:5197`, on the View object's
-  `eraseInputs`, `:3124-3158`) deletes a View key's input rows from one
+  (`@alchemy.run/domain/src/DurableObjects.ts:5236`, on the View object's
+  `eraseInputs`, `:3163-3197`) deletes a View key's input rows from one
   aggregate's stream through a seq in one transaction. Each `in:` row is
   upstream's `ViewInput`, `{ delivery, … }`, or an older bare delivery. It keeps
   the snapshot as a tombstone, answers `Behind` while the key has not applied
   that seq, and, in the state `unlistInState` names, marks and unlists the key
   as above and closes its open sockets. It dies for a View that reads anything
   but that aggregate, is keyed otherwise or emits events.
-- `seedView(view, ref)` (`@alchemy.run/domain/src/DurableObjects.ts:5223`, on
-  the View object's `seed`, `:3165-3192`) sets a View key's state to the
+- `seedView(view, ref)` (`@alchemy.run/domain/src/DurableObjects.ts:5262`, on
+  the View object's `seed`, `:3204-3231`) sets a View key's state to the
   instance's current state, its checkpoint and its `last` position to the
   instance's version, and raises the key's version so open sockets take the
   push. It reads the instance again while the key is ahead, up to five times
-  (`SEED_ATTEMPTS`, `:4919`), and dies for a View whose state schema is not the
+  (`SEED_ATTEMPTS`, `:4958`), and dies for a View whose state schema is not the
   aggregate's own.
 
 **Retention.** beta.88 prunes dedupe rows by default: receipts after 30 days and
@@ -363,7 +392,7 @@ listed itself under", and the two take-back cases below). What stays:
   aggregate, so it creates one for a policy that never received a delivery for
   the instance. Such an object holds only `registered` and `bf:unlisted`, which
   hold no id; its name holds the stream (`unlist`,
-  `@alchemy.run/domain/src/DurableObjects.ts:3369`, called at `:5120`; inferred
+  `@alchemy.run/domain/src/DurableObjects.ts:3408`, called at `:5159`; inferred
   from source).
 - A View key keeps its snapshot, whose `checkpoints` key and `last.stream` name
   the stream and whose `emitted` record keeps the last command id that reached
@@ -411,13 +440,15 @@ refusal, the seen high-water, an advance and its repeat, the last event at or
 below a seq, the unlisting in the named state only, an erase that wins over a
 listing it overlapped and over one that failed, and the four View cases. An
 unlisting erase now walks four rows for the fixture's `Ledger`, its own and one
-for each unkeyed policy that reads it. Eleven cases are new:
+for each unkeyed policy that reads it. Twelve cases are new:
 
 - a deletion takes back each policy's directory row;
 - a policy delivery still listing when the erase commits takes its row back, and
   a later delivery lists nothing;
 - a take-back whose first walk fails is retried until the row is gone, for an
   aggregate instance and for a policy object, with no copy of the id left;
+- a listing whose directory stored the row and then failed takes the row back
+  once an erase unlisted the instance;
 - an unlisting erase whose own walk fails dies, and its repeat walks the row
   out;
 - an unlisting erase run from inside a policy's own delivery, so in that
@@ -436,9 +467,12 @@ The fixture's directory node answers a planted failure under beta.88's defect
 tag, `alchemy/Workers/Defect` (`DefectTag`,
 `alchemy/src/Workers/ObjectHost.ts:158`). Before 2026-12-08 it answered
 beta.87's `alchemy/Domain/Defect`, which beta.88 reads as an ordinary answer, so
-the case of a listing that failed did not fail it. The file passes 32 of 32 run
-alone (measured on 2026-12-08). Local workerd does not enforce the 128-key limit
-or jurisdictions. The re-entrant erase is measured on local workerd only.
+the case of a listing that failed did not fail it. The file passes 33 of 33 in
+each of five runs alone, with the workerd start patch (measured on 2026-12-08;
+`workerd-start-patch.md`). Without it, a run whose Workers' starts collide fails
+every case of the Worker that did not start, whatever this patch does. Local
+workerd does not enforce the 128-key limit or jurisdictions. The re-entrant
+erase is measured on local workerd only.
 
 ## 6. Retirement conditions
 
@@ -497,10 +531,14 @@ red run with `-t`):
   first interpolation, such as `event:…`, a string literal that ends in a colon,
   the string key of a `put`, each key of an object `put`, including a computed
   one as written, such as `[stateKey(target)]`, a queue's name and a callback's
-  name. It misses a key built with none of these, such as one built by
-  concatenation from a variable that holds no such literal, and it reads the
-  computed keys only by their text, so a new key behind an existing helper, such
-  as another use of `[key]`, passes it. Six self-tests run the checks on
+  name, and the name or call a `put` takes first, such as `put(ID_KEY, id)` or
+  `put(jobKey(id), job)`. Its likeliest miss is a key written inside an object
+  literal that a `put` later takes by name, such as `"bf:q-seq"` in the rows a
+  backfill source stages (`packages/domain/src/Backfill.ts:592-596` in
+  `repos/alchemy`): the guard sees only `[rows]`. It also misses a key built by
+  concatenation from a variable that holds no such literal, and it reads names
+  and calls only by their text, so a new key behind an existing name or helper,
+  such as another use of `[key]`, passes it. Seven self-tests run the checks on
   in-memory copies of those files and expect each to fail. With the policy walk
   removed from the installed patch, the two policy cases of
   `domain-erasure.test.ts` go red; without the index row delete, the retention
@@ -508,11 +546,13 @@ red run with `-t`):
   listing and the late policy delivery. With the take-back job's failure
   swallowed instead of redelivered, both take-back retry cases keep the
   directory row; without the mark check in `keepId`, the View key stores its id
-  again (measured on 2026-12-08). Compare an upstream API with all seven
-  `DomainErasure` calls, run `domain-erasure.test.ts`, both
-  `case-erasure-ledger.test.ts` files (`apps/infra/test/local` and
-  `apps/backend/test/onboarding`) and `account-deletion.test.ts` against it, and
-  remove only the erasure hunks once it covers every case there.
+  again; with a failed listing's take-back removed, the case of a listing whose
+  directory stored the row and then failed keeps that row (measured on
+  2026-12-08). Compare an upstream API with all seven `DomainErasure` calls, run
+  `domain-erasure.test.ts`, both `case-erasure-ledger.test.ts` files
+  (`apps/infra/test/local` and `apps/backend/test/onboarding`) and
+  `account-deletion.test.ts` against it, and remove only the erasure hunks once
+  it covers every case there.
 - **Registration hunk, retired in beta.88.** beta.87 listed an instance before
   deciding, so a command `decide` rejected stored the commanded id. beta.88
   stores the listing in the commit's own transaction (`listAfterCommit`,
@@ -571,7 +611,7 @@ these gates come first.
   `8ca6b4b91b`, under the beta.86 patch `45136cf2…`. beta.88 moves every object
   into one class per model, so its pins and its observations of each class must
   move to routes of that class before it runs again, and the patch is now
-  `78d7779c…`, so the gate is due. It does not check `CaseErasureLedger`, the
+  `56630788…`, so the gate is due. It does not check `CaseErasureLedger`, the
   hand-written EU class
   (`apps/backend/src/onboarding/ledger/CaseErasureLedger.ts:64`). The retention
   drill (`apps/infra/test/account-case-retention.test.ts`) read

@@ -35,6 +35,10 @@ here.
   `@alchemy.run/domain` patch changes, where each part came from, what tests it,
   when each part retires, and the gates before a stage runs the `eu` entries.
   Read it before an Alchemy upgrade or a change to the patch.
+- [Workerd start patch](guides/workerd-start-patch.md): why local workerd
+  Workers that start together can fail on Alchemy beta.88, the one-line
+  `@alchemy.run/cloudflare-runtime` patch that restores Alchemy's own retry, and
+  when it retires. Read it when a local Worker reports ready but never answers.
 - [Local test gate](guides/local-gate.md): where each check runs, how to run the
   long suites, the receipt the pre-push hook asks for, what nothing checks, and
   the shared scenarios' full mode on a tag push. Read it before your first push.
