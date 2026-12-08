@@ -705,7 +705,7 @@ alone: every census, every deploy and every change to a row.
      (`apps/infra/test/account-case-retention/worker.ts:384`): the aggregate,
      `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`.
      Whenever the hash in `domain-jurisdiction-patch.md` section 2, or
-     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.87.patch`, differs from
+     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.88.patch`, differs from
      the one they last passed under, rerun them before this step. Pull request
      #105 then rewrote both tests' code without changing the patch, and neither
      has run on Cloudflare since. The beta.87 release then re-created the patch
@@ -735,9 +735,10 @@ alone: every census, every deploy and every change to a row.
      stack against that list. Its stack ran on local workerd on 2026-11-13,
      where every hook ran and every erase, scan and seed count matched the
      drill's literals; local workerd ignores the jurisdiction. Its Cloudflare
-     run is the one above. The directory's and the View run class's placement
-     stays unmeasured, because no hook runs in those objects; by source they are
-     declared through the same jurisdiction-restricted factory (inferred).
+     run is the one above. The directory's and the View's backfill run objects'
+     placement stays unmeasured, because no hook runs in those objects; by
+     source they are declared through the same jurisdiction-restricted factory
+     (inferred).
    - Done when: the deploy prints `appUrl`, `apiUrl` and `onboardingWorkerName`,
      and the app serves sign-in. The Onboarding Worker has no URL of its own
      (`workersDev: false`, `apps/backend/src/onboarding/worker.ts:92`).

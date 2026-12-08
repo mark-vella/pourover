@@ -3015,7 +3015,7 @@ decisions shape the next changes:
   (`docs/guides/domain-jurisdiction-patch.md` section 3). The in-process host
   hosts on `onboardingPlatform` itself, so every host test runs the shipped
   setting (`layerPlatform`,
-  `apps/backend/test/support/InProcessCloudflare.ts:1018`).
+  `apps/backend/test/support/InProcessCloudflare.ts:1035`).
 - A client acts only on its own workflow. It names its own `userId` in a
   command's input, which `keyOf` routes by, or as a read's `key`. `ownWorkflow`
   (`packages/onboarding/src/Client/ownWorkflow.ts`) runs first in every client
@@ -4760,8 +4760,8 @@ is missing.
   location grammar (dropping any non-V8, mutated or data-bearing stack), and
   `LogDomainObjectFailures` logs each Domain object call's cause inside its
   Durable Object before Alchemy's `reportDefects` stringifies it across the RPC
-  boundary (`apps/backend/src/onboarding/OnboardingTelemetry.ts:132-162`,
-  `:295-425`; `apps/backend/src/onboarding/onboardingPlatform.ts:13-20`;
+  boundary (`apps/backend/src/onboarding/OnboardingTelemetry.ts:134-163`,
+  `:297-423`; `apps/backend/src/onboarding/onboardingPlatform.ts:13-20`;
   `docs/guides/personal-data.md` section 2). Name what the line concerns in its
   annotations, which stay. A test that captures the logs and asserts the line is
   the check (`CaseStore.test.ts`, "dies when the progress view has not applied

@@ -10,10 +10,10 @@ not in this release.
 
 Sources are repository paths with line numbers at the commit that last changed
 this guide. Better Auth lines are from its 1.7.10 source (`better-auth/src/...`,
-`@better-auth/core/src/...`). Domain host lines are from the vendored, unpatched
-beta.85 source under `repos/alchemy/packages/`, as elsewhere in `AGENTS.md`; the
-registered Cloudflare patch shifts some of them. A claim without a source is
-labelled inferred or unknown.
+`@better-auth/core/src/...`). Citations under `repos/alchemy/packages/` read the
+vendored, unpatched beta.88 source, as elsewhere in `AGENTS.md`; citations
+marked `(patched)` read the installed, patched `@alchemy.run/domain` copy. A
+claim without a source is labelled inferred or unknown.
 
 ## 1 Who and what
 
@@ -99,12 +99,12 @@ by length and Effect `Cause.StackTrace` frames, both checked against a strict
 location grammar that drops non-V8, mutated or data-bearing stacks), such as
 `Die Error (defect, value redacted)` followed by frames, never their message or
 value; the message, level and annotations stay
-(`apps/backend/src/onboarding/OnboardingTelemetry.ts:132-162`, `:241-320`,
-registered at `:427`). Inside onboarding Durable Objects,
+(`apps/backend/src/onboarding/OnboardingTelemetry.ts:134-163`, `:243-323`,
+registered at `:429`). Inside onboarding Durable Objects,
 `LogDomainObjectFailures` logs each RPC-called block failure (`aggregate`,
 `view`, `decision`, `stream`) under the same redaction before Alchemy's
 `reportDefects` (`alchemy/src/Workers/ObjectHost.ts:165-170`) stringifies the
-cause across the RPC boundary (`OnboardingTelemetry.ts:348-425`;
+cause across the RPC boundary (`OnboardingTelemetry.ts:350-423`;
 `apps/backend/src/onboarding/onboardingPlatform.ts:13-20`), so the inner tag or
 class, block annotations and code locations reach the log with no value. So an
 operator reading those lines sees what kind of failure happened, in which block

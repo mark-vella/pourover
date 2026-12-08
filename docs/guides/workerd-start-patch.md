@@ -70,8 +70,8 @@ exactly.
 
 ## 3. Evidence
 
-On 2026-12-08, each file run alone, one at a time, under the shared lock, with
-workerd's stderr teed to a file per process:
+On 2026-12-08, each file run alone, one at a time, with workerd's stderr teed to
+a file per process:
 
 - Without the patch, `domain-erasure.test.ts` failed 1 of 33: its unrestricted
   Worker's workerd died with `SQLITE_BUSY` 0.5 seconds after it started, and the

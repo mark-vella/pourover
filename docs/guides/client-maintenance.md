@@ -663,7 +663,7 @@ local stack's key, the request and the receipt, so remove it after.
   stays on `Completed`.
 - **EU placement.** The Onboarding entries select the `eu` jurisdiction for
   every Domain Durable Object
-  (`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`). The deployed
+  (`apps/backend/src/onboarding/onboardingPlatform.ts:13-20`). The deployed
   placement gate passed on 2026-11-13, at `8ca6b4b91b`, under the beta.86 Domain
   patch; it has not run on beta.88's patch or its one class per model
   (`docs/guides/domain-jurisdiction-patch.md` sections 2 and 7).

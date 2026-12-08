@@ -51,7 +51,7 @@ Unpatched, every one of the 35 transit retries reused the broken stub and failed
 at once with the same error, for about 63 seconds; the delivery landed only
 after the aggregate's alarm callback failed and was retried on a new stub, about
 95 seconds after the fault, where the test reads at about 90 (measured on local
-workerd by the U3.6 worker, and again on 2026-12-08: the case failed with
+workerd on 2026-12-08: the case failed with
 `seen:ClientOnboarding/u-outbox-overlap:4` missing, 3 of 4 for the file). With
 the patch, the first retry after the reset takes a new stub and reaches the
 policy, and the file passes 4 of 4 in five runs in a row (section 5).
@@ -100,7 +100,7 @@ What it changes, and what it does not:
 
 ## 5. Evidence
 
-On 2026-12-08, each file run alone under the shared lock:
+On 2026-12-08, each file run alone, one at a time:
 
 - `redelivery.test.ts`: red at the base before the patch (3 of 4, the aggregate
   outbox case), then 4 of 4 in five runs in a row with it.

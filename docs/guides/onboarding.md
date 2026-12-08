@@ -361,7 +361,7 @@ what is logged. With `s` the seconds the state read took and `c` the seconds
 | First to fire                                              | When                                                                            | Logged                                                                       |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | The send's 5 s, at `s + c + 5` (`MailerCloudflare.ts:73`)  | `GetContact` answered, `c` under 3 and `s + c` under 4                          | `Mail send timed out`, then `Reminder not sent` with `error=MailUnavailable` |
-| The attempt's 8 s, at `s + 8` (`ReminderMail.ts:86`)       | `s` under 1, and `GetContact` took over 3 s or never answered                   | `Reminder not sent` with `error=TimeoutError`                                |
+| The attempt's 8 s, at `s + 8` (`ReminderMail.ts:87`)       | `s` under 1, and `GetContact` took over 3 s or never answered                   | `Reminder not sent` with `error=TimeoutError`                                |
 | The delivery's 9 s, at 9 (`ReminderDelivery.policy.ts:43`) | `s` over 1, and `s + c` over 4 or the state read or `GetContact` never answered | `Reminder delivery timed out`, with `userId`, `stage` and `deliveryKey`      |
 
 The three rows cover every case: with `s` under 1 the send's bound or the
@@ -750,7 +750,7 @@ These objects select the `eu` jurisdiction.
 `apps/backend/src/onboarding/worker.ts` builds both deployable entries on
 `onboardingPlatform`,
 `DomainCloudflare.layerDurableObjects({ jurisdiction: "eu", retention })`
-(`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`). The option is
+(`apps/backend/src/onboarding/onboardingPlatform.ts:13-20`). The option is
 upstream since beta.85, in `@alchemy.run/domain` since beta.86
 (`repos/alchemy/packages/domain/src/Cloudflare/index.ts:689`); under beta.84 it
 came from Pourover's patch (`docs/guides/domain-jurisdiction-patch.md` section
@@ -1204,24 +1204,25 @@ Each client has up to four small objects, one
 `Onboarding.ClientOnboardingAggregate`, one `Onboarding.AccountWritePolicy`, one
 `Onboarding.RemindersPolicy` and, once a reminder is due, one
 `Onboarding.ReminderDeliveryPolicy`, and one row in a shared
-`Onboarding.DomainDirectory` object, written before the first commit. A step is
-one Durable Object request; one that records an event writes it with the state
-and a receipt. Each activity also delivers to `Onboarding.RemindersPolicy`,
-which schedules four alarms on the aggregate, each with a token row, and each
-alarm fires later as one request that writes a receipt, whether or not it
-records anything. A client who finishes in one sitting still pays for those four
-wakes per activity over the following month. A reminder that is due adds a
-delivery to `Onboarding.ReminderDeliveryPolicy`, a `GetContact` call and one
-email. A completing Submit does more: the command, a delivery to the policy
-object, the `MarkOnboarded` call, the `CompleteOnboarding` command, a drain
-alarm on each object for each hop, and the recheck 2 minutes later, an alarm on
-the aggregate that records no event and writes only its state, version and
-receipt. A failing account write adds an alarm wake per retry: 12, 2 seconds
-apart and doubling, over about two hours, then one an hour while it stays parked
-(inferred from the schedule in section 6). At low template traffic this is
-expected to fit inside the included allowances (an estimate, not measured). That
-holds only while the account's other Durable Object use and the records it keeps
-leave room. Check the current figures on
+`Onboarding.DomainDirectory` object, written after the first accepted commit. A
+step is one Durable Object request; one that records an event writes it with the
+state and a receipt. Each activity also delivers to
+`Onboarding.RemindersPolicy`, which schedules four alarms on the aggregate, each
+with a token row, and each alarm fires later as one request that writes a
+receipt, whether or not it records anything. A client who finishes in one
+sitting still pays for those four wakes per activity over the following month. A
+reminder that is due adds a delivery to `Onboarding.ReminderDeliveryPolicy`, a
+`GetContact` call and one email. A completing Submit does more: the command, a
+delivery to the policy object, the `MarkOnboarded` call, the
+`CompleteOnboarding` command, a drain alarm on each object for each hop, and the
+recheck 2 minutes later, an alarm on the aggregate that records no event and
+writes only its state, version and receipt. A failing account write adds an
+alarm wake per retry: 12, 2 seconds apart and doubling, over about two hours,
+then one an hour while it stays parked (inferred from the schedule in section
+6). At low template traffic this is expected to fit inside the included
+allowances (an estimate, not measured). That holds only while the account's
+other Durable Object use and the records it keeps leave room. Check the current
+figures on
 [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 A deployed test run adds a test branch for as long as it runs, as the database
 guide's cost section describes.

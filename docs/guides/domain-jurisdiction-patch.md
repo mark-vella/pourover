@@ -17,7 +17,7 @@ because other documents cite its sections.
 The Onboarding Worker uses the upstream jurisdiction factory. Both deployable
 entries, `SendingOnboardingWorker` and `RecordingOnboardingWorker`, call it with
 `{ jurisdiction: "eu", retention }` through `onboardingPlatform`
-(`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`), so every Domain
+(`apps/backend/src/onboarding/onboardingPlatform.ts:13-20`), so every Domain
 object they create selects the `eu` jurisdiction. Local workerd ignores the
 option. Section 7 gives the gates before a stage runs that release.
 
@@ -131,7 +131,7 @@ Never edit the hash-pinned patch file directly. `WRITE_OWNER_LEASES` stays
 upstream factory. One deployable module passes `{ jurisdiction: "eu" }`:
 `apps/backend/src/onboarding/onboardingPlatform.ts`, the platform `worker.ts`
 builds both Onboarding entries on, which the in-process test host hosts on too
-(`apps/backend/test/support/InProcessCloudflare.ts:1018`). Five test fixtures
+(`apps/backend/test/support/InProcessCloudflare.ts:1035`). Five test fixtures
 pass it: `domain-jurisdiction/eu/worker.ts`,
 `domain-jurisdiction/faulty/worker.ts` and `domain-erasure/eu/worker.ts` under
 `apps/infra/test/local/`, and the deployed fixtures
