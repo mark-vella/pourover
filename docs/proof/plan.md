@@ -65,7 +65,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [workflowExpiry](#workflowexpiry) | 20 tests | not applicable | not applicable | 1 test | not run | not run |
 | [caseRetention](#caseretention) | 33 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
 | [erasureLedger](#erasureledger) | 7 tests | not applicable | not applicable | 1 test | not applicable | not run |
-| [restoreReapply](#restorereapply) | 32 tests | not applicable | not applicable | 4 tests | not applicable | not run |
+| [restoreReapply](#restorereapply) | 33 tests | not applicable | not applicable | 4 tests | not applicable | not run |
 | [accountDeletionByClient](#accountdeletionbyclient) | 42 tests | 3 tests | not applicable | 2 tests | 4 tests | not run |
 | [accountDeletionByOwner](#accountdeletionbyowner) | 19 tests | 2 tests | not applicable | 1 test | not applicable | not run |
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
@@ -676,6 +676,7 @@ After a restore of a client's aggregate, pnpm client-maintenance reapply erases 
 
 - **check**, scheduled:
   - `apps/backend/test/onboarding/onboardingPlatform.test.ts`: keeps a command's receipt past 30 days and a policy's delivery marks past 7, so a resend gets its first receipt (beside the proof: the Onboarding entries' platform keeps a receipt past 30 days and a policy's delivery marks past 7, so reapply's seenThrough still reads every seq a policy saw; beta.88's default pruning would drop them)
+  - `apps/infra/test/node/composeAuth.test.ts`: both deployable Onboarding entries keep command receipts past 30 days and policy delivery marks past 7 (beside the proof: both deployable Onboarding entries (SendingOnboardingWorker and RecordingOnboardingWorker) wire that retention into their exported Onboarding.Domain Durable Object class)
   - `packages/onboarding/test/DeleteRestoredAccount.story.test.ts`: deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user
   - `packages/onboarding/test/DeleteRestoredAccount.story.test.ts`: records nothing for a workflow that is already deleted
   - `packages/onboarding/test/ExpireRestoredCase.story.test.ts`: expires a workflow restored to before the case opened, so CaseErasure erases it and starts it over

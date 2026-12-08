@@ -1608,6 +1608,12 @@ export const promises = {
             "keeps a command's receipt past 30 days and a policy's delivery marks past 7, so a resend gets its first receipt",
           ),
         ),
+        besides(
+          "both deployable Onboarding entries (SendingOnboardingWorker and RecordingOnboardingWorker) wire that retention into their exported Onboarding.Domain Durable Object class",
+          composeAuth(
+            "both deployable Onboarding entries keep command receipts past 30 days and policy delivery marks past 7",
+          ),
+        ),
         deleteRestored(
           "deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user",
         ),

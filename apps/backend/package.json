@@ -51,7 +51,8 @@
     "./test/scenarios/retention/RetentionWorld": "./test/scenarios/retention/RetentionWorld.ts",
     "./test/scenarios/retention/scenarios": "./test/scenarios/retention/scenarios.ts",
     "./test/support/CookieActorLookup": "./test/support/CookieActorLookup.ts",
-    "./test/support/EmulatedRestore": "./test/support/EmulatedRestore.ts"
+    "./test/support/EmulatedRestore": "./test/support/EmulatedRestore.ts",
+    "./test/support/fakeDurableObjectState": "./test/support/fakeDurableObjectState.ts"
   },
   "scripts": {
     "test": "vitest run --exclude 'test/**/*.postgres.test.ts'",

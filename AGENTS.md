@@ -2312,8 +2312,9 @@ decisions shape the next changes:
   policies' `seen:` markers for good, because both Onboarding entries keep every
   delivery mark (`retention`,
   `apps/backend/src/onboarding/onboardingPlatform.ts`; pinned by
-  `apps/backend/test/onboarding/onboardingPlatform.test.ts`), and in log lines
-  such as `Account deletion erase skipped` and `Account not deletable`
+  `apps/backend/test/onboarding/onboardingPlatform.test.ts`, and both deployable
+  entries' wiring pinned by `apps/infra/test/node/composeAuth.test.ts`), and in
+  log lines such as `Account deletion erase skipped` and `Account not deletable`
   (`docs/guides/personal-data.md` rows O8, O9 and L1; whether that is acceptable
   is the owner's open decision D6 there). The `ClientProgress` View keeps it
   too, as the name of its object and in its snapshot's checkpoint key
