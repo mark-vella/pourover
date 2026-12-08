@@ -23,7 +23,7 @@ index ad792a7fd4857bcd965cf59a9a424987b6d25820..9d1a5e77e8cc643870792dd2d236f48b
  const placed = placeObjects;
  /**
 diff --git a/lib/DurableObjects.d.ts b/lib/DurableObjects.d.ts
-index e05728e6680a1ada3621bda924c480f3896c3e90..3f4f8f3a29fdb8ad3281a81459620319daf8209f 100644
+index e05728e6680a1ada3621bda924c480f3896c3e90..fd560dcad5aef37fd5c39e39ed3a594c44713422 100644
 --- a/lib/DurableObjects.d.ts
 +++ b/lib/DurableObjects.d.ts
 @@ -12,13 +12,17 @@
@@ -64,9 +64,9 @@ index e05728e6680a1ada3621bda924c480f3896c3e90..3f4f8f3a29fdb8ad3281a81459620319
 +     * Take the instance out of its model's backfill directory, and forget the
 +     * id it was listed under, when the stored state's `_tag` is this. Absent,
 +     * never. It is marked unlisted and never listed again: a listing still in
-+     * flight takes back the row it wrote, and so does each later accepted
-+     * commit. A consumer added later reaches it only through a later commit,
-+     * which asks that consumer for a reader (`Backfill.routeCommit`).
++     * flight takes back the row it wrote, and no later commit or delivery lists
++     * it. A consumer added later reaches it only through a later commit, which
++     * asks that consumer for a reader (`Backfill.routeCommit`).
 +     */
 +    readonly unlistInState?: StateTag<A>;
 +}
@@ -225,7 +225,7 @@ index e05728e6680a1ada3621bda924c480f3896c3e90..3f4f8f3a29fdb8ad3281a81459620319
  //# sourceMappingURL=DurableObjects.d.ts.map
 \ No newline at end of file
 diff --git a/lib/DurableObjects.js b/lib/DurableObjects.js
-index c34ced0c5d012a99a3b98f517c44bd1321f9989f..a4670d68363189c927820b91383c4621e636b212 100644
+index c34ced0c5d012a99a3b98f517c44bd1321f9989f..174a954fd28da049d4ba8204976beb5a2916652a 100644
 --- a/lib/DurableObjects.js
 +++ b/lib/DurableObjects.js
 @@ -12,6 +12,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -471,8 +471,8 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..a4670d68363189c927820b91383c4621
          return;
      yield* net.node.register(Backfill.leafOf(ref), ref);
 -    yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
-+    // One transaction, outside the exclusive section (a stream lists itself
-+    // inside its own): the erase writes the mark in a transaction too.
++    // Checked and stored in one transaction, as the erase writes the mark. Not
++    // exclusively: a stream lists itself inside its own exclusive section.
 +    const unlisted = yield* state.storage.transaction(Effect.gen(function* () {
 +        if (yield* state.storage.get(UNLISTED_KEY))
 +            return true;
@@ -758,7 +758,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..a4670d68363189c927820b91383c4621
 +            }
 +            return through;
 +        })),
-+        // Marked unlisted, so a late delivery lists it again no more.
++        // Marked unlisted, so no later delivery lists it again.
 +        unlist: () => reportDefects(exclusively(state.storage.transaction(markUnlisted))),
      };
  });
@@ -1133,7 +1133,7 @@ index ea748819b1f974514f8a664c71c47345be5f5d4f..c7f91929076eabe693ce0c54565c52da
  
  type Placement = ObjectPlacement;
 diff --git a/src/DurableObjects.ts b/src/DurableObjects.ts
-index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..a2be75476847e26dce8204f2077778efeedf8bba 100644
+index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..2b6c8531ca842220b00da82078521e10a5607a30 100644
 --- a/src/DurableObjects.ts
 +++ b/src/DurableObjects.ts
 @@ -39,6 +39,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -1434,8 +1434,8 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..a2be75476847e26dce8204f2077778ef
    if (yield* state.storage.get<boolean>("registered")) return;
    yield* net.node.register(Backfill.leafOf(ref), ref);
 -  yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
-+  // One transaction, outside the exclusive section (a stream lists itself
-+  // inside its own): the erase writes the mark in a transaction too.
++  // Checked and stored in one transaction, as the erase writes the mark. Not
++  // exclusively: a stream lists itself inside its own exclusive section.
 +  const unlisted = yield* state.storage.transaction(
 +    Effect.gen(function* () {
 +      if (yield* state.storage.get<boolean>(UNLISTED_KEY)) return true;
@@ -1814,7 +1814,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..a2be75476847e26dce8204f2077778ef
 +          return through;
 +        }),
 +      ),
-+    // Marked unlisted, so a late delivery lists it again no more.
++    // Marked unlisted, so no later delivery lists it again.
 +    unlist: () => reportDefects(exclusively(state.storage.transaction(markUnlisted))),
    };
  });
@@ -1990,9 +1990,9 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..a2be75476847e26dce8204f2077778ef
 +   * Take the instance out of its model's backfill directory, and forget the
 +   * id it was listed under, when the stored state's `_tag` is this. Absent,
 +   * never. It is marked unlisted and never listed again: a listing still in
-+   * flight takes back the row it wrote, and so does each later accepted
-+   * commit. A consumer added later reaches it only through a later commit,
-+   * which asks that consumer for a reader (`Backfill.routeCommit`).
++   * flight takes back the row it wrote, and no later commit or delivery lists
++   * it. A consumer added later reaches it only through a later commit, which
++   * asks that consumer for a reader (`Backfill.routeCommit`).
 +   */
 +  readonly unlistInState?: StateTag<A>;
 +}
