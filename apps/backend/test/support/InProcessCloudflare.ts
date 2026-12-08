@@ -112,6 +112,15 @@ export interface HostQueuesService {
     readonly lease: StoredLease;
   }) => Effect.Effect<void>;
   /**
+   * Stores a raw JSON value under `key` on one hosted object now, as corrupted or legacy storage would hold it. Dies
+   * if no such object exists.
+   */
+  readonly writeKey: (input: {
+    readonly object: string;
+    readonly key: string;
+    readonly value: Schema.Json;
+  }) => Effect.Effect<void>;
+  /**
    * Fails the object's next storage call for `step` once. The failure is planted, so the host reports neither it nor a
    * gated section or alarm handler that dies of it only. The object need not exist yet, but the test fails if the
    * fault never fires.
@@ -260,6 +269,8 @@ export interface HostedObject {
 export interface HostOptions {
   /** Called with each object's input gate and `waitUntil` as the object is made. */
   readonly onObject?: (object: HostedObject) => void;
+  /** Suppress `gateDied` reporting for cases that deliberately raise defects inside a gated Durable Object call. */
+  readonly allowGateDefects?: boolean;
 }
 
 interface NativeNamespace {
@@ -705,7 +716,9 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
       id,
       {
         gateDied: (cause) =>
-          diesOfPlantedLease(id, cause) ? undefined : host.report({ source: "A gated section died", cause }),
+          options.allowGateDefects === true || diesOfPlantedLease(id, cause)
+            ? undefined
+            : host.report({ source: "A gated section died", cause }),
         storageFailed: (method, cause) =>
           host.report({ source: `The fake's native storage ${method} failed`, cause: Cause.die(cause) }),
         later: (task) => void host.later(task),
@@ -922,6 +935,10 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
         }
 
         poke(`${queue}-lease`, lease);
+      }),
+    writeKey: ({ object: id, key, value }) =>
+      Effect.map(hostedObject(id), ({ poke }) => {
+        poke(key, value);
       }),
     failOnce: ({ object: id, queue, step }) => plantOnce(id, { queue, step, fault: "fail" }),
     writeLeaseOnce: ({ object: id, queue, step, when, lease }) =>

@@ -2009,10 +2009,16 @@ export const promises = {
   logCauseRedaction: {
     area: "onboarding",
     title:
-      "A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause",
+      "A log line the Onboarding Worker writes names a failure's inner tag or class, block and validated code locations, never a value from its cause",
     cells: {
       check: scheduled(
         telemetry("hands every logger of an Onboarding event each logged reason's tag or class, never its value"),
+        telemetry(
+          "keeps only validated stack frames after the exact Error header, and drops non-V8, mutated or data-bearing stacks",
+        ),
+        telemetry(
+          "logs the inner tag or class, block and code location for failures inside onboarding Durable Objects, with no canary in logs or span events",
+        ),
       ),
       postgres: notApplicable("Log lines are written by the Onboarding Worker and its objects; Postgres writes none."),
       grants: notApplicable("Log lines are written by the Onboarding Worker and its objects; no role writes one."),

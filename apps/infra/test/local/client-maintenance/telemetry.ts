@@ -288,7 +288,11 @@ const capability = Option.some({
 });
 
 // `wrapConsole` puts the capturing logger where the Worker's own console sits, under whatever the probe's telemetry wraps it in.
-export const probe = (tracer: Layer.Layer<never>, wrapConsole: (capture: Layer.Layer<never>) => Layer.Layer<never>) =>
+export const probe = (
+  tracer: Layer.Layer<never>,
+  wrapConsole: (capture: Layer.Layer<never>) => Layer.Layer<never>,
+  decoratePlatform: Layer.Layer<Platform, never, Platform>,
+) =>
   Effect.gen(function* () {
     const api = yield* ClientOnboardingApi;
     const receiver = yield* clientMaintenanceReceiver;
@@ -343,6 +347,10 @@ export const probe = (tracer: Layer.Layer<never>, wrapConsole: (capture: Layer.L
         Alchemy.Telemetry.layer(
           Layer.mergeAll(capturing(tracer), wrapConsole(Logger.layer([capturingLogger], { mergeWithExisting: true }))),
         ),
-      ).pipe(Layer.provide(DefectingDecide), Layer.provide(DomainCloudflare.layerDurableObjects())),
+      ).pipe(
+        Layer.provide(DefectingDecide),
+        Layer.provide(decoratePlatform),
+        Layer.provide(DomainCloudflare.layerDurableObjects()),
+      ),
     ),
   );

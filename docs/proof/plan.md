@@ -71,7 +71,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
 | [accessibleScreens](#accessiblescreens) | 1 test, part | not applicable | not applicable | not applicable | 9 tests | not run |
 | [telemetryRedaction](#telemetryredaction) | 4 tests | not applicable | not applicable | 2 tests | not applicable | not run |
-| [logCauseRedaction](#logcauseredaction) | 1 test | not applicable | not applicable | 1 test | not applicable | not run |
+| [logCauseRedaction](#logcauseredaction) | 3 tests | not applicable | not applicable | 1 test | not applicable | not run |
 
 ### stepsInOrder
 
@@ -877,10 +877,12 @@ No span the Onboarding Worker ends holds the saved profile, the account write ke
 
 ### logCauseRedaction
 
-A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause
+A log line the Onboarding Worker writes names a failure's inner tag or class, block and validated code locations, never a value from its cause
 
 - **check**, scheduled:
   - `apps/backend/test/onboarding/OnboardingTelemetry.test.ts`: hands every logger of an Onboarding event each logged reason's tag or class, never its value
+  - `apps/backend/test/onboarding/OnboardingTelemetry.test.ts`: keeps only validated stack frames after the exact Error header, and drops non-V8, mutated or data-bearing stacks
+  - `apps/backend/test/onboarding/OnboardingTelemetry.test.ts`: logs the inner tag or class, block and code location for failures inside onboarding Durable Objects, with no canary in logs or span events
 - **postgres**, not applicable: Log lines are written by the Onboarding Worker and its objects; Postgres writes none.
 - **grants**, not applicable: Log lines are written by the Onboarding Worker and its objects; no role writes one.
 - **local**, scheduled:

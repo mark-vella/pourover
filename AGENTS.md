@@ -2960,7 +2960,7 @@ decisions shape the next changes:
 - Domain's objects select `eu` too. Both deployable Onboarding entries build
   their platform from `onboardingPlatform`,
   `DomainCloudflare.layerDurableObjects({ jurisdiction: "eu", retention })`
-  (`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`), the upstream
+  (`apps/backend/src/onboarding/onboardingPlatform.ts:13-20`), the upstream
   factory since beta.85, in `@alchemy.run/domain` since beta.86
   (`packages/domain/src/Cloudflare/index.ts:689` in `repos/alchemy`), which
   beta.84 had only through Pourover's backport of alchemy-run/alchemy#2601, and
@@ -4747,10 +4747,16 @@ is missing.
   (`apps/backend/src/onboarding/CaseStore.ts:102-121`), and a watch defect whose
   Cause the page dropped, now logged by the page's watch
   (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). On the
-  Onboarding Worker such a line carries each reason's tag or class, not its
-  value: `OnboardingLogCauses` replaces every reason of a logged cause before
-  any logger sees it, so a defect's message and stack never reach the log
-  (`apps/backend/src/onboarding/OnboardingTelemetry.ts:92-118`;
+  Onboarding Worker such a line carries each reason's tag or class, static block
+  context and validated code locations, never its value: `OnboardingLogCauses`
+  replaces every reason of a logged cause before any logger sees it, cutting
+  each native `Error`'s exact `${name}: ${message}` header by length and keeping
+  only V8 frames and Effect `Cause.StackTrace` frames that match a strict
+  location grammar (dropping any non-V8, mutated or data-bearing stack), and
+  `LogDomainObjectFailures` logs each Domain object call's cause inside its
+  Durable Object before Alchemy's `reportDefects` stringifies it across the RPC
+  boundary (`apps/backend/src/onboarding/OnboardingTelemetry.ts:132-162`,
+  `:295-425`; `apps/backend/src/onboarding/onboardingPlatform.ts:13-20`;
   `docs/guides/personal-data.md` section 2). Name what the line concerns in its
   annotations, which stay. A test that captures the logs and asserts the line is
   the check (`CaseStore.test.ts`, "dies when the progress view has not applied

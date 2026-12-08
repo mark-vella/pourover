@@ -945,13 +945,18 @@ test(
       { concurrency: 1 },
     );
 
+    const summarizeCause = (line: string) => ({
+      firstLine: Option.getOrUndefined(Array.head(String.split(line, "\n"))),
+      hasFrame: String.includes("\n    at ")(line),
+    });
+
     expect({
       response: [ownerRun.response, naturalRun.response],
       spanHits: ownerRun.spanHits,
       // Without OnboardingLogCauses the Worker's console gets the defect, profile included.
       logHits: [ownerRun.logHits, Array.map(naturalRun.logHits, String.replace(/@log\d+\./u, "@log."))],
       logs: [ownerRun.logs, naturalRun.logs],
-      logCauses: [ownerRun.logCauses, naturalRun.logCauses],
+      logCauses: [Array.map(ownerRun.logCauses, summarizeCause), naturalRun.logCauses],
       afterFault: [ownerRun.afterFault, naturalRun.afterFault],
       resent: [ownerRun.resent, naturalRun.resent],
       defects: [ownerRun.defects, naturalRun.defects],
@@ -971,13 +976,20 @@ test(
       spanHits: [],
       logHits: [[], ["profile@log.cause.reasons.0.defect.message", "error@log.cause.reasons.0.defect.message"]],
       logCauses: [
-        ["Domain: a request failed with an undeclared error: Die Error (defect, value redacted)"],
+        [
+          { firstLine: "Domain object call failed: Die Object (defect, value redacted)", hasFrame: true },
+          {
+            firstLine: "Domain: a request failed with an undeclared error: Die Error (defect, value redacted)",
+            hasFrame: true,
+          },
+        ],
         ["Domain: a request failed with an undeclared error: Die <value>"],
       ],
       logs: [
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain object call failed",
           "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
