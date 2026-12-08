@@ -11,7 +11,7 @@ import * as Test from "@alchemy.run/test/Vitest";
 const ResolvedWorker = Schema.fromJsonString(
   Schema.Struct({
     props: Schema.Struct({
-      workersDev: Schema.optional(Schema.Boolean),
+      workersDev: Schema.optional(Schema.Unknown),
       domain: Schema.optional(Schema.Unknown),
       routes: Schema.optional(Schema.Unknown),
       observability: Schema.optional(Schema.Unknown),

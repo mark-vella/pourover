@@ -697,7 +697,10 @@ test(
         ],
       },
       graph: {
-        Api: { services: ["service:Auth", "service:Onboarding"], workersDev: null },
+        Api: {
+          services: ["service:Auth", "service:Onboarding"],
+          workersDev: { enabled: true, previewsEnabled: false },
+        },
         Auth: none,
         ClientMaintenance: { services: ["service:Onboarding"], workersDev: { enabled: true, previewsEnabled: false } },
         Onboarding: { services: ["service:Auth"], workersDev: false },
