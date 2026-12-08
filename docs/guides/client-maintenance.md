@@ -129,15 +129,15 @@ protected as the case itself.
 
 ## 5. Outcomes
 
-| Exit | Outcome                                      | What it means                                                                                                                                                                                                                      | What to do                                                                                                                                                                    |
-| ---- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | `accepted: Retried` or `accepted: Abandoned` | The stage recorded the decision. The receipt file holds it.                                                                                                                                                                        | Nothing. Inspect later to see the account write's new outcome.                                                                                                                |
-| 1    | `Nothing was sent: …`                        | A local file was missing, malformed, existing or unwritable (`prepare`), for another stage, its command id does not match its request id, the URL is plain `http` to a non-loopback host, or the receipt file is the request file. | Fix the file. Nothing reached the stage, with one exception: if the receipt file exists, an accepted send saved it and only printing failed (for example, stdout was closed). |
-| 2    | `Not applied: <rejection>`                   | The workflow looked this request id up, found no decision under it, and did not apply the request.                                                                                                                                 | See "Not applied" below.                                                                                                                                                      |
-| 3    | `Conflict: …`                                | This request id already holds a different decision, which the message names.                                                                                                                                                       | Nothing new was recorded. Inspect, then prepare a new request.                                                                                                                |
-| 4    | `Unconfirmed (<reason>): …`                  | No usable answer arrived. The decision may or may not have been recorded.                                                                                                                                                          | Send the same file again, unchanged, or inspect.                                                                                                                              |
-| 5    | `Refused at entry: <refusal>`                | The stage refused this send before it looked the request up. This send recorded nothing and says nothing about earlier sends.                                                                                                      | See "Refused at entry" below.                                                                                                                                                 |
-| 130  | nothing                                      | Ctrl-C before `send` started its request, or during `inspect`. Nothing was sent, or inspect read nothing. Ctrl-C does not stop `prepare`: it finishes and reports its own outcome.                                                 | Run it again.                                                                                                                                                                 |
+| Exit | Outcome                                      | What it means                                                                                                                                                                                                                                                                   | What to do                                                                                                                                                                    |
+| ---- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `accepted: Retried` or `accepted: Abandoned` | The stage recorded the decision. The receipt file holds it.                                                                                                                                                                                                                     | Nothing. Inspect later to see the account write's new outcome.                                                                                                                |
+| 1    | `Nothing was sent: …`                        | A local file was missing, malformed, existing or unwritable (`prepare`), for another stage, its command id does not match its request id, the URL is plain `http` to a non-loopback host, or the receipt file is the request file.                                              | Fix the file. Nothing reached the stage, with one exception: if the receipt file exists, an accepted send saved it and only printing failed (for example, stdout was closed). |
+| 2    | `Not applied: <rejection>`                   | The workflow looked this request id up, found no decision under it, and did not apply the request.                                                                                                                                                                              | See "Not applied" below.                                                                                                                                                      |
+| 3    | `Conflict: …`                                | This request id already holds a different decision, which the message names, or, on a beta.88 stage, its command id was sent before with another decision, which the stage refuses as `CommandIdReused` before it decides, so the message names the command id and no decision. | Nothing new was recorded. Inspect, then prepare a new request.                                                                                                                |
+| 4    | `Unconfirmed (<reason>): …`                  | No usable answer arrived. The decision may or may not have been recorded.                                                                                                                                                                                                       | Send the same file again, unchanged, or inspect.                                                                                                                              |
+| 5    | `Refused at entry: <refusal>`                | The stage refused this send before it looked the request up. This send recorded nothing and says nothing about earlier sends.                                                                                                                                                   | See "Refused at entry" below.                                                                                                                                                 |
+| 130  | nothing                                      | Ctrl-C before `send` started its request, or during `inspect`. Nothing was sent, or inspect read nothing. Ctrl-C does not stop `prepare`: it finishes and reports its own outcome.                                                                                              | Run it again.                                                                                                                                                                 |
 
 `inspect` uses exits 0, 1, 4 and 5 too. A refused inspect prints
 `Inspect refused at entry: <refusal>. Nothing was read.`
@@ -197,13 +197,26 @@ the stage accepted earlier is answered from its stored receipt.
 `send` checks the command id against the request id before sending, so an
 unedited request file draws `MaintenanceCommandIdRefused` only from a stage that
 derives command ids differently. The stage checks it first: beta.85 has no
-Api-wide middleware, so each maintenance command declares `MaintenanceCommandId`
-last in its own `middleware`, and the RPC server wraps each middleware around
-the ones before it, so the last runs first
-(`packages/onboarding/src/Client/ResolveAccountResolution.command.ts:33`,
-`DeleteClientAccount.command.ts:20` in the same directory,
-`effect/src/rpc/RpcServer.ts:622-629`;
-`packages/onboarding/test/ClientMaintenanceApi.test.ts`). On local workerd, a
+Api-wide middleware, and since beta.88 a command's `middleware` runs in the
+order written, so each maintenance command declares `MaintenanceCommandId` first
+in its own list
+(`packages/onboarding/src/Client/ResolveAccountResolution.command.ts:32`,
+`DeleteClientAccount.command.ts:19` in the same directory;
+`@alchemy.run/domain/src/Middleware.ts:37-46`;
+`packages/onboarding/test/ClientMaintenanceApi.test.ts`). On beta.85 to beta.87
+the last entry ran first, and the commands declared it last.
+
+Since beta.88 the stage also fingerprints each command it decides under a named
+id. The CLI sends a request file unchanged, under the command id derived from
+its request id, so a resend carries the same input and gets the first receipt. A
+request id sent before with another decision for the same target, such as a
+hand-edited action or attempt, is refused as `CommandIdReused` and records
+nothing; `send` and `delete` print
+`Conflict: command id <id> was sent before with another decision. Nothing new was recorded.`
+and exit 3 (`MaintenanceRequestReused` in
+`tools/client-maintenance/src/ClientMaintenance.ts`). The CLI dies on
+`ConsistencyTimeout`, which only a `"strong"` command gets, and reports it as
+`Unconfirmed (defect)`: it sends every command eventual. On local workerd, a
 retry accepted before its key expired is refused at the entry after expiry, with
 exit 5, and the rotated key then returns its original receipt (the rotation
 drill).
@@ -269,7 +282,7 @@ depends on their rows and `seen` markers outliving the restore.
 - A policy object restored to before a seq loses the `seen` markers through it,
   and its restored inbox rows run again (traced, not tested). `seenThrough`
   reads every policy's markers and the `ClientProgress` View's checkpoint and
-  takes the highest (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`, as
+  takes the highest (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`,
   patched). The View applies every event, and its row drains before every
   policy's, so a restored policy alone does not lower how far `reapply` advances
   (inferred from source).
@@ -283,7 +296,7 @@ not expired (sections 1 and 3). It is a separate opt-in from
   `AccountWrite` and `Reminders` included, declares `from: ClientOnboarding`
   (`packages/onboarding/src/Client/*.policy.ts`). Each drops a delivery whose
   seq it has marked seen (`seen:<source>:<seq>`,
-  `@alchemy.run/domain/src/DurableObjects.ts:1572-1573`, as patched), and the
+  `@alchemy.run/domain/src/DurableObjects.ts:3369-3371`), and the
   `ClientProgress` View drops one at or below its checkpoint. A restored
   workflow's next events reuse those seqs. So until the version passes what they
   saw, a Submit never reaches `AccountWrite`, which makes no account write and
@@ -295,8 +308,8 @@ not expired (sections 1 and 3). It is a separate opt-in from
   workflow restored before its expiry with no alarm whose client acted before
   reapply"). Only `reapply`'s advance moves the version past every seq those
   policies and the View saw, because `seenThrough` reads all of them
-  (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`, as patched). It runs
-  for a client with no ledger rows too
+  (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`, patched). It runs for
+  a client with no ledger rows too
   (`apps/backend/src/onboarding/CaseStore.ts:539-540`).
 - **Erased data, on a stage that has erased a case, deleted an account or
   expired a churned workflow.** The restore brings that data back until
@@ -649,10 +662,11 @@ local stack's key, the request and the receipt, so remove it after.
   (`packages/onboarding/src/Client/CaseErasure.policy.ts:33-36`); its profile
   stays on `Completed`.
 - **EU placement.** The Onboarding entries select the `eu` jurisdiction for
-  every Domain Durable Object (`apps/backend/src/onboarding/worker.ts:62`). The
-  deployed placement gate passed on 2026-11-13, at `8ca6b4b91b`, under the
-  Domain patch this release pins (`docs/guides/domain-jurisdiction-patch.md`
-  sections 2 and 7).
+  every Domain Durable Object
+  (`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`). The deployed
+  placement gate passed on 2026-11-13, at `8ca6b4b91b`, under the beta.86 Domain
+  patch; it has not run on beta.88's patch or its one class per model
+  (`docs/guides/domain-jurisdiction-patch.md` sections 2 and 7).
 
 **Deployed drill.** `apps/infra/test/client-maintenance.test.ts` deploys one
 disposable synthetic stage, stack `PvCmDrill` at stage `cmdrill`. It holds the
@@ -791,6 +805,7 @@ pnpm client-maintenance delete <user id or email> --deployment deployment.json \
 | 0    | `accepted: deletion recorded` or `accepted: deletion already recorded`                                                      | Check with the preview or `inspect` that it settled, then answer the requester by your process.                                                                                                                                                 |
 | 1    | `Nothing was sent: …`: the preview without `--confirm`, a mismatch, nothing to delete. An empty target is an argument error | Read the preview's lines. Confirm with the user id and stage it printed, or fix the target, the file or the flags. After an earlier exit 4, `account: missing` with `state: Deleted` means that deletion finished; there is nothing left to do. |
 | 2    | `Not applied: MaintenanceDeletionRefused`                                                                                   | Should not happen through the ingress, which always carries the authority. Report the output.                                                                                                                                                   |
+| 3    | `Conflict: command id <id> was sent before with another decision. …`                                                        | The request id was used for another decision on this target, which the CLI never mints. Nothing was recorded. Prepare a new request.                                                                                                            |
 | 4    | `Deletion preview got no usable answer (<reason>)` or `Unconfirmed (<reason>): …`                                           | Run the same command again, unchanged. If it keeps answering this way, see the release note below.                                                                                                                                              |
 | 5    | `… refused at entry: <refusal>`: unauthorized, unavailable or command id                                                    | See "Refused at entry" in section 5. `MaintenanceDisabled` never refuses a preview or a deletion.                                                                                                                                               |
 | 130  | nothing                                                                                                                     | Ctrl-C while the preview waits. Nothing was written or sent. Run it again.                                                                                                                                                                      |
@@ -809,16 +824,17 @@ answers the preview with a 500, also `transport` (inferred). Each time nothing
 is recorded, and running again cannot succeed until the stage runs the current
 release: deploy it, then run the same command again. A CLI and an Onboarding
 Worker built on different Domain releases also disagree on the command payload:
-since beta.85 a command's input sits under `input`, so a payload without it dies
-on decode, and a beta.84 Worker refuses one with it (inferred from the schemas;
-`docs/guides/account-case-retention.md` section 11). Build the CLI from the head
-the stage runs.
+since beta.85 a command's input sits under `input`, and since beta.88 the input
+names the user as `userId` and the payload has no `target`, so a payload of
+either older form dies on decode, and an older Worker refuses a newer one
+(inferred from the schemas; `docs/guides/account-case-retention.md` section 11).
+Build the CLI from the head the stage runs.
 
 A resend before the erase returns the first receipt. The erase deletes the
 workflow's receipts through the deletion, so a resend after it is decided again
 and answers `accepted: deletion already recorded` with the same
 `deletion requested at:` (traced from the patched erase,
-`@alchemy.run/domain/src/DurableObjects.ts:1107-1115`, and the reply, not
+`@alchemy.run/domain/src/DurableObjects.ts:2531-2544`, and the reply, not
 measured). Either way nothing new is recorded. Once the auth user is gone too,
 the preview answers "nothing to delete" and sends nothing. The request and
 receipt files hold the user id; delete them once you have answered the
