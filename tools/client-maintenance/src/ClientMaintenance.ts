@@ -214,6 +214,18 @@ class MaintenanceRequestConflict extends Schema.TaggedError<
   }
 }
 
+class MaintenanceRequestReused extends Schema.TaggedError<
+  MaintenanceRequestReused,
+  { readonly brand: unique symbol }
+>()("MaintenanceRequestReused", {}) {
+  override readonly [Runtime.errorExitCode] = EXIT_CODES.conflict;
+  override readonly [Runtime.errorReported] = false;
+
+  override get message() {
+    return "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.";
+  }
+}
+
 class MaintenanceUnconfirmed extends Schema.TaggedError<MaintenanceUnconfirmed, { readonly brand: unique symbol }>()(
   "MaintenanceUnconfirmed",
   {
@@ -572,6 +584,7 @@ type SendError =
   | MaintenanceNotApplied
   | MaintenanceRefusedAtEntry
   | MaintenanceRequestConflict
+  | MaintenanceRequestReused
   | MaintenanceUnconfirmed;
 
 const connect = Effect.fnUntraced(function* (options: SendOptions) {
@@ -604,6 +617,11 @@ const notApplied = (rejection: MaintenanceNotApplied["rejection"]) =>
 
 const refusedCommandId = () => Effect.fail(MaintenanceRefusedAtEntry.make({ refusal: "MaintenanceCommandIdRefused" }));
 
+const reusedRequest = () => Effect.fail(MaintenanceRequestReused.make({}));
+
+// Only a command sent with consistency "strong" waits for its views; the CLI sends every command eventual.
+const unexpectedTimeout = (timeout: Domain.ConsistencyTimeout) => Effect.die(timeout);
+
 const answeredWithin =
   (deadline: Duration.Duration | undefined) =>
   <A, E, R>(call: Effect.Effect<A, E, R>) =>
@@ -621,14 +639,20 @@ export const send = Effect.fn("ClientMaintenance.send")(function* (
 
   const answer = yield* maintenance
     .ResolveAccountResolution(
-      request.target,
-      { action: request.action, attempt: request.expectedAttempt, requestId: request.requestId },
+      {
+        userId: request.target,
+        action: request.action,
+        attempt: request.expectedAttempt,
+        requestId: request.requestId,
+      },
       { commandId: request.commandId },
     )
     .pipe(
       Effect.catchTags({
         RpcClientError: () => Effect.flatMap(answered, unconfirmedSend),
         MaintenanceCommandIdRefused: refusedCommandId,
+        CommandIdReused: reusedRequest,
+        ConsistencyTimeout: unexpectedTimeout,
         AccountResolutionDisabled: () => notApplied("AccountResolutionDisabled"),
         MaintenanceTargetMissing: () => notApplied("MaintenanceTargetMissing"),
         MaintenanceNotApplicable: () => notApplied("MaintenanceNotApplicable"),
@@ -779,6 +803,7 @@ type DeleteError =
   | PreviewUnanswered
   | MaintenanceNotApplied
   | MaintenanceRefusedAtEntry
+  | MaintenanceRequestReused
   | MaintenanceUnconfirmed;
 
 const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
@@ -833,11 +858,13 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
   const owner = yield* Effect.provideContext(ClientMaintenanceDeletionApi.client, protocol);
 
   const answer = yield* owner
-    .DeleteClientAccount(request.target, { requestId: request.requestId }, { commandId: request.commandId })
+    .DeleteClientAccount({ userId: request.target, requestId: request.requestId }, { commandId: request.commandId })
     .pipe(
       Effect.catchTags({
         RpcClientError: () => Effect.flatMap(sender.answered, unconfirmedSend),
         MaintenanceCommandIdRefused: refusedCommandId,
+        CommandIdReused: reusedRequest,
+        ConsistencyTimeout: unexpectedTimeout,
         MaintenanceDeletionRefused: () => notApplied("MaintenanceDeletionRefused"),
       }),
       answeredWithin(options.deadline),
