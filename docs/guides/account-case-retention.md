@@ -89,7 +89,7 @@ through the Domain patch's `DomainErasure`
    nothing until that row is stored (`CaseStore.ts:132-149`). A ledger that
    fails or does not answer within 4 seconds is `CaseStoreUnavailable`, logged
    as `Case erasure ledger unavailable` with the user id and seq. That is the
-   only place `CaseStoreUnavailable` is produced (`CaseStore.ts:138`). The
+   only place `CaseStoreUnavailable` is produced (`CaseStore.ts:141`). The
    policy dies, and Domain redelivers it.
 2. `eraseHistory` deletes the aggregate's events, receipts and undelivered
    outbox rows at or below the expiry's seq, in one storage transaction, and
@@ -218,7 +218,7 @@ is not positive and finite with a `ConfigError`, so a wrong value fails the
 Onboarding Worker's init rather than erasing active workflows
 (`packages/onboarding/test/ReminderOffsets.test.ts`). Alchemy runs that init at
 plan too, so the deploy fails first (inferred,
-`alchemy/src/Platform.ts:574-577`). `apps/infra/test/local/churn-expiry.test.ts`
+`alchemy/src/Platform.ts:614-630`). `apps/infra/test/local/churn-expiry.test.ts`
 measures on local workerd that no stored value of the aggregate holds the
 profile after the erase, that no job is left, and that the client starts again
 at the next seq.
@@ -289,9 +289,9 @@ the owner can erase it again.
   Durable Object on the Onboarding Worker
   (`apps/backend/src/onboarding/ledger/binding.ts`, `durable.ts`), addressed as
   `jurisdiction("eu").getByName(userId)` (`ledger/CaseErasureLedger.ts:59-68`).
-  It is one of the Onboarding Worker's eleven Durable Object classes, and the
-  only one Domain does not declare, so it keeps its own name
-  (`apps/infra/test/local/backoffice-gateway.test.ts:525-539`).
+  It is one of the Onboarding Worker's two Durable Object classes, beside
+  Domain's `Onboarding.Domain`, and the only one Domain does not declare, so it
+  keeps its own name (`apps/infra/test/local/backoffice-gateway.test.ts:547`).
 - **A row before every erase.** `CaseStoreLive` records a case row,
   `{ userId, through, openedSeq, openedAt, mode }`, and the ledger adds its own
   `recordedAt` (`CaseErasureRequest` in
@@ -322,7 +322,7 @@ Restoring a client's aggregate rewinds its version. Its policies keep the
 `seen:<source>:<seq>` markers they had, and the ledger keeps its rows, as long
 as the owner restores only the aggregate. So the restored workflow's next events
 reuse seqs that every policy drops as already seen
-(`@alchemy.run/domain/src/DurableObjects.ts:1572-1573`, as patched), and the
+(`@alchemy.run/domain/src/DurableObjects.ts:3369-3371`), and the
 `ClientProgress` View drops them below its checkpoint. That holds on every
 stage, for `AccountWrite` and `Reminders` too, so a Submit after a restore makes
 no account write. On a stage that has erased a case, an erased case can also
@@ -542,23 +542,23 @@ Binding `ACCOUNT_RESOLUTION=record` stays a later, explicit change (section 12).
 The rollback floor is the release head: Domain decodes the stored state with the
 running schema on every command and does not replay history, so an older Worker
 fails on a stored `Expired` or a retention event
-(`@alchemy.run/domain/src/Kernel.ts:1101`, `:433-438`).
+(`@alchemy.run/domain/src/Kernel.ts:1636`, `:433-438`).
 
 The beta.85 upgrade raises the floor again and changes how the release ships.
 Two facts decide it:
 
 - **Clients and Workers deploy together.** beta.85 nests a command's input under
   `input` in its RPC payload, `{ target, commandId?, input }`
-  (`repos/alchemy/packages/domain/src/Command.ts:47-51`, `:249-254`), and a
-  `watch` frame is `{ state, cursor }` (`ReadRpcs.ts:27-28` in the same
-  directory). A payload without `input` dies on decode,
-  `Missing key at ["input"]` (measured with a probe on 2026-11-11), and a client
-  built before beta.85 decodes a frame as a bare state and fails (inferred from
-  the schemas). So the Workers, the www-app and `tools/client-maintenance`
-  deploy from one head, an open tab from before the deploy fails until it
-  reloads, and an older built CLI must be rebuilt. No release can be split
-  across the two formats, because Domain offers no reader for both (inferred
-  from source).
+  (`@alchemy.run/domain/src/Command.ts:47-51`, `:249-254` at beta.87), and a
+  `watch` frame is `{ state, cursor }`
+  (`@alchemy.run/domain/src/ReadRpcs.ts:27-28` at beta.87). A payload without
+  `input` dies on decode, `Missing key at ["input"]` (measured with a probe on
+  2026-11-11), and a client built before beta.85 decodes a frame as a bare state
+  and fails (inferred from the schemas). So the Workers, the www-app and
+  `tools/client-maintenance` deploy from one head, an open tab from before the
+  deploy fails until it reloads, and an older built CLI must be rebuilt. No
+  release can be split across the two formats, because Domain offers no reader
+  for both (inferred from source).
 - **The first beta.85 deploy renames the Domain classes.** A Worker without an
   `alchemy:domain:v<N>` tag was deployed before Domain versions. Its first
   beta.85 deploy renames each class it hosted after its model, such as
@@ -593,14 +593,36 @@ declares each class `renamedFrom` its bare name on every deploy
 (`repos/alchemy/packages/domain/src/Cloudflare/index.ts:175-180`), and
 `refuseDowngrade` is gone.
 
+The beta.88 upgrade raises it again, to the beta.88 head (`AGENTS.md`, "The
+beta.88 upgrade moves the instance id into the command's input"):
+
+- **The command wire moves.** A command names its instance in its input, as
+  `userId`, with no `target`, the client adds `consistency`, a reply adds
+  `commits`, and a View frame adds `position`. Workers, the www-app and
+  `tools/client-maintenance` deploy from one head again, and an open tab must
+  reload (inferred from the schemas).
+- **Older scheduled jobs do not decode.** A job stored before beta.88 carries a
+  command without `userId`, so the running codec refuses it and the job is
+  redelivered forever (`packages/onboarding/test/mixed-version.test.ts`). No
+  stage holds one, because nothing is deployed, so no reader was built.
+- **One class per model.** A deploy over the per-block classes moves their
+  objects into `Onboarding.Domain` through the `AlchemyDomainMigrationEu`
+  Workflow, then deletes them
+  (`repos/alchemy/packages/domain/src/Cloudflare/Version.ts:3-12`; traced, not
+  deployed). A rollback below would declare classes whose data that deploy
+  deleted, and would refuse every job beta.88 stored.
+
+It also keeps every receipt and delivery mark, which beta.88 would otherwise
+prune after 30 and 7 days (`apps/backend/src/onboarding/onboardingPlatform.ts`).
+
 Account deletion does not move that floor. A rollback to the readers release, or
 to the auth release after it, keeps a pending `AccountDeletionRequested`
 delivery. Its target was fixed at commit
 (`repos/alchemy/packages/domain/src/Kernel.ts:984-1003`), and the readers'
 `CaseErasure` dies on it rather than acknowledge it (section 3), so the row
 stays in the client's inbox, retried on the callback backoff and then hourly. A
-failed backstop or retry normally logs `Durable Object alarm callback failed`
-with its cause on the `Onboarding.CaseErasurePolicy` object
+failed retry normally logs `Durable Object alarm callback failed` with its cause
+on the `Onboarding.CaseErasurePolicy` object
 (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:568`).
 That line names no client, and an attempt that workerd ends first, by a reset, a
 limit or a deploy, logs nothing. Rolling forward completes it with no owner
@@ -689,16 +711,20 @@ alone: every census, every deploy and every change to a row.
      has run on Cloudflare since. The beta.87 release then re-created the patch
      with the same hunks as `patches/@alchemy.run__domain@2.0.0-beta.87.patch`
      (`c18af836…`), and dropping one retired hunk group from it, every other
-     hunk byte for byte, gave `4a45363c…`, so the hash asks for a rerun of the
-     gate and the drill before this step. The gate observes the model host's
-     aggregate, view, projection, stream and policy objects
+     hunk byte for byte, gave `4a45363c…`. The beta.88 release ported the patch
+     by hand as `patches/@alchemy.run__domain@2.0.0-beta.88.patch` (`56630788…`)
+     and moved every Domain object into one class, `Onboarding.Domain`; both
+     tests were moved to observe each object's block label in that class,
+     compiled but not run. So the hash asks for a rerun of the gate and the
+     drill before this step. The gate observes the model host's aggregate, view,
+     projection, stream and policy objects
      (`apps/infra/test/domain-placement/NativeObservation.ts:118-177`), the
      fixture's `Counters.CounterTotalView` among them
      (`apps/infra/test/local/domain-jurisdiction/model.ts:203`), but not the run
-     classes or the `DomainDirectory`. The drill is rewritten for beta.86. It
-     records the onboarding model's aggregate, View and policy objects under
-     their `Onboarding.` names
-     (`apps/infra/test/account-case-retention/worker.ts:245-293`), and the
+     classes or the `DomainDirectory`. The drill is rewritten for beta.86 and
+     moved to beta.88's one class. It records the onboarding model's aggregate,
+     View and policy objects by their `Onboarding.` labels
+     (`apps/infra/test/account-case-retention/worker.ts:248-297`), and the
      View's erase and seed beside the aggregate's. Before each delivery the View
      object lists its stored keys that still hold a profile field
      (`scannedView`, `worker.ts:214-237`), and the drill requires none after the

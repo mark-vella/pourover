@@ -681,9 +681,10 @@ owner's decision of 2026-11-22:
 - **Full**, `pnpm test:scenarios:full`: the same scenarios on local workerd, on
   the real clock (`apps/infra/test/scenarios/case-retention.full.test.ts`). It
   needs no credentials, Docker or database, only the installed packages, and
-  takes several minutes, most of it the scenarios' own case timers, the 10
-  second backstop and the callback backoff. `pnpm check`, `test:local` and
-  `pnpm proof run local` do not run it, and no receipt records it.
+  takes several minutes, most of it the scenarios' own case timers and the
+  callback backoff, which beta.88 starts at 2 seconds (beta.87 added a 10-second
+  backstop). `pnpm check`, `test:local` and `pnpm proof run local` do not run
+  it, and no receipt records it.
 
 Full mode runs by hand, and on every push that carries a tag, a production
 release. The pre-push hook's third job, `pnpm proof scenarios-on-tag`

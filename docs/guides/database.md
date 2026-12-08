@@ -484,19 +484,22 @@ die.
 PlanetScale's `deletionProtection: true` on the database, which PlanetScale
 checks on a delete. It also decorates the database with
 `RemovalPolicy.protect()`, and `src/composeAuth.ts` decorates the Onboarding
-Worker, its backfill Workflow and its backfill run with it on `prod` only. A
-deploy stores the policy on each row, and Alchemy refuses a whole plan that
-would delete or replace a protected row, before anything is applied
-(`alchemy/src/RemovalPolicy.ts:112-147`, `alchemy/src/Plan.ts:2674-2716`). So a
+Worker, its backfill Workflow, its backfill run and, since beta.88, its Domain
+migration Workflow `AlchemyDomainMigrationEu` with it on `prod` only. A deploy
+stores the policy on each row, and Alchemy refuses a whole plan that would
+delete or replace a protected row, before anything is applied
+(`alchemy/src/RemovalPolicy.ts:112-151`, `alchemy/src/Plan.ts:2705-2753`). So a
 plain `alchemy destroy --stage prod` now stops before its first delete. Before
 this guard, on 13 November, a plain destroy deleted 11 of 13 resources, the
 Onboarding Worker and its Durable Objects included, before PlanetScale's flag
 stopped it at the database. `prod-protection.test.ts` deploys `prod`'s program
-in memory and shows both: refused with the policy, 11 of 13 without it. A deploy
-that would replace one of the protected rows, or that no longer declares one, is
-refused the same way. To replace or drop one on purpose, deploy it without
-`protect()` first. The guard holds from the first `prod` deploy that carries it;
-a row stored before it has no policy.
+in memory and shows both: refused with the policy, and 12 of its 14 rows deleted
+without it on beta.88, which adds the migration Workflow's row
+(`apps/infra/test/node/prod-protection.test.ts:176-182`, measured on
+2026-12-08). A deploy that would replace one of the protected rows, or that no
+longer declares one, is refused the same way. To replace or drop one on purpose,
+deploy it without `protect()` first. The guard holds from the first `prod`
+deploy that carries it; a row stored before it has no policy.
 
 **When a `prod` teardown stops halfway.** Every row the destroy never reached
 keeps its `protect` policy, so a plain destroy is still refused while one
@@ -510,7 +513,7 @@ with the name it asks for: it lifts what is still protected, deletes what is
 left, and takes the census.
 
 A deploy of `prod` does not turn PlanetScale's flag on. It stores each row's
-declared policy again (`alchemy/src/Apply.ts:733-765`), but the database
+declared policy again (`alchemy/src/Apply.ts:734-766`), but the database
 provider's `diff` answers `noop` when its props are unchanged
 (`@alchemy.run/planetscale/src/Postgres/PostgresDatabase.ts:233-288`), and only
 its `reconcile` sends the flag (`:388`). A row stored `deleting` is planned as a
@@ -740,8 +743,9 @@ reads each snapshot at `./${path}`
 stack with existing migrations fails with `DrizzleKitFailed` and an ENOENT on
 `.//tmp/alchemy-drizzle-…/snapshot.json` (measured on unpatched beta.86 for
 `Pourover` `prod` on 2026-11-13; beta.85 takes the same path, inferred from
-source). `patches/@alchemy.run__drizzle@2.0.0-beta.87.patch` hands `up` the
-folder relative to the working directory (`Schema.ts:428-430`, as patched).
+source; beta.88 carries the same code).
+`patches/@alchemy.run__drizzle@2.0.0-beta.88.patch` hands `up` the folder
+relative to the working directory (`Schema.ts:428-430`, as patched).
 `AGENTS.md`, "Patched dependencies", gives its guard and retirement condition.
 `pnpm --filter @pourover/infra run plan --stage prod`, with `MAIL_FROM` set,
 shows whether a database stage plans, without deploying.

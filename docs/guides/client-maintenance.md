@@ -106,7 +106,7 @@ pnpm client-maintenance send --deployment deployment.json \
   `ResolutionRequired`, `Abandoned` or `Completed` outcome that holds an account
   case adds its clock: `opened at:`, `review at:` and `expires at:`, the case's
   first permanent failure plus 7 and 30 days (`inspectLines` in
-  `tools/client-maintenance/src/ClientMaintenance.ts:1042-1067`). An `Expired`
+  `tools/client-maintenance/src/ClientMaintenance.ts:1044-1069`). An `Expired`
   outcome prints `case opened at:` and `expired at:` instead. Its data is being
   erased, and nothing can be retried (`docs/guides/account-case-retention.md`).
   Once the erase is confirmed, the target inspects as `NotStarted`. A `Deleted`
@@ -345,7 +345,7 @@ pnpm client-maintenance reapply --deployment deployment.json \
 
 It takes the same deployment, target and credential files as inspect
 (`reapplyCommand` in
-`tools/client-maintenance/src/ClientMaintenance.ts:1139-1156`) and posts the
+`tools/client-maintenance/src/ClientMaintenance.ts:1141-1158`) and posts the
 target to `/maintenance/client-account-resolution/reapply`
 (`CLIENT_MAINTENANCE_REAPPLY_PATH`,
 `packages/onboarding/src/ClientMaintenanceReapply.ts:8`). The ingress forwards
@@ -459,7 +459,7 @@ The CLI prints `stage:`, the version line (`advanced from <before> to <after>`
 or `<n>, not advanced`), `entries: <n>`, one line per row, oldest first, as
 `through <seq> (<kind>, recorded at <time>): …`, where `<kind>` is a case row's
 mode, `deletion` or `workflow expiry`, and the `confirmed:` line when there is
-one (`reappliedLines`, `ClientMaintenance.ts:980-1029`). A `deletion` line ends
+one (`reappliedLines`, `ClientMaintenance.ts:982-1031`). A `deletion` line ends
 with the auth Worker's answer when there is one. Each row's result is one of
 these (`ReapplyResult`,
 `packages/onboarding/src/ClientMaintenanceReapply.ts:13-42`):
@@ -503,7 +503,7 @@ have run, and each is logged as `Account case erase reapplied` before the
 failure; running it again erases nothing more and asks the auth Worker again. So
 does a stage built before `reapply` existed: its ingress answers 404 for the
 path, and the CLI reports that as `transport` too (`unansweredReapply`,
-`ClientMaintenance.ts:539-545`). Running it again there will not help; check the
+`ClientMaintenance.ts:540-546`). Running it again there will not help; check the
 stage's release first.
 
 **Running it again is safe.** The advance never lowers the version. An erase

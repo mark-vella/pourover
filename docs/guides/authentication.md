@@ -104,7 +104,7 @@ the same forward. A link carries the host the sign-up came through, so a sign-up
 through the app gets an app link (section 3, "Deploy inputs"). Better Auth
 answers 302 with the session cookie, so the click signs the user in. The gateway
 passes the redirect and every `Set-Cookie` through as they are. It does not use
-Alchemy's fetch client for this. At beta.87, as at beta.84 to beta.86, that
+Alchemy's fetch client for this. At beta.88, as at beta.84 to beta.87, that
 client forwards the incoming request, but it rebuilds the response and
 re-serialises every `Set-Cookie`, and its `HttpClientRequest` path rebuilds the
 request too (inferred from source; `AGENTS.md` cites the lines).
@@ -184,10 +184,11 @@ Both Workers read the key through `Config` at init, decoded by the contract's
 bound value the schema rejects does the same and logs
 `Account write key invalid`, rather than failing init. That includes an empty
 key. Alchemy's Worker config provider passes an empty env value through as `""`
-(`reifyBoundConfigProvider` in `alchemy/src/Runtime.ts`), so the schema read is
-what keeps it from reaching the call, where it would fail to encode. The auth
-Worker compares the presented key in constant time: it hashes both with SHA-256
-and folds the digests byte by byte.
+(`runtimeConfigProvider` in `alchemy/src/Runtime.ts:57-75`, which beta.88
+renamed from `reifyBoundConfigProvider`), so the schema read is what keeps it
+from reaching the call, where it would fail to encode. The auth Worker compares
+the presented key in constant time: it hashes both with SHA-256 and folds the
+digests byte by byte.
 
 | Request                                | Answer                                                   | Write |
 | -------------------------------------- | -------------------------------------------------------- | ----- |
@@ -360,7 +361,7 @@ which adds that host to `authBaseUrl`; otherwise it leaves the optional host out
 the auth Worker reads both URLs, so they form a cycle. Alchemy accepts it
 because each Worker publishes its URL before it is created (section 7 lists the
 sources; the Website is a Worker,
-`@alchemy.run/cloudflare/src/Website/Vite.ts:295`).
+`@alchemy.run/cloudflare/src/Website/Vite.ts:308`).
 
 ## 4 Know how mail behaves
 
@@ -554,11 +555,11 @@ stack. The scenarios each use a fresh email:
     `Origin`; the watch's upgrade carries the same. `watchProgress` in
     `Scenario.ts` counts equal frames in a row once, because a `ReminderDue`
     raises the View's version with the same progress
-    (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched). It waits for each
-    step's state and then for `completed`. The watch moves through
-    `not-started`, three `in-progress` states, `finishing` and `completed`, in
-    that order; the raw frames go in the failure message. `completed` comes from
-    the real `MarkOnboarded` on the auth Worker, and `GET /api/me` then shows
+    (`@alchemy.run/domain/src/Watch.ts:191-212`). It waits for each step's state
+    and then for `completed`. The watch moves through `not-started`, three
+    `in-progress` states, `finishing` and `completed`, in that order; the raw
+    frames go in the failure message. `completed` comes from the real
+    `MarkOnboarded` on the auth Worker, and `GET /api/me` then shows
     `onboarded`. This is the live read through the app origin.
 
 The browser, recorder and scenario helpers live in

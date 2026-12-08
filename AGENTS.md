@@ -181,7 +181,7 @@ Choose resource ownership by scope:
   `apps/infra/src/composeAuth.ts`), and the database keeps PlanetScale's
   `deletionProtection: true`. Alchemy refuses a whole plan that would delete or
   replace a protected row before anything is applied
-  (`alchemy/src/Plan.ts:2674-2716`), so a plain `alchemy destroy --stage prod`
+  (`alchemy/src/Plan.ts:2705-2753`), so a plain `alchemy destroy --stage prod`
   deletes nothing, and a deploy that would replace or drop either is refused.
   Only `pnpm teardown prod` lifts both, for its one destroy. On every ending the
   process can act on while the database stands, a closed terminal's `SIGHUP`
@@ -208,9 +208,12 @@ Choose resource ownership by scope:
   `Cloudflare.Website.Vite` with `rootDir: import.meta.dirname`, and binds the
   gateway Worker it is given as `GATEWAY`. Its Worker, `src/worker.ts`, hands
   `/api` and `/api/*` to that binding unchanged and serves everything else from
-  its assets. Set `assets.notFoundHandling` explicitly. Alchemy derives it only
-  after a build, which local dev skips, so a deep link answers 404 there
-  (measured; `@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:418-429`).
+  its assets. Set `assets.notFoundHandling` explicitly: its default is `"none"`
+  (`@alchemy.run/cloudflare/src/Workers/Assets.ts:45-54`), which answers a deep
+  link 404, and since the web apps left Foldkit, Alchemy derives nothing from
+  the build; it reads the declared assets as they are
+  (`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:376-388`; inferred from
+  source).
 - Each `www-*` app sends `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: strict-origin-when-cross-origin` and one static
   `Content-Security-Policy` from `public/_headers`, for every path (`/*`):
@@ -2154,7 +2157,7 @@ decisions shape the next changes:
   `decide` rejects with `AccountResolutionDisabled` unless it is `record`, a
   missing one included. Since beta.85 a typed sender cannot leave the authority
   out, because `send` requires the context the command's middleware provides
-  (`@alchemy.run/domain/src/Aggregate.ts:299-311`), so only a request context
+  (`@alchemy.run/domain/src/Aggregate.ts:432-448`), so only a request context
   restored without it reaches that branch;
   `packages/onboarding/test/missing-authority.test.ts` drives it through the
   host's aggregate kit with such a context. The policy provides the Worker's
@@ -2365,7 +2368,7 @@ decisions shape the next changes:
   (`better-auth/dist/plugins/magic-link/index.mjs:157-166` at 1.7.10); the page
   says so on the delete form and clears the query from the address. The resend
   is decided afresh because a rejected command stores no receipt
-  (`@alchemy.run/domain/src/DurableObjects.ts:958-959`, as patched;
+  (`@alchemy.run/domain/src/DurableObjects.ts:1633`;
   `ClientOnboardingApi.test.ts`, "deletes on a resend under the id a stale
   session's deletion was refused under"). A retry rarely gets the stored reply:
   `DeleteAuthUser` usually runs right after the commit and removes the user's
@@ -2844,9 +2847,9 @@ decisions shape the next changes:
   update is pending. It is not a list of remaining steps.
 - Take no cross-request primitives for concurrency. Domain's host serializes the
   commands of one object with `blockConcurrencyWhile`
-  (`@alchemy.run/domain/src/Cloudflare/index.ts:146-150`, as patched); our code
-  adds no semaphore, queue or lock. No command makes an outbound call, so the
-  commands of one workflow run one at a time.
+  (`@alchemy.run/cloudflare/src/Workers/ObjectHost.ts:79-83`); our code adds no
+  semaphore, queue or lock. No command makes an outbound call, so the commands
+  of one workflow run one at a time.
 - Bound what a client may send. A new display name is at most 64 Unicode code
   points: `SaveProfile` takes `ProfileInput`
   (`packages/onboarding/src/ProfileInput.ts`), and the www-app's profile form
@@ -3155,7 +3158,7 @@ Object and its Worker, with or without gradual deployments
   is `Schema.Record(Schema.String, Schema.Never)` where it was
   `Schema.Struct({})` (`inputSchema`,
   `@alchemy.run/domain/src/internal.ts:65-68`, called at `Command.ts:336` and
-  `Query.ts:326`). The old schema accepted any value but `null`, a string, an
+  `Query.ts:342`). The old schema accepted any value but `null`, a string, an
   array or an object with keys included; the new one refuses all of them and
   accepts `{}` (measured with a probe on 2026-12-01). Every Pourover sender
   sends `input: {}` to `StartOnboarding`, `AcceptTerms`, `Submit`,
