@@ -64,6 +64,7 @@ const Refusal = Schema.toCodecJson(
     AuthenticationUnavailable,
     ClientCommandIdRefused,
     Domain.ConsistencyTimeout,
+    Domain.CommandIdReused,
   ]),
 );
 
@@ -198,11 +199,11 @@ const journey = Effect.fn("journey")(function* (context: ScenarioContext) {
 
   const fresh = yield* read(context, "read progress before any step", client.ClientProgress.get(target));
   const meBefore = yield* meAs(browser, "GET /api/me before onboarding");
-  const started = yield* command(context, "start onboarding", client.StartOnboarding(target));
-  const profile = yield* command(context, "save the profile", client.SaveProfile(target, { profile: ada }));
-  const terms = yield* command(context, "accept the terms", client.AcceptTerms(target));
-  const termsAgain = yield* command(context, "accept the terms again", client.AcceptTerms(target));
-  const submitted = yield* command(context, "submit", client.Submit(target));
+  const started = yield* command(context, "start onboarding", client.StartOnboarding({ userId: target }));
+  const profile = yield* command(context, "save the profile", client.SaveProfile({ userId: target, profile: ada }));
+  const terms = yield* command(context, "accept the terms", client.AcceptTerms({ userId: target }));
+  const termsAgain = yield* command(context, "accept the terms again", client.AcceptTerms({ userId: target }));
+  const submitted = yield* command(context, "submit", client.Submit({ userId: target }));
 
   const settled = yield* read(
     context,
@@ -217,7 +218,7 @@ const journey = Effect.fn("journey")(function* (context: ScenarioContext) {
   );
 
   const meAfter = yield* meAs(browser, "GET /api/me after completing");
-  const submittedAgain = yield* command(context, "submit again", client.Submit(target));
+  const submittedAgain = yield* command(context, "submit again", client.Submit({ userId: target }));
 
   return {
     userId,
@@ -242,13 +243,13 @@ const resume = Effect.fn("resume")(function* (context: ScenarioContext) {
   yield* command(
     context,
     "save the profile on the laptop",
-    onLaptop.client.SaveProfile(onLaptop.target, { profile: ada }),
+    onLaptop.client.SaveProfile({ userId: onLaptop.target, profile: ada }),
   );
 
   const { answered: accepted, atLeast: acceptedAt } = yield* sent(
     context,
     "accept the terms on the laptop",
-    onLaptop.client.AcceptTerms(onLaptop.target),
+    onLaptop.client.AcceptTerms({ userId: onLaptop.target }),
   );
 
   const phone = yield* openBrowser(context);
@@ -273,9 +274,13 @@ const outOfOrder = Effect.fn("outOfOrder")(function* (context: ScenarioContext) 
   const { browser, userId } = yield* signUpVerified(context, emailFor("order", context));
   const { client, target } = yield* onboardingFor(context, browser, userId);
 
-  const { atLeast: savedAt } = yield* sent(context, "save the profile", client.SaveProfile(target, { profile: ada }));
+  const { atLeast: savedAt } = yield* sent(
+    context,
+    "save the profile",
+    client.SaveProfile({ userId: target, profile: ada }),
+  );
 
-  const early = yield* command(context, "submit before accepting the terms", client.Submit(target));
+  const early = yield* command(context, "submit before accepting the terms", client.Submit({ userId: target }));
 
   const after = yield* read(
     context,
@@ -295,7 +300,7 @@ const crossUser = Effect.fn("crossUser")(function* (context: ScenarioContext) {
   const { answered: ownerSaved, atLeast: ownerSavedAt } = yield* sent(
     context,
     "save the owner's profile",
-    asOwner.client.SaveProfile(asOwner.target, { profile: ada }),
+    asOwner.client.SaveProfile({ userId: asOwner.target, profile: ada }),
   );
 
   const otherRead = yield* read(
@@ -307,7 +312,7 @@ const crossUser = Effect.fn("crossUser")(function* (context: ScenarioContext) {
   const otherSaved = yield* command(
     context,
     "save a profile to the owner's workflow as another client",
-    asOther.client.SaveProfile(asOwner.target, { profile: grace }),
+    asOther.client.SaveProfile({ userId: asOwner.target, profile: grace }),
   );
 
   const ownerAfter = yield* read(
@@ -330,25 +335,25 @@ const clientCommandId = Effect.fn("clientCommandId")(function* (context: Scenari
   const { answered: own, atLeast: ownAt } = yield* sent(
     context,
     "save the profile under the owner's own command id",
-    asOwner.client.SaveProfile(target, { profile: ada }, { commandId: ownersId }),
+    asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
   );
 
   const resent = yield* command(
     context,
     "resend under the owner's command id with another profile",
-    asOwner.client.SaveProfile(target, { profile: grace }, { commandId: ownersId }),
+    asOwner.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
   );
 
   const replayed = yield* command(
     context,
     "replay the owner's command id as another client",
-    asOther.client.SaveProfile(target, { profile: grace }, { commandId: ownersId }),
+    asOther.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
   );
 
   const scheduled = yield* command(
     context,
     "send under the id of the owner's scheduled churn",
-    asOwner.client.StopReminders(target, {}, { commandId: "churn:1" }),
+    asOwner.client.StopReminders({ userId: target }, { commandId: "churn:1" }),
   );
 
   const after = yield* read(
@@ -369,11 +374,11 @@ const anonymous = Effect.fn("anonymous")(function* (context: ScenarioContext, on
   const profile = yield* command(
     context,
     "save a profile without a session",
-    client.SaveProfile(target, { profile: ada }),
+    client.SaveProfile({ userId: target, profile: ada }),
   );
 
-  const terms = yield* command(context, "accept the terms without a session", client.AcceptTerms(target));
-  const submitted = yield* command(context, "submit without a session", client.Submit(target));
+  const terms = yield* command(context, "accept the terms without a session", client.AcceptTerms({ userId: target }));
+  const submitted = yield* command(context, "submit without a session", client.Submit({ userId: target }));
 
   return { progress, profile, terms, submitted, onboardingUrl: onboardingUrl ?? null };
 }, Effect.scoped);
@@ -439,7 +444,7 @@ const remindersAndChurn = Effect.fn("remindersAndChurn")(function* (
   const { client, target } = yield* onboardingFor(context, browser, userId);
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding(target));
+  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
 
   const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
 
@@ -451,7 +456,7 @@ const remindersAndChurn = Effect.fn("remindersAndChurn")(function* (
   const { answered: resumed, atLeast: resumedAt } = yield* sent(
     context,
     "start onboarding again after churning",
-    client.StartOnboarding(target),
+    client.StartOnboarding({ userId: target }),
   );
 
   const afterResume = yield* stateAs(context, "read the resumed workflow", "NeedsProfile", get(resumedAt));
@@ -484,7 +489,7 @@ const stopReminders = Effect.fn("stopReminders")(function* (
   const { client, target } = yield* onboardingFor(context, browser, userId);
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding(target));
+  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
 
   const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
 
@@ -493,7 +498,7 @@ const stopReminders = Effect.fn("stopReminders")(function* (
   const { answered: stopped, atLeast: stoppedAt } = yield* sent(
     context,
     "stop reminders after the first",
-    client.StopReminders(target),
+    client.StopReminders({ userId: target }),
   );
 
   const afterStop = yield* stateAs(
@@ -537,7 +542,7 @@ const activityResetsClock = Effect.fn("activityResetsClock")(function* (
   const { client, target } = yield* onboardingFor(context, browser, userId);
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding(target));
+  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
 
   const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
 
@@ -547,7 +552,7 @@ const activityResetsClock = Effect.fn("activityResetsClock")(function* (
   const { answered: saved, atLeast: savedAt } = yield* sent(
     context,
     "save the profile before the first reminder",
-    client.SaveProfile(target, { profile: ada }),
+    client.SaveProfile({ userId: target, profile: ada }),
   );
 
   const afterSave = yield* stateAs(context, "read the workflow after saving the profile", "NeedsTerms", get(savedAt));
@@ -630,7 +635,7 @@ const superadmin = Effect.fn("superadmin")(function* (context: ScenarioContext, 
   const me = yield* meAs(browser, "GET /api/me as the superadmin");
   const { client, target } = yield* onboardingFor(context, browser, userId);
   const progress = yield* read(context, "read progress as the superadmin", client.ClientProgress.get(target));
-  const submitted = yield* command(context, "submit as the superadmin", client.Submit(target));
+  const submitted = yield* command(context, "submit as the superadmin", client.Submit({ userId: target }));
 
   const statusWrite = yield* browser.post("set status through the admin API", "/api/auth/admin/update-user", {
     userId,

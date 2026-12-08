@@ -169,7 +169,7 @@ test(
     const client = yield* clientFor(url, endedPassUser);
     const target = UserId.make(endedPassUser);
 
-    yield* client.StartOnboarding(target).pipe(Effect.retry(untilServed));
+    yield* client.StartOnboarding({ userId: target }).pipe(Effect.retry(untilServed));
 
     const records = yield* recordsAt(url).pipe(
       Effect.repeat({
@@ -230,10 +230,10 @@ test(
     const client = yield* clientFor(url, lostAnswerUser);
     const target = UserId.make(lostAnswerUser);
 
-    yield* client.SaveProfile(target, { profile }).pipe(Effect.retry(untilServed));
-    yield* client.AcceptTerms(target);
+    yield* client.SaveProfile({ userId: target, profile }).pipe(Effect.retry(untilServed));
+    yield* client.AcceptTerms({ userId: target });
     const submittedAt = yield* Clock.currentTimeMillis;
-    yield* client.Submit(target);
+    yield* client.Submit({ userId: target });
 
     const before = yield* recordsAt(url).pipe(
       Effect.repeat({

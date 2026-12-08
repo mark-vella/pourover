@@ -339,10 +339,10 @@ const requireResolution = Effect.fnUntraced(function* (gateway: string, userId: 
   const target = UserId.make(userId);
 
   yield* client
-    .SaveProfile(target, { profile: { displayName: canaries.profile, countryCode: "MT" } })
+    .SaveProfile({ userId: target, profile: { displayName: canaries.profile, countryCode: "MT" } })
     .pipe(untilReachable);
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 
   return yield* settledState(gateway, userId, "ResolutionRequired 1");
 });
@@ -1001,7 +1001,7 @@ test(
     ];
 
     const deleting = yield* clientAs(gateway, "u-cli-delete");
-    const started = yield* deleting.StartOnboarding(UserId.make("u-cli-delete")).pipe(untilReachable);
+    const started = yield* deleting.StartOnboarding({ userId: UserId.make("u-cli-delete") }).pipe(untilReachable);
     const previewedWhileOff = yield* runCli(deleteArgs("u-cli-delete"));
     const stateAfterPreview = yield* stateOf(gateway, "u-cli-delete", started);
 

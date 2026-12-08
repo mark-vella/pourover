@@ -170,7 +170,15 @@ export const watching = Effect.fnUntraced(function* (url: string, id: string) {
 export const increment = Effect.fnUntraced(function* (url: string, id: string, by: number, commandId: string) {
   const { commands } = yield* clients(url);
 
-  return yield* commands.Increment(CounterId.make(id), { by }, { commandId }).pipe(Effect.retry(untilServed));
+  return yield* commands.Increment(CounterId.make(id), { by }, { commandId }).pipe(
+    Effect.retry(untilServed),
+    Effect.map(({ reply, stream, version, commits }) => ({
+      reply,
+      stream,
+      version,
+      commits: Array.map(commits, (commit) => ({ stream: commit.stream, version: commit.version })),
+    })),
+  );
 });
 
 export const classesOf = (observations: ReadonlyArray<NativeObservation>, phase: string) =>

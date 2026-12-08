@@ -152,14 +152,14 @@ const submitted = Effect.fnUntraced(function* (url: string, userId: string) {
   const target = UserId.make(userId);
 
   yield* client
-    .SaveProfile(target, { profile })
+    .SaveProfile({ userId: target, profile })
     .pipe(
       Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
     );
 
-  yield* client.AcceptTerms(target);
+  yield* client.AcceptTerms({ userId: target });
   const submittedAt = yield* Clock.currentTimeMillis;
-  const reply = yield* client.Submit(target);
+  const reply = yield* client.Submit({ userId: target });
 
   return { client, target, submittedAt, reply: reply.reply.state, receipt: reply };
 });
@@ -306,7 +306,7 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
     Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Predicate.isNotUndefined, times: 100 }),
   );
 
-  const repeated = yield* client.Submit(target);
+  const repeated = yield* client.Submit({ userId: target });
 
   const final = yield* aggregateStateOf(url, target).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: Predicate.isTagged("Completed"), times: 150 }),

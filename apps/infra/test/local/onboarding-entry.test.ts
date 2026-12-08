@@ -89,7 +89,7 @@ test(
       }),
     );
 
-    const started = yield* client.StartOnboarding(ada);
+    const started = yield* client.StartOnboarding({ userId: ada });
 
     expect({ read, started: [started.reply.state, started.reply.next] }).toStrictEqual({
       read: null,

@@ -178,9 +178,9 @@ const requireResolution = Effect.fnUntraced(function* (url: string, userId: stri
   const client = yield* clientAs(url, userId);
   const target = UserId.make(userId);
 
-  yield* client.SaveProfile(target, { profile }).pipe(untilReachable);
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.SaveProfile({ userId: target, profile }).pipe(untilReachable);
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 
   const required = yield* client.ClientProgress.get(target).pipe(
     Effect.map(outcomeOf),
@@ -192,12 +192,13 @@ const requireResolution = Effect.fnUntraced(function* (url: string, userId: stri
 });
 
 const request = (action: "retry" | "abandon", userId: string, requestId: MaintenanceRequestId) => ({
-  target: UserId.make(userId),
   commandId: maintenanceCommandIdOf(requestId),
-  input: { action, attempt: firstAttempt, requestId },
+  input: { userId: UserId.make(userId), action, attempt: firstAttempt, requestId },
 });
 
-const asCall = ({ target, commandId, input }: ReturnType<typeof request>) => [target, input, { commandId }] as const;
+const asCall = ({ commandId, input }: ReturnType<typeof request>) => [input, { commandId }] as const;
+
+const waitFor = ({ stream, version }: { readonly stream: string; readonly version: number }) => ({ stream, version });
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -325,7 +326,7 @@ test(
     const nobody = yield* inspect(ingress, "u-maint-nobody", authorized);
     const never = yield* inspect(ingress, "u-maint-never-started", authorized);
     const nobodyClient = yield* clientAs(viaGateway, "u-maint-nobody");
-    const nobodyStart = yield* nobodyClient.StartOnboarding(UserId.make("u-maint-nobody"));
+    const nobodyStart = yield* nobodyClient.StartOnboarding({ userId: UserId.make("u-maint-nobody") });
 
     const maintenance = yield* maintenanceAs(ingress, key);
     const retried = yield* maintenance.ResolveAccountResolution(...asCall(request("retry", "u-maint-sam", retryId)));
@@ -334,12 +335,12 @@ test(
       ...asCall(request("abandon", "u-maint-ada", abandonId)),
     );
 
-    const samAfter = yield* sam.client.ClientProgress.get(sam.target, { atLeast: retried }).pipe(
+    const samAfter = yield* sam.client.ClientProgress.get(sam.target, { atLeast: waitFor(retried) }).pipe(
       Effect.repeat({ schedule: Schedule.spaced("250 millis"), until: (state) => outcomeOf(state) !== "Pending 2" }),
       Effect.timeout("30 seconds"),
     );
 
-    const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: abandoned });
+    const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: waitFor(abandoned) });
     const samInspected = yield* inspect(ingress, "u-maint-sam", authorized);
     const adaInspected = yield* inspect(ingress, "u-maint-ada", authorized);
     const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)));
@@ -747,7 +748,7 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
 
   const [decided, concurrent] = yield* Effect.all(
     [
-      maintenance.ResolveAccountResolution(...asCall({ ...request("abandon", userId, requestId), target })),
+      maintenance.ResolveAccountResolution(...asCall(request("abandon", userId, requestId))),
       client.ClientProgress.get(target),
     ],
     { concurrency: 2 },
@@ -755,7 +756,7 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
 
   const inspected = yield* inspect(url, userId, { authorization: `Bearer ${canaries.key}` });
   yield* HttpClient.get(`${url}/control`);
-  const after = yield* client.ClientProgress.get(target, { atLeast: decided });
+  const after = yield* client.ClientProgress.get(target, { atLeast: waitFor(decided) });
   const answer = yield* HttpClient.get(`${url}/spans`).pipe(Effect.flatMap((response) => response.json));
   const { summaries, logs } = yield* Schema.decodeUnknownEffect(SpansAnswer)(answer);
   const named = (name: string) => Array.filter(summaries, (summary) => summary.name === name);

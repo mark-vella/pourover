@@ -152,7 +152,7 @@ const observeAggregate = Effect.fnUntraced(function* (gateway: string, onboardin
   const intruder = yield* clientAs(gateway, "u-del-intruder");
 
   yield* intruder
-    .StopReminders(UserId.make(userId))
+    .StopReminders({ userId: UserId.make(userId) })
     .pipe(untilReachable, Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
   const observed = yield* getJson(`${onboarding}/observed/${userId}`, Observed);
@@ -251,11 +251,13 @@ test(
     const target = UserId.make(userId);
     const client = yield* clientAs(gateway, userId);
 
-    yield* client.SaveProfile(target, { profile: { displayName: "Delphine", countryCode: "MT" } }).pipe(untilReachable);
-    yield* client.AcceptTerms(target);
+    yield* client
+      .SaveProfile({ userId: target, profile: { displayName: "Delphine", countryCode: "MT" } })
+      .pipe(untilReachable);
+    yield* client.AcceptTerms({ userId: target });
     yield* untilScheduled(gateway, onboarding, userId, "churn:2");
     const beforeDeletion = yield* classesHolding(onboardingWorker, "Delphine");
-    const deletion = yield* client.DeleteAccount(target);
+    const deletion = yield* client.DeleteAccount({ userId: target });
     const firstAuthDeletions = yield* untilAuthDeletions(gateway, userId, 1);
     const afterDeletion = yield* untilNoClassHolds(onboardingWorker, "Delphine");
     const deleted = yield* observeAggregate(gateway, onboarding, userId);
@@ -322,8 +324,8 @@ test(
     const target = UserId.make(userId);
     const client = yield* clientAs(gateway, userId);
 
-    yield* client.StopReminders(target).pipe(untilReachable);
-    yield* client.SaveProfile(target, { profile: { displayName: "Cyrus", countryCode: "MT" } });
+    yield* client.StopReminders({ userId: target }).pipe(untilReachable);
+    yield* client.SaveProfile({ userId: target, profile: { displayName: "Cyrus", countryCode: "MT" } });
     // Churned lasts only `expireAfterChurn`, 2 seconds, so a read can miss it. The expiry is WorkflowExpired at version
     // 4, after StopReminders, ProfileSaved and Churned; the View reads NotStarted from version 1 on, so it is read at 4.
     const ledgered = yield* untilLedgered(onboarding, userId, 1);
@@ -375,8 +377,10 @@ test(
     const target = UserId.make(userId);
     const client = yield* clientAs(gateway, userId);
 
-    yield* client.SaveProfile(target, { profile: { displayName: "Sana", countryCode: "MT" } }).pipe(untilReachable);
-    yield* client.DeleteAccount(target);
+    yield* client
+      .SaveProfile({ userId: target, profile: { displayName: "Sana", countryCode: "MT" } })
+      .pipe(untilReachable);
+    yield* client.DeleteAccount({ userId: target });
 
     const skipped = yield* getJson(`${onboarding}/skipped/${userId}`, Schema.Int).pipe(
       Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (through) => through > 0 }),
@@ -436,13 +440,13 @@ test(
     const read = "u-del-read-rhea";
     const intruder = yield* clientAs(gateway, "u-del-intruder");
 
-    const refused = yield* intruder.StopReminders(UserId.make(commanded)).pipe(untilReachable, Effect.flip);
+    const refused = yield* intruder.StopReminders({ userId: UserId.make(commanded) }).pipe(untilReachable, Effect.flip);
     const unread = yield* intruder.ClientProgress.get(UserId.make(read)).pipe(Effect.flip);
     const afterCommand = yield* classesHolding(onboardingWorker, commanded);
     const afterRead = yield* classesHolding(onboardingWorker, read);
     const owner = yield* clientAs(gateway, read);
 
-    yield* owner.StopReminders(UserId.make(read));
+    yield* owner.StopReminders({ userId: UserId.make(read) });
     const afterAccepted = yield* classesHolding(onboardingWorker, read);
 
     expect({

@@ -116,7 +116,7 @@ const touch = Effect.fnUntraced(function* (url: string, userId: string) {
   const intruder = yield* clientFor(url, "u-led-intruder");
 
   yield* intruder
-    .StopReminders(UserId.make(userId))
+    .StopReminders({ userId: UserId.make(userId) })
     .pipe(untilReady, Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
   const observed = yield* getJson(`${url}/observed/${userId}`, Observed);
@@ -160,10 +160,10 @@ const openCase = Effect.fnUntraced(function* (url: string, userId: string) {
   const client = yield* clientFor(url, userId);
   const target = UserId.make(userId);
 
-  yield* client.StopReminders(target).pipe(untilReady);
-  yield* client.SaveProfile(target, { profile });
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.StopReminders({ userId: target }).pipe(untilReady);
+  yield* client.SaveProfile({ userId: target, profile });
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 });
 
 const ledgerOf = (url: string, userId: string) => getJson(`${url}/ledger/${userId}`, Entries);
@@ -268,7 +268,7 @@ test(
     const userId = "u-led-watched";
     const client = yield* clientFor(url, userId);
 
-    yield* client.StartOnboarding(UserId.make(userId)).pipe(untilReady);
+    yield* client.StartOnboarding({ userId: UserId.make(userId) }).pipe(untilReady);
 
     const foreign = yield* firstLiveEvent(url, userId, handshakeAs("u-led-intruder"));
     const anonymous = yield* firstLiveEvent(url, userId, NodeWS.layerWebSocketConstructor);
@@ -349,9 +349,9 @@ test(
     yield* untilWatched(watched, "not-started");
     const first = yield* reapply(url, userId);
     const client = yield* clientFor(url, userId);
-    yield* client.SaveProfile(target, { profile });
-    yield* client.AcceptTerms(target);
-    yield* client.Submit(target);
+    yield* client.SaveProfile({ userId: target, profile });
+    yield* client.AcceptTerms({ userId: target });
+    yield* client.Submit({ userId: target });
     // The review timer fires 3 seconds after the case opens, so the timers are read from the first observation that holds
     // them, never from a later read.
     const submitted = yield* firstObserved(url, userId, ({ scheduled }) => scheduled.includes("case-expire:13"));
