@@ -259,7 +259,8 @@ const ObservedPlatform = Layer.effect(
       model: (model) =>
         Effect.map(platform.model(model), (host) => ({
           ...host,
-          // The host names each class after its model (`@alchemy.run/domain/src/Cloudflare/index.ts:270-271`).
+          // A label per block: the model's one class, `Onboarding.Domain`, names each block's object `<label>/<key>`
+          // (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`).
           aggregate: (aggregate, kit) =>
             host.aggregate(aggregate, {
               ...kit,

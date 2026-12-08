@@ -9,7 +9,11 @@ import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
+/** An object the fixture can name, and the SQLite file local workerd keeps it in. */
+export interface NamedObject {
+  readonly route: string;
+  readonly file: string;
+}
 
 const holdsText = (value: SQLOutputValue, text: string) =>
   Predicate.isString(value)
@@ -21,14 +25,13 @@ class StorageUnreadable extends Schema.TaggedError<StorageUnreadable, { readonly
   { file: Schema.String, cause: Schema.Defect() },
 ) {}
 
-// Domain's values are V8-serialized in each object's SQLite rows, where an ASCII string stays readable as one byte
-// per character. Reading the rows, not the file, skips the free pages SQLite keeps after a delete.
+// Domain's values are V8-serialized in each object's SQLite rows, where an ASCII string stays readable as one byte per
+// character. Reading the rows, not the file, skips the free pages SQLite keeps after a delete. workerd writes in WAL mode
+// while the test reads, and a read that meets an exclusive lock, as while workerd's last connection to the file closes
+// (sqlite.org/wal.html, section 9), fails at once with "database is locked" unless a busy timeout lets it wait.
 const rowsHold = (file: string, text: string) =>
   Effect.acquireUseRelease(
     Effect.try({
-      // workerd writes in WAL mode while the test reads. A read that meets an exclusive lock, as while workerd's last
-      // connection to the file closes (sqlite.org/wal.html, section 9), fails at once with "database is locked" unless a
-      // busy timeout lets it wait.
       try: () => new DatabaseSync(file, { readOnly: true, timeout: 5_000 }),
       catch: (cause) => StorageUnreadable.make({ file, cause }),
     }),
@@ -51,11 +54,17 @@ const rowsHold = (file: string, text: string) =>
   );
 
 /**
- * Local workerd keeps each object of a class in its own SQLite file under `.alchemy/local/<worker>-<class>/`
- * (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:375-377`), and each deploy names the Worker anew while an
- * earlier deploy's files stay (measured), so only this deploy's Worker is read.
+ * The objects of a local Worker whose stored rows hold `text`, by route, sorted. Since beta.88 every object of a model
+ * lives in one class (`<Model>.Domain`), so the class alone no longer says which object holds the text: the fixture
+ * names each object it can by its file, and a holder it cannot name is reported by its path. Local workerd keeps each
+ * object of a class in its own SQLite file under `.alchemy/local/<worker>-<class>/` (measured), and each deploy names
+ * the Worker anew while an earlier deploy's files stay, so only this deploy's Worker is read.
  */
-const readClassesHolding = Effect.fnUntraced(function* (worker: string, text: string) {
+export const objectsHolding = Effect.fnUntraced(function* (
+  worker: string,
+  text: string,
+  named: ReadonlyArray<NamedObject>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const local = path.resolve(".alchemy", "local");
@@ -69,23 +78,26 @@ const readClassesHolding = Effect.fnUntraced(function* (worker: string, text: st
         const files = yield* fs.readDirectory(path.join(local, directory));
         const databases = Array.filter(files, (file) => String.endsWith(".sqlite")(file) && file !== "metadata.sqlite");
 
-        const held = yield* Effect.forEach(databases, (file) => rowsHold(path.join(local, directory, file), text), {
-          concurrency: 1,
-        });
+        const held = yield* Effect.forEach(
+          databases,
+          (file) =>
+            Effect.map(rowsHold(path.join(local, directory, file), text), (holds) =>
+              holds
+                ? Option.some(
+                    Option.match(
+                      Array.findFirst(named, (object) => object.file === file),
+                      { onNone: () => `unnamed ${directory}/${file}`, onSome: ({ route }) => route },
+                    ),
+                  )
+                : Option.none(),
+            ),
+          { concurrency: 1 },
+        );
 
-        const start = Option.match(String.lastIndexOf("-")(directory), { onNone: () => 0, onSome: (at) => at + 1 });
-
-        return Array.some(held, (holds) => holds) ? Option.some(String.slice(start)(directory)) : Option.none();
+        return Array.getSomes(held);
       }),
     { concurrency: 1 },
   );
 
-  return Array.sort(Array.getSomes(holding), String.Order);
+  return Array.sort(Array.dedupe(Array.flatten(holding)), String.Order);
 });
-
-/** The Durable Object classes of a local Worker whose stored rows hold `text`, sorted. */
-export const classesHolding = (worker: string, text: string) =>
-  readClassesHolding(worker, text).pipe(
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test reads the stack's local Durable Object storage from disk; it provides Node's filesystem there.
-    Effect.provide(NodeServices.layer),
-  );

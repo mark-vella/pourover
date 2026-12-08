@@ -18,7 +18,7 @@ import { expect } from "@effect/vitest";
 import { destroyUnlessKept } from "../Scenario.ts";
 import ErasureDefaultWorker from "./domain-erasure/default/worker.ts";
 import ErasureEuWorker from "./domain-erasure/eu/worker.ts";
-import { objectsHolding } from "./domain-erasure/objectsHolding.ts";
+import { objectsHolding } from "./objectsHolding.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers());
 

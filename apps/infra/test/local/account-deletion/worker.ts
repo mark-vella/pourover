@@ -7,6 +7,8 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as String from "effect/String";
 
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Backfill from "@alchemy.run/domain/Backfill";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 
 import { ActorLookup } from "@pourover/backend/auth/ActorLookup";
@@ -32,6 +34,7 @@ import { accountCaseTimings } from "@pourover/onboarding/Client/AccountCase";
 import { CaseErasureResult, CaseStore } from "@pourover/onboarding/Client/CaseStore.external";
 import { ReminderMail } from "@pourover/onboarding/Client/ReminderMail.external";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
+import { Onboarding } from "@pourover/onboarding/Onboarding.model";
 import { UserId } from "@pourover/onboarding/UserId";
 
 const STRANDED_PREFIX = "u-del-stranded";
@@ -57,6 +60,47 @@ const StrandingCaseStore = CaseStore.toLayer(
     };
   }),
 ).pipe(Layer.provide(HostedCaseStore));
+
+/**
+ * Every object whose name could hold `userId`, by route, with the class binding it lives in. Since beta.88 the model's
+ * objects share one class, `Onboarding.Domain`, each named `<route>/<key>` (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`);
+ * a policy is keyed by the source stream, and a directory node is the leaf an object lists itself at before any split
+ * (`Backfill.leafOf`), named here by the source whose subtree it is in. The erasure ledger keeps its own class.
+ */
+const objectsOf = (userId: string) => {
+  const stream = `ClientOnboarding/${userId}`;
+  const policies = Array.map(Onboarding.definitions.policies, ({ policyName }) => `${policyName}Policy`);
+
+  const listed = [
+    { source: "ClientOnboarding", id: userId },
+    ...Array.map(Onboarding.views, ({ viewName }) => ({ source: viewName, id: userId })),
+    ...Array.map(policies, (source) => ({ source, id: stream })),
+  ];
+
+  return [
+    {
+      binding: "Onboarding.Domain",
+      route: "Onboarding.ClientOnboardingAggregate",
+      name: `Onboarding.ClientOnboardingAggregate/${userId}`,
+    },
+    ...Array.map(Onboarding.views, ({ viewName }) => ({
+      binding: "Onboarding.Domain",
+      route: `Onboarding.${viewName}View`,
+      name: `Onboarding.${viewName}View/${userId}`,
+    })),
+    ...Array.map(policies, (policy) => ({
+      binding: "Onboarding.Domain",
+      route: `Onboarding.${policy}`,
+      name: `Onboarding.${policy}/${stream}`,
+    })),
+    ...Array.map(listed, (ref) => ({
+      binding: "Onboarding.Domain",
+      route: `Onboarding.DomainDirectory[${ref.source}]`,
+      name: `Onboarding.DomainDirectory/node:${Backfill.leafOf(ref)}`,
+    })),
+    { binding: "CaseErasureLedger", route: "CaseErasureLedger", name: userId },
+  ];
+};
 
 const SilentReminderMail = ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void }));
 
@@ -97,6 +141,7 @@ export default OnboardingWorker.make(
     const api = yield* ClientOnboardingApi;
     const receiver = yield* clientMaintenanceReceiver;
     const ledgers = yield* CaseErasureLedger;
+    const environment = yield* Cloudflare.Workers.WorkerEnvironment;
 
     return {
       fetch: Effect.gen(function* () {
@@ -112,6 +157,23 @@ export default OnboardingWorker.make(
         switch (action) {
           case "observed":
             return yield* HttpServerResponse.json(observationsOf(userId));
+
+          case "objects": {
+            // Local workerd names each object's SQLite file after its id (`.alchemy/local/<worker>-<class>/<id>.sqlite`).
+            const named = yield* Effect.forEach(
+              objectsOf(userId),
+              ({ binding, route, name }) => {
+                const namespace: unknown = environment?.[binding];
+
+                return Predicate.hasProperty(namespace, "idFromName") && Predicate.isFunction(namespace.idFromName)
+                  ? Effect.succeed({ route, file: `${globalThis.String(namespace.idFromName(name))}.sqlite` })
+                  : Effect.die(new Error(`fixture: the ${binding} class is not bound`));
+              },
+              { concurrency: 1 },
+            );
+
+            return yield* HttpServerResponse.json(named);
+          }
 
           case "skipped":
             return yield* HttpServerResponse.json(skipped[userId] ?? 0);
