@@ -1,0 +1,53 @@
+diff --git a/lib/Workers/Rpc.js b/lib/Workers/Rpc.js
+index 835fa96af5a7c5c8df76406783bf40719a56dc0b..b15f6e8e7a5365fa739bd982e6f24e2ba5586029 100644
+--- a/lib/Workers/Rpc.js
++++ b/lib/Workers/Rpc.js
+@@ -24,7 +24,7 @@ export * from "alchemy/Rpc";
+  */
+ export const makeRpcStub = (stubSource, options) => {
+     const isLazy = isYieldableEffect(stubSource);
+-    /** The stub calls go to: replaced when a placeholder object broke it. */
++    /** The stub calls go to: replaced after a call on it failed. */
+     let current = stubSource;
+     const eagerFetcher = isLazy ? undefined : fromCloudflareFetcher(stubSource);
+     const proxyTarget = eagerFetcher ?? {};
+@@ -47,7 +47,11 @@ export const makeRpcStub = (stubSource, options) => {
+                     try: () => current[prop](...callArgs),
+                     catch: (cause) => new RpcCallError({ method: String(prop), cause }),
+                 }).pipe(Effect.tapError((error) => Effect.sync(() => {
+-                    if (options?.renew !== undefined && isPlaceholderReset(error.cause))
++                    // Pourover patch, not upstream: any failed call can leave its
++                    // stub broken, failing every later call at once with the same
++                    // error (Cloudflare's "Error handling" for Durable Objects), so
++                    // a retry, here or the caller's, takes a new stub.
++                    if (options?.renew !== undefined)
+                         current = options.renew();
+                 })), 
+                 // Right after a deploy, an object can still start on the
+diff --git a/src/Workers/Rpc.ts b/src/Workers/Rpc.ts
+index 29f17578578d113dfa5f0a3258b64174fafce775..c9d2770473487eebee4afaee4ba077833d0c310d 100644
+--- a/src/Workers/Rpc.ts
++++ b/src/Workers/Rpc.ts
+@@ -57,7 +57,7 @@ export const makeRpcStub = <Shape>(
+   },
+ ): Shape => {
+   const isLazy = isYieldableEffect(stubSource);
+-  /** The stub calls go to: replaced when a placeholder object broke it. */
++  /** The stub calls go to: replaced after a call on it failed. */
+   let current = stubSource;
+   const eagerFetcher = isLazy ? undefined : fromCloudflareFetcher(stubSource as cf.Fetcher);
+   const proxyTarget: object = eagerFetcher ?? {};
+@@ -83,8 +83,11 @@ export const makeRpcStub = <Shape>(
+             }).pipe(
+               Effect.tapError((error) =>
+                 Effect.sync(() => {
+-                  if (options?.renew !== undefined && isPlaceholderReset(error.cause))
+-                    current = options.renew();
++                  // Pourover patch, not upstream: any failed call can leave its
++                  // stub broken, failing every later call at once with the same
++                  // error (Cloudflare's "Error handling" for Durable Objects), so
++                  // a retry, here or the caller's, takes a new stub.
++                  if (options?.renew !== undefined) current = options.renew();
+                 }),
+               ),
+               // Right after a deploy, an object can still start on the

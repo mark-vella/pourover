@@ -35,6 +35,10 @@ here.
   `@alchemy.run/domain` patch changes, where each part came from, what tests it,
   when each part retires, and the gates before a stage runs the `eu` entries.
   Read it before an Alchemy upgrade or a change to the patch.
+- [RPC stub patch](guides/rpc-stub-patch.md): why a call between Durable Objects
+  is retried on a new stub after any failure, what that changes in deployed
+  Workers, and when the `@alchemy.run/cloudflare` patch retires. Read it before
+  an Alchemy upgrade.
 - [Workerd start patch](guides/workerd-start-patch.md): why local workerd
   Workers that start together can fail on Alchemy beta.88, the one-line
   `@alchemy.run/cloudflare-runtime` patch that restores Alchemy's own retry, and
