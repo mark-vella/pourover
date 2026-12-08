@@ -399,7 +399,7 @@ export const prodCommand = <E, W>(options: DeletingOptions<E, W>) =>
 
       // The guard runs on every ending the process sees, an interruption included: the mask holds an interruption
       // until it has run, and the deadline bounds it. Its line is printed here too, because a held interruption
-      // replaces this block's failure when the mask ends (`effect/src/internal/effect.ts:4619-4626`), and with it the
+      // replaces this block's failure when the mask ends (`effect/src/internal/effect.ts:4707-4714`), and with it the
       // command's message. The census runs after it, so it reads the flag the guard left.
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
