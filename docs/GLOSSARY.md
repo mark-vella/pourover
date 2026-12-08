@@ -319,10 +319,6 @@ path on (`apps/www-app/src/worker.ts:12`). BackofficeGateway, in
 2. **Web app entry.** A web app's `src/entry.ts`, which mounts its root
    component and starts it in the browser (`apps/www-app/src/entry.ts:11-17`).
    It is not a Worker; the app's Worker is `src/worker.ts`.
-3. **Foldkit Subscription entry.** One item in a Foldkit Block's
-   `makeSubscriptions` registry, the form the patched Domain Foldkit adapter's
-   `watch` returns (`AGENTS.md`, "Patched dependencies", the Foldkit adapter
-   hunks). No app uses it.
 
 ### binding
 
@@ -371,26 +367,13 @@ Local workerd ignores it, and most local fixtures leave it out.
 3. **GitHub Actions workflow.** A file under `.github/workflows/`, such as
    `ci.yml`.
 
-### canary
-
-A prerelease Foldkit build published from one source commit. The pins hold the
-Blocks and Effect Layers canary, `0.170.0-canary.54f8bcd443b4`
-(`pnpm-workspace.yaml:61`), though no app imports it (`AGENTS.md`, "Effect UI
-web apps").
-
 ### Block
 
-1. **Domain.** One declaration of a Domain model in its own kind-suffixed file:
-   an aggregate, command, event, policy, View, External System, middleware,
-   rejection or Api, such as `Submit.command.ts` (`AGENTS.md`, "Implementation
-   and domain boundaries"). Each aggregate, policy and View gets a Durable
-   Object class named after it, as `<Model>.<Block><Kind>` (`AGENTS.md`,
-   "Backend entrypoint naming").
-2. **Foldkit.** A Foldkit unit of a web app with its own Model and Messages,
-   declared with `Block.make`
-   (`examples/workspace/src/blocks/commandPalette/block.ts:11` in
-   `repos/foldkit`). The Domain patch's Foldkit adapter is written for it
-   (`AGENTS.md`, "Patched dependencies"); no app uses one.
+One declaration of a Domain model in its own kind-suffixed file: an aggregate,
+command, event, policy, View, External System, middleware, rejection or Api,
+such as `Submit.command.ts` (`AGENTS.md`, "Implementation and domain
+boundaries"). Each aggregate, policy and View gets a Durable Object class named
+after it, as `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
 
 ### component
 

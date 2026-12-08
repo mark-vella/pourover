@@ -1,1 +1,0 @@
-repos/foldkit/packages/create-foldkit-app/templates/base/FOLDKIT.md

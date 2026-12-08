@@ -8,8 +8,5 @@ export default defineConfig({
   plugins: [errorEquality(), failEmptyRun(), workerShare()],
   test: {
     environment: "happy-dom",
-    server: {
-      deps: { inline: ["foldkit"] },
-    },
   },
 });

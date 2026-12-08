@@ -3,7 +3,7 @@ import type * as Html from "@effect/ui/html/Html";
 type Attributed<R> = { readonly attr: (name: string, value: string | undefined) => R };
 
 /**
- * An `input` with `@foldkit/ui`'s input attributes, and the attributes its label and description take, for the caller
+ * An `input`, with the attributes its label and description take, for the caller
  * to lay out: `label` points at the input, and with `hasDescription` the input points at the description, whose id is
  * `<id>-description`. Disabled, it carries `disabled` and `data-disabled` and drops its input handler; invalid,
  * `aria-invalid="true"` and `data-invalid`.
