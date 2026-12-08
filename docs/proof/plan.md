@@ -6,7 +6,7 @@ It covers Client onboarding. It does not cover yet, and holds no promise of: Aut
 
 No deployed suite has run since pull request #105 (cab8c2d80d, 2026-11-15), which changed every deployed suite; the last cloud runs were at 6cf4f3d562 and before, and wrote no run record. So no deployed cell is scheduled: each says not run, and why.
 
-26 promises and 156 cells: 51 scheduled, 58 not applicable, 47 not run.
+27 promises and 162 cells: 53 scheduled, 61 not applicable, 48 not run.
 
 ## Levels
 
@@ -71,6 +71,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
 | [accessibleScreens](#accessiblescreens) | 1 test, part | not applicable | not applicable | not applicable | 9 tests | not run |
 | [telemetryRedaction](#telemetryredaction) | 4 tests | not applicable | not applicable | 2 tests | not applicable | not run |
+| [logCauseRedaction](#logcauseredaction) | 1 test | not applicable | not applicable | 1 test | not applicable | not run |
 
 ### stepsInOrder
 
@@ -871,6 +872,19 @@ No span the Onboarding Worker ends holds the saved profile, the account write ke
 - **grants**, not applicable: Spans end in the Onboarding Worker and its objects; neither Postgres nor a role holds one.
 - **local**, scheduled:
   - `apps/infra/test/local/client-maintenance.test.ts`: under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps
-  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it
+  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it
 - **browser**, not applicable: Spans are not visible to a browser.
 - **deployed**, not run: No deployed case reads an ended span, so none observes what its Exit holds. client-maintenance.test.ts's phase 1 checks only that each Worker's trace setting is on, which does not prove it.
+
+### logCauseRedaction
+
+A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause
+
+- **check**, scheduled:
+  - `apps/backend/test/onboarding/OnboardingTelemetry.test.ts`: hands every logger of an Onboarding event each logged reason's tag or class, never its value
+- **postgres**, not applicable: Log lines are written by the Onboarding Worker and its objects; Postgres writes none.
+- **grants**, not applicable: Log lines are written by the Onboarding Worker and its objects; no role writes one.
+- **local**, scheduled:
+  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it
+- **browser**, not applicable: Log lines are not visible to a browser.
+- **deployed**, not run: No deployed case reads Workers Logs, so none observes what a logged cause holds on Cloudflare.

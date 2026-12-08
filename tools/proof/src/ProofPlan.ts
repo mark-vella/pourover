@@ -2000,12 +2000,33 @@ export const promises = {
           "under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps",
         ),
         localMaintenance(
-          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
         ),
       ),
       browser: notApplicable("Spans are not visible to a browser."),
       deployed: notRun(
         "No deployed case reads an ended span, so none observes what its Exit holds. client-maintenance.test.ts's phase 1 checks only that each Worker's trace setting is on, which does not prove it.",
+      ),
+    },
+  },
+  logCauseRedaction: {
+    area: "onboarding",
+    title:
+      "A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause",
+    cells: {
+      check: scheduled(
+        telemetry("hands every logger of an Onboarding event each logged reason's tag or class, never its value"),
+      ),
+      postgres: notApplicable("Log lines are written by the Onboarding Worker and its objects; Postgres writes none."),
+      grants: notApplicable("Log lines are written by the Onboarding Worker and its objects; no role writes one."),
+      local: scheduled(
+        localMaintenance(
+          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
+        ),
+      ),
+      browser: notApplicable("Log lines are not visible to a browser."),
+      deployed: notRun(
+        "No deployed case reads Workers Logs, so none observes what a logged cause holds on Cloudflare.",
       ),
     },
   },
