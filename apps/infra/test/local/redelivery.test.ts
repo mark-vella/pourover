@@ -320,9 +320,13 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
 });
 
 // The hung receive never runs its transaction, so it writes no `seen:` marker. The repeated Submit's marker, with its
-// row gone, shows the aggregate redelivered it and the policy took it.
+// row gone, shows the aggregate redelivered it and the policy took it. Workerd resets the policy 30 s into the hung
+// receive's blockConcurrencyWhile, and the aggregate's call then fails; its next try on a new stub reaches the reset
+// policy at once. Retried on the same stub, every try fails at once with the reset's error until Alchemy's transit
+// retries run out, about a minute later, so the marker lands about 95 s after the fault, past this window (measured;
+// `makeRpcStub` in @alchemy.run/cloudflare src/Workers/Rpc.ts renews a stub only after a placeholder reset).
 test(
-  "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is " +
+  "aggregate outbox: a policy receive that hangs until workerd resets the policy is " +
     "redelivered without another Submit",
   Effect.gen(function* () {
     const { url } = yield* stack;
@@ -365,7 +369,7 @@ const hangOf = (url: string, key: string) =>
   );
 
 test(
-  "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is " +
+  "view outbox: a View's delivery that hangs until workerd resets its policy is " +
     "redelivered without another command",
   Effect.gen(function* () {
     const { viewsUrl } = yield* stack;
@@ -413,8 +417,10 @@ test(
     expect({
       fired: hang?.firedAt !== null && hang?.firedAt !== undefined,
       counts: Array.map(takes, ({ count }) => count),
-      secondOutlivedTheBackstop: second !== undefined && second.startedAt - firedAt >= 10_000,
-    }).toStrictEqual({ fired: true, counts: [1, 2], secondOutlivedTheBackstop: true });
+      // Nothing on the policy runs until workerd resets it, 30 seconds into the hung receive's blockConcurrencyWhile
+      // (measured 29 989 ms), so a take this late is the redelivery, not the hung delivery.
+      secondAfterTheReset: second !== undefined && second.startedAt - firedAt >= 25_000,
+    }).toStrictEqual({ fired: true, counts: [1, 2], secondAfterTheReset: true });
   }).pipe(Effect.scoped),
   { timeout: 300_000 },
 );

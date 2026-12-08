@@ -1083,18 +1083,15 @@ export const promises = {
         "The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.",
       ),
       local: scheduledPart(
-        "a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease",
+        "a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, the hung policy's own row once its lease expires; a busy drain's reschedule at the lease's expiry is shown on the in-process host only",
         localRedelivery(
-          "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit",
+          "aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit",
         ),
         localRedelivery(
           "crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance",
         ),
         localRedelivery(
-          "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command",
-        ),
-        localQueueFaults(
-          "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake",
+          "view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command",
         ),
         localQueueFaults(
           "lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit",
@@ -2000,12 +1997,33 @@ export const promises = {
           "under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps",
         ),
         localMaintenance(
-          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
         ),
       ),
       browser: notApplicable("Spans are not visible to a browser."),
       deployed: notRun(
         "No deployed case reads an ended span, so none observes what its Exit holds. client-maintenance.test.ts's phase 1 checks only that each Worker's trace setting is on, which does not prove it.",
+      ),
+    },
+  },
+  logCauseRedaction: {
+    area: "onboarding",
+    title:
+      "A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause",
+    cells: {
+      check: scheduled(
+        telemetry("hands every logger of an Onboarding event each logged reason's tag or class, never its value"),
+      ),
+      postgres: notApplicable("Log lines are written by the Onboarding Worker and its objects; Postgres writes none."),
+      grants: notApplicable("Log lines are written by the Onboarding Worker and its objects; no role writes one."),
+      local: scheduled(
+        localMaintenance(
+          "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
+        ),
+      ),
+      browser: notApplicable("Log lines are not visible to a browser."),
+      deployed: notRun(
+        "No deployed case reads Workers Logs, so none observes what a logged cause holds on Cloudflare.",
       ),
     },
   },

@@ -5,9 +5,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
+import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import * as Tracer from "effect/Tracer";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -325,6 +328,98 @@ it.effect("the Onboarding registration gives every event a tracer that ends span
     }).toStrictEqual({
       results: { succeeded: Exit.succeed({ profile: { displayName: canary } }), failed: [failure] },
       spanExits: { succeeded: Exit.void, failed: Exit.failCause(Cause.fromReasons([fixedFailure])) },
+    });
+  }).pipe(Effect.scoped),
+);
+
+class AccountUpdateFailed extends Schema.TaggedError<AccountUpdateFailed, { readonly brand: unique symbol }>()(
+  "AccountUpdateFailed",
+  {
+    profile: Schema.Struct({ displayName: Schema.String }),
+  },
+) {}
+
+class StorageFault {
+  readonly detail = canary;
+}
+
+it.effect("hands every logger of an Onboarding event each logged reason's tag or class, never its value", () =>
+  Effect.gen(function* () {
+    const runtime: Alchemy.BaseRuntimeContext = {
+      Type: "Cloudflare.Worker",
+      id: "Onboarding",
+      env: {},
+      get: () => Effect.die("the registration reads no runtime value"),
+      set: (id) => Effect.succeed(id),
+    };
+
+    const lines: globalThis.Array<{
+      readonly level: string;
+      readonly message: unknown;
+      readonly reasons: ReadonlyArray<readonly [string, unknown]>;
+      readonly annotations: unknown;
+    }> = [];
+
+    const console = Logger.make(({ logLevel, message, cause, fiber }) => {
+      lines.push({
+        level: logLevel,
+        message,
+        reasons: Array.map(cause.reasons, (reason) => [
+          reason._tag,
+          Predicate.isTagged(reason, "Fail") ? reason.error : Predicate.isTagged(reason, "Die") ? reason.defect : null,
+        ]),
+        annotations: fiber.getRef(References.CurrentLogAnnotations),
+      });
+    });
+
+    yield* Layer.build(OnboardingTelemetry.pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtime))));
+    const scope = yield* Effect.scope;
+
+    const event = yield* Alchemy.Telemetry.buildEventTelemetry(
+      Context.empty(),
+      scope,
+      runtime.telemetry,
+      Layer.empty,
+    ).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([console])));
+
+    yield* Effect.all(
+      [
+        Effect.logError(
+          "Domain: a request failed with an undeclared error",
+          Cause.fromReasons([
+            Cause.makeDieReason(new Error(`{"profile":{"displayName":"${canary}"}}`)),
+            Cause.makeFailReason(AccountUpdateFailed.make({ profile: { displayName: canary } })),
+            Cause.makeDieReason({ kind: "synthetic", detail: canary }),
+            Cause.makeDieReason(new StorageFault()),
+            Cause.makeDieReason(canary),
+            Cause.makeInterruptReason(7),
+          ]),
+        ).pipe(Effect.annotateLogs({ "domain.rpc": "ResolveAccountResolution" })),
+        Effect.logInfo("Client maintenance admitted"),
+      ],
+      { concurrency: 1 },
+    ).pipe(Effect.provide(event), Effect.provideService(Logger.CurrentLoggers, new Set([console])));
+
+    const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(lines);
+
+    expect({ lines, carriesCanary: String.includes(canary)(written) }).toStrictEqual({
+      lines: [
+        {
+          level: "Error",
+          message: ["Domain: a request failed with an undeclared error"],
+          reasons: [
+            ["Die", "Error (defect, value redacted)"],
+            ["Fail", "AccountUpdateFailed (failure, value redacted)"],
+            ["Die", "Object (defect, value redacted)"],
+            ["Die", "StorageFault (defect, value redacted)"],
+            ["Die", "unnamed value (defect, value redacted)"],
+            ["Interrupt", null],
+          ],
+          annotations: { "domain.rpc": "ResolveAccountResolution" },
+        },
+        { level: "Info", message: ["Client maintenance admitted"], reasons: [], annotations: {} },
+      ],
+      carriesCanary: false,
     });
   }).pipe(Effect.scoped),
 );

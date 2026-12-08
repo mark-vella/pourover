@@ -6,7 +6,7 @@ It covers Client onboarding. It does not cover yet, and holds no promise of: Aut
 
 No deployed suite has run since pull request #105 (cab8c2d80d, 2026-11-15), which changed every deployed suite; the last cloud runs were at 6cf4f3d562 and before, and wrote no run record. So no deployed cell is scheduled: each says not run, and why.
 
-26 promises and 156 cells: 51 scheduled, 58 not applicable, 47 not run.
+27 promises and 162 cells: 53 scheduled, 61 not applicable, 48 not run.
 
 ## Levels
 
@@ -56,7 +56,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [requestBounds](#requestbounds) | 10 tests | not applicable | not applicable | not run | not run | not run |
 | [countryCode](#countrycode) | not run | not applicable | not applicable | not run | not run | not run |
 | [accountWrite](#accountwrite) | 44 tests | not run | not applicable | 1 test | 1 test, part | not run |
-| [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 5 tests, part | not applicable | not run |
+| [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 4 tests, part | not applicable | not run |
 | [accountResolution](#accountresolution) | 26 tests | not applicable | not applicable | 2 tests | 1 test | not run |
 | [ownerResolution](#ownerresolution) | 23 tests | not applicable | not applicable | 3 tests | not applicable | not run |
 | [reminders](#reminders) | 22 tests | not applicable | not applicable | not run | not applicable | not run |
@@ -71,6 +71,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
 | [accessibleScreens](#accessiblescreens) | 1 test, part | not applicable | not applicable | not applicable | 9 tests | not run |
 | [telemetryRedaction](#telemetryredaction) | 4 tests | not applicable | not applicable | 2 tests | not applicable | not run |
+| [logCauseRedaction](#logcauseredaction) | 1 test | not applicable | not applicable | 1 test | not applicable | not run |
 
 ### stepsInOrder
 
@@ -375,11 +376,10 @@ A delivery that is slow, fails, hangs or loses its answer is delivered again by 
   - `apps/backend/test/support/InProcessCloudflare.test.ts`: a reminder's commit in its alarm pass, while another drain holds the outbox lease: its drain starts with no attempts, finds the lease busy and mails the reminder once at the lease's expiry
 - **postgres**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **grants**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
-- **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease
-  - `apps/infra/test/local/redelivery.test.ts`: aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit
+- **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, the hung policy's own row once its lease expires; a busy drain's reschedule at the lease's expiry is shown on the in-process host only
+  - `apps/infra/test/local/redelivery.test.ts`: aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit
   - `apps/infra/test/local/redelivery.test.ts`: crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance
-  - `apps/infra/test/local/redelivery.test.ts`: view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command
-  - `apps/infra/test/local/queue-faults.test.ts`: ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake
+  - `apps/infra/test/local/redelivery.test.ts`: view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command
   - `apps/infra/test/local/queue-faults.test.ts`: lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit
 - **browser**, not applicable: The queue has no screen; a browser cannot inject a queue fault.
 - **deployed**, not run: No deployed case injects a queue fault.
@@ -871,6 +871,19 @@ No span the Onboarding Worker ends holds the saved profile, the account write ke
 - **grants**, not applicable: Spans end in the Onboarding Worker and its objects; neither Postgres nor a role holds one.
 - **local**, scheduled:
   - `apps/infra/test/local/client-maintenance.test.ts`: under the Onboarding event tracer no Worker or Durable Object span ends with an Exit holding the profile, which the natural tracer keeps
-  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it
+  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it
 - **browser**, not applicable: Spans are not visible to a browser.
 - **deployed**, not run: No deployed case reads an ended span, so none observes what its Exit holds. client-maintenance.test.ts's phase 1 checks only that each Worker's trace setting is on, which does not prove it.
+
+### logCauseRedaction
+
+A log line the Onboarding Worker writes names a failure's tag or class and the request, never a value from its cause
+
+- **check**, scheduled:
+  - `apps/backend/test/onboarding/OnboardingTelemetry.test.ts`: hands every logger of an Onboarding event each logged reason's tag or class, never its value
+- **postgres**, not applicable: Log lines are written by the Onboarding Worker and its objects; Postgres writes none.
+- **grants**, not applicable: Log lines are written by the Onboarding Worker and its objects; no role writes one.
+- **local**, scheduled:
+  - `apps/infra/test/local/client-maintenance.test.ts`: a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it
+- **browser**, not applicable: Log lines are not visible to a browser.
+- **deployed**, not run: No deployed case reads Workers Logs, so none observes what a logged cause holds on Cloudflare.

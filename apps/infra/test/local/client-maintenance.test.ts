@@ -740,6 +740,7 @@ const SpansAnswer = Schema.Struct({
   ),
   logs: Schema.Array(Schema.String),
   logHits: Schema.Array(Schema.String),
+  logCauses: Schema.Array(Schema.String),
   defects: Schema.Array(
     Schema.Struct({ target: Schema.String, inDurableObject: Schema.Boolean, objectName: Schema.NullOr(Schema.String) }),
   ),
@@ -923,11 +924,12 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     spanHits,
     logHits: Array.drop(after.logHits, before.logHits.length),
     logs: Array.drop(after.logs, before.logs.length),
+    logCauses: Array.drop(after.logCauses, before.logCauses.length),
   };
 });
 
 test(
-  "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+  "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
   Effect.gen(function* () {
     const { owner, natural } = yield* stack;
     const [ownerTarget, naturalTarget] = defectTargets;
@@ -946,8 +948,10 @@ test(
     expect({
       response: [ownerRun.response, naturalRun.response],
       spanHits: ownerRun.spanHits,
-      logHits: [ownerRun.logHits, naturalRun.logHits],
+      // Without OnboardingLogCauses the Worker's console gets the defect, profile included.
+      logHits: [ownerRun.logHits, Array.map(naturalRun.logHits, String.replace(/@log\d+\./u, "@log."))],
       logs: [ownerRun.logs, naturalRun.logs],
+      logCauses: [ownerRun.logCauses, naturalRun.logCauses],
       afterFault: [ownerRun.afterFault, naturalRun.afterFault],
       resent: [ownerRun.resent, naturalRun.resent],
       defects: [ownerRun.defects, naturalRun.defects],
@@ -965,7 +969,11 @@ test(
         { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
       ],
       spanHits: [],
-      logHits: [[], []],
+      logHits: [[], ["profile@log.cause.reasons.0.defect.message", "error@log.cause.reasons.0.defect.message"]],
+      logCauses: [
+        ["Domain: a request failed with an undeclared error: Die Error (defect, value redacted)"],
+        ["Domain: a request failed with an undeclared error: Die <value>"],
+      ],
       logs: [
         [
           "Info Client maintenance admitted",
