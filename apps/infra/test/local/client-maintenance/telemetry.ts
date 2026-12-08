@@ -8,6 +8,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
@@ -69,6 +70,8 @@ const summaries: globalThis.Array<SpanSummary> = [];
 const logs: globalThis.Array<string> = [];
 
 const logHits: globalThis.Array<string> = [];
+
+const logCauses: globalThis.Array<string> = [];
 
 const defects: globalThis.Array<{
   readonly target: string;
@@ -200,6 +203,21 @@ const capturing = (tracer: Layer.Layer<never>) =>
 const capturingLogger = Logger.make(({ message, logLevel, cause, fiber }) => {
   const record = { message, cause, annotations: fiber.getRef(References.CurrentLogAnnotations) };
   logHits.push(...hitsIn(record, `log${logs.length}`));
+
+  if (cause.reasons.length > 0) {
+    const reasons = Array.map(cause.reasons, (reason) =>
+      Match.valueTags(reason, {
+        Fail: ({ error }) => `Fail ${Predicate.isString(error) ? error : "<value>"}`,
+        Die: ({ defect }) => `Die ${Predicate.isString(defect) ? defect : "<value>"}`,
+        Interrupt: () => "Interrupt",
+      }),
+    );
+
+    logCauses.push(
+      `${Function.pipe(Array.ensure(message), Array.map(globalThis.String), Array.join(" "))}: ${Array.join(reasons, ", ")}`,
+    );
+  }
+
   logs.push(`${logLevel} ${Function.pipe(Array.ensure(message), Array.map(globalThis.String), Array.join(" "))}`);
 });
 
@@ -269,7 +287,8 @@ const capability = Option.some({
   expiresAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
 });
 
-export const probe = (tracer: Layer.Layer<never>) =>
+// `wrapConsole` puts the capturing logger where the Worker's own console sits, under whatever the probe's telemetry wraps it in.
+export const probe = (tracer: Layer.Layer<never>, wrapConsole: (capture: Layer.Layer<never>) => Layer.Layer<never>) =>
   Effect.gen(function* () {
     const api = yield* ClientOnboardingApi;
     const receiver = yield* clientMaintenanceReceiver;
@@ -286,7 +305,7 @@ export const probe = (tracer: Layer.Layer<never>) =>
       }
 
       if (request.url === "/spans") {
-        return yield* HttpServerResponse.json({ summaries, logs, logHits, defects });
+        return yield* HttpServerResponse.json({ summaries, logs, logHits, logCauses, defects });
       }
 
       if (isMaintenancePath(request.url)) {
@@ -322,7 +341,7 @@ export const probe = (tracer: Layer.Layer<never>) =>
         ),
         CaseTimings.layer,
         Alchemy.Telemetry.layer(
-          Layer.mergeAll(capturing(tracer), Logger.layer([capturingLogger], { mergeWithExisting: true })),
+          Layer.mergeAll(capturing(tracer), wrapConsole(Logger.layer([capturingLogger], { mergeWithExisting: true }))),
         ),
       ).pipe(Layer.provide(DefectingDecide), Layer.provide(DomainCloudflare.layerDurableObjects())),
     ),
