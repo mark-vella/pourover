@@ -905,6 +905,7 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     response: {
       status: response.status,
       defect: defectLine.defect.name,
+      message: defectLine.defect.message,
       canaries: canaryNames(defectLine.defect.message),
     },
     afterFault,
@@ -957,9 +958,11 @@ test(
         String.startsWith("r1t1.do-defect: error@")(hit),
       ),
     }).toStrictEqual({
+      // beta.88 answers a defect as Domain's own internal error, and logs the cause instead
+      // (`redactCause`, @alchemy.run/domain/src/internal.ts:31-54).
       response: [
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
       ],
       spanHits: [],
       logHits: [[], []],
@@ -967,12 +970,14 @@ test(
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
@@ -983,8 +988,20 @@ test(
         ["Abandoned", naturalId, `ClientOnboarding/${naturalTarget}`, 5],
       ],
       defects: [
-        [{ target: ownerTarget, inDurableObject: true, objectName: ownerTarget }],
-        [{ target: naturalTarget, inDurableObject: true, objectName: naturalTarget }],
+        [
+          {
+            target: ownerTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${ownerTarget}`,
+          },
+        ],
+        [
+          {
+            target: naturalTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${naturalTarget}`,
+          },
+        ],
       ],
       defectSpans: [[["failure", 1]], [["failure", 1]]],
       defectOutsideAdmissionEvents: [true, true],
