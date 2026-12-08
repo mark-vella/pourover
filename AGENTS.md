@@ -2088,17 +2088,31 @@ decisions shape the next changes:
   the workflow completes, and `queue-faults.test.ts`'s lost-answer case
   completes a delivery whose answer a process replacement lost from the retained
   inbox row and alarm, by the callback's retry at least 2 seconds later and
-  before the 2-minute recheck (both measured on 2026-12-08).
-  `domain-erasure.test.ts` shows on local workerd that a drain whose lease
-  another drain took neither acknowledges its row nor releases that lease, and
-  that a drain whose lease was deleted runs its row again. On beta.84 to beta.86
-  full `test:local` runs on one host failed some queue cases in ways their files
-  run alone did not (measured on 2026-11-11 and 2026-11-17), and the full suite
-  passed on beta.86 in the `local-tests` workflow at `6cf4f3d562` on 2026-11-13
-  (run 43399684642) and at `cab8c2d80d` on 2026-11-15 (run 43735808827). These
-  are local-host results, not production Cloudflare deployment proof or an
-  exactly-once guarantee. Existing rows already stuck without a callback are not
-  awakened by installing the patch; their recovery needs a separate operation.
+  before the 2-minute recheck (both measured on 2026-12-08). Its view-outbox
+  case holds a View's delivery until workerd resets the policy, and the row is
+  taken again at least 25 seconds after the fault, with no other command
+  (measured on 2026-12-08). Its ended-pass case retired with beta.88's kick; the
+  in-process case "a reminder's commit in its alarm pass, …" holds its promise
+  that a busy queue keeps its rows and wake. One limit is open: a delivery whose
+  handler hangs outside `blockConcurrencyWhile` holds its object's alarm until
+  the runtime ends the handler, so nothing on that object runs meanwhile, its
+  2-second recovery wake included (measured on local workerd, 157 seconds with
+  no claim; Cloudflare's alarm wall-time limit unverified). `AccountWrite` and
+  `CaseErasure` (50 seconds) and `ReminderDelivery` (9 seconds) bound their own
+  deliveries, and the other policies call only Domain's objects, whose calls
+  workerd's 30-second reset bounds (inferred). A per-row deadline in the patched
+  queue, below the 60-second lease, would close it generally; it is proposed,
+  not built. `domain-erasure.test.ts` shows on local workerd that a drain whose
+  lease another drain took neither acknowledges its row nor releases that lease,
+  and that a drain whose lease was deleted runs its row again. On beta.84 to
+  beta.86 full `test:local` runs on one host failed some queue cases in ways
+  their files run alone did not (measured on 2026-11-11 and 2026-11-17), and the
+  full suite passed on beta.86 in the `local-tests` workflow at `6cf4f3d562` on
+  2026-11-13 (run 43399684642) and at `cab8c2d80d` on 2026-11-15 (run
+  43735808827). These are local-host results, not production Cloudflare
+  deployment proof or an exactly-once guarantee. Existing rows already stuck
+  without a callback are not awakened by installing the patch; their recovery
+  needs a separate operation.
 - Account write outcomes. `Finishing.accountWrite` is
   `Pending { attempt } | ResolutionRequired { attempt, reason, at } | Abandoned { attempt, reason, at }`
   (`packages/onboarding/src/Client/AccountWriteOutcome.ts`). A temporary fault
@@ -3876,8 +3890,8 @@ or report a test result.
       BackofficeGateway;
     - `apps/infra/test/local/backoffice/keys/worker.ts`: stalled and slow key
       fetches, whose pending timer keeps workerd's request open;
-    - `apps/infra/test/local/queue-faults/worker.ts`: one second of watching the
-      queue after an alarm pass;
+    - `apps/infra/test/local/queue-faults/worker.ts`: listed, but it sleeps no
+      more since its ended-pass case retired with beta.88's kick;
     - `apps/infra/test/local/redelivery/worker.ts`: account writes held for a
       scripted time, so the real alarm retries and lease meet them.
 
@@ -4704,11 +4718,16 @@ is missing.
   without the client id, now `View erase behind`
   (`apps/backend/src/onboarding/CaseStore.ts:102-121`), and a watch defect whose
   Cause the page dropped, now logged by the page's watch
-  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). A test
-  that captures the logs and asserts the line is the check (`CaseStore.test.ts`,
-  "dies when the progress view has not applied the erase yet";
-  `watchClientProgress.test.ts`, "logs a frame the page cannot decode, then
-  shows the watch as unavailable"). One shape has a lint rule:
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). On the
+  Onboarding Worker such a line carries each reason's tag or class, not its
+  value: `OnboardingLogCauses` replaces every reason of a logged cause before
+  any logger sees it, so a defect's message and stack never reach the log
+  (`apps/backend/src/onboarding/OnboardingTelemetry.ts:92-118`;
+  `docs/guides/personal-data.md` section 2). Name what the line concerns in its
+  annotations, which stay. A test that captures the logs and asserts the line is
+  the check (`CaseStore.test.ts`, "dies when the progress view has not applied
+  the erase yet"; `watchClientProgress.test.ts`, "logs a frame the page cannot
+  decode, then shows the watch as unavailable"). One shape has a lint rule:
   `pourover-effect-deadlines/log-before-timeout-die`
   (`tools/oxlint/pourover/effect-deadlines.ts`) rejects an `Effect.timeout` that
   reaches `Effect.orDie` in one `.pipe(…)` or `Effect.fn` argument list, or in a

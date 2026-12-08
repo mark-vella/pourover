@@ -906,20 +906,26 @@ came 115 ms, 2,136 ms and 6,152 ms after the commit (measured on 2026-12-08).
 `queue-faults.test.ts` loses an answer after a real policy receive commits, then
 replaces workerd over the same storage; its saved inbox row and alarm complete
 the workflow by the callback's retry, at least 2 seconds later and before the
-recheck, with no second Submit (measured on 2026-12-08). Two overlapping
-12-second failures, a takeover after 75 seconds, whose holder acknowledges its
-own row or releases its own lease and is never run twice at once, a stale owner,
-whose lease another drain takes, foreign, structured and corrupt stored leases,
-a refused reschedule, a failed lease release, and a retried drain whose row and
-lease release both fail and are logged in one Cause, are covered by the overlap,
-takeover, stale owner, stored leases and cleanup Cause cases in
-`apps/backend/test/support/InProcessCloudflare.test.ts`, on the in-process host,
-which runs the patched queue over Alchemy's alarm scheduler on a virtual clock
-in Vitest, not on workerd. These are local results, not production deployment
-proof. On beta.85 and beta.86 each queue file passed when it ran alone (measured
-on 2026-11-11 and 2026-11-13), and full `test:local` runs on 2026-11-11 failed
-`queue-faults.test.ts`'s lost-answer case on beta.84 and beta.85 in ways not
-explained.
+recheck, with no second Submit (measured on 2026-12-08). Its View-outbox case
+holds the View's delivery until workerd resets the policy, and the row is taken
+again at least 25 seconds after the fault (measured on 2026-12-08). A delivery
+whose handler hangs outside `blockConcurrencyWhile` holds its object's alarm
+until the runtime ends it, so nothing else on that object runs meanwhile
+(measured on local workerd); the account write, erasure and reminder deliveries
+bound themselves, and a per-row deadline in the patched queue is proposed, not
+built. Two overlapping 12-second failures, a takeover after 75 seconds, whose
+holder acknowledges its own row or releases its own lease and is never run twice
+at once, a stale owner, whose lease another drain takes, foreign, structured and
+corrupt stored leases, a refused reschedule, a failed lease release, and a
+retried drain whose row and lease release both fail and are logged in one Cause,
+are covered by the overlap, takeover, stale owner, stored leases and cleanup
+Cause cases in `apps/backend/test/support/InProcessCloudflare.test.ts`, on the
+in-process host, which runs the patched queue over Alchemy's alarm scheduler on
+a virtual clock in Vitest, not on workerd. These are local results, not
+production deployment proof. On beta.85 and beta.86 each queue file passed when
+it ran alone (measured on 2026-11-11 and 2026-11-13), and full `test:local` runs
+on 2026-11-11 failed `queue-faults.test.ts`'s lost-answer case on beta.84 and
+beta.85 in ways not explained.
 
 Installing the patch does not wake an object already stuck without an alarm.
 Such an object needs a separate recovery operation. A client Submit while
