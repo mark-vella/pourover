@@ -313,7 +313,7 @@ describe("the progress watch", () => {
   it.live("a display name typed but not saved is still in its field after the client visits the account page", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding(sam);
+      yield* client.StartOnboarding({ userId: sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");
