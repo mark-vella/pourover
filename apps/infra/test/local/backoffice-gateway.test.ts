@@ -593,7 +593,7 @@ test(
         },
         {
           worker: "Api",
-          workersDev: null,
+          workersDev: { enabled: true, previewsEnabled: false },
           domain: null,
           routes: [],
           services: ["Auth", "Onboarding"],

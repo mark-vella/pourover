@@ -105,7 +105,7 @@ test(
 );
 
 test(
-  "stores the Website with query strings redacted from its logs",
+  "stores the Website with query strings redacted from its logs and no preview URLs",
   Effect.gen(function* () {
     yield* stack;
 
@@ -114,10 +114,14 @@ test(
       Effect.provide(NodeServices.layer),
     );
 
-    expect(website?.observability).toStrictEqual({
-      enabled: true,
-      logs: { enabled: true, invocationLogs: true },
-      redactQueryString: true,
+    expect({ observability: website?.observability, workersDev: website?.workersDev }).toStrictEqual({
+      observability: {
+        enabled: true,
+        logs: { enabled: true, invocationLogs: true },
+        redactQueryString: true,
+      },
+      // The stable workers.dev URL serves the app; no version gets a preview URL of its own.
+      workersDev: { enabled: true, previewsEnabled: false },
     });
   }),
 );
