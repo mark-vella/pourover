@@ -377,9 +377,9 @@ A delivery that is slow, fails, hangs or loses its answer is delivered again by 
 - **postgres**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **grants**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease
-  - `apps/infra/test/local/redelivery.test.ts`: aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit
+  - `apps/infra/test/local/redelivery.test.ts`: aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit
   - `apps/infra/test/local/redelivery.test.ts`: crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance
-  - `apps/infra/test/local/redelivery.test.ts`: view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command
+  - `apps/infra/test/local/redelivery.test.ts`: view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command
   - `apps/infra/test/local/queue-faults.test.ts`: ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake
   - `apps/infra/test/local/queue-faults.test.ts`: lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit
 - **browser**, not applicable: The queue has no screen; a browser cannot inject a queue fault.

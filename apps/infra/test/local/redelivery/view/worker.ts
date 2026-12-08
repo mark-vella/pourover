@@ -103,11 +103,21 @@ const ScriptedFeedSink = FeedSink.toLayer(
     take: Effect.fnUntraced(function* ({ key, count }) {
       const startedAt = yield* Clock.currentTimeMillis;
 
-      (takes[key] ??= []).push({ startedAt, count });
-
       if (count === 1 && hangs[key] === undefined) {
         yield* hangNextReceive(key);
+
+        // Since beta.88 a policy drains from its alarm. A take that returned here would hand the planted transaction to
+        // the alarm's own bookkeeping (alchemy src/Workers/Workerd/AlarmCallback.ts:599), outside blockConcurrencyWhile,
+        // so workerd would never reset the object and the View's delivery would never meet the fault (measured: the
+        // hang fired 3 ms after it was planted, and the policy's next drain had not run 157 s later). Held, the View's
+        // delivery of the next event takes the planted transaction first. Workerd's reset of the object ends this take,
+        // and its row is taken again after the reset.
+        return yield* Effect.never;
       }
+
+      return yield* Effect.sync(() => {
+        (takes[key] ??= []).push({ startedAt, count });
+      });
     }),
   }),
 );

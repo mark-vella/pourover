@@ -1085,13 +1085,13 @@ export const promises = {
       local: scheduledPart(
         "a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease",
         localRedelivery(
-          "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is redelivered without another Submit",
+          "aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit",
         ),
         localRedelivery(
           "crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance",
         ),
         localRedelivery(
-          "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is redelivered without another command",
+          "view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command",
         ),
         localQueueFaults(
           "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake",
