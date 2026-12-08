@@ -67,43 +67,26 @@ type Recorded = { readonly startedAt: number; readonly endedAt: number; readonly
 
 type Started = Pick<Recorded, "startedAt" | "path">;
 
-// Which delivery path ran an attempt, from the policy's `domain:inbox` callback row at its start (`path` in
-// redelivery/worker.ts): the kick runs before the backstop its receive staged is due, the backstop runs at or after
-// that time as the row's first claim, and a failed backstop's first retry runs 30 s after it ended, as its second
-// (@alchemy.run/domain src/DurableObjects.ts:470, alchemy src/Workers/Workerd/AlarmCallback.ts:39-46, :444-470).
-// A late runtime moves an attempt later on its own path, never earlier, so each check keeps a floor and no ceiling on
-// its start. The schedule is bounded by the row instead: its due time is set when the row is staged or claimed, before
-// the attempt starts, so lateness only shrinks the gap from the start to it. The backstop is staged 10 s ahead, and a
-// claim retries after the callback backoff, 30 s for the first and 60 s for the second (`recoveryDelay`).
+// Which claim of the policy's `domain:inbox` callback row ran an attempt, from the row at its start (`path` in
+// redelivery/worker.ts). Since beta.88 a queue drains only from its callback: the receive's first claim is the first
+// attempt, and a failed claim is retried 2 s after it ends, then 4 s, doubling (`recoveryDelay`, alchemy
+// src/Workers/Workerd/AlarmCallback.ts). A late runtime moves an attempt later, never earlier, so each check keeps a
+// floor and no ceiling on its start. The schedule is bounded by the row instead: its next due time is set when the row
+// is claimed, before the attempt starts, so lateness only shrinks the gap from the start to it.
 const dueWithin = (attempt: Started | undefined, delay: number) =>
   attempt !== undefined && attempt.path !== null && attempt.path.runAt - attempt.startedAt <= delay;
 
-const asKick = (kick: Started | undefined, floor: number) => ({
-  path: kick?.path?.attempts,
-  beforeItsBackstop: kick !== undefined && kick.startedAt < (kick.path?.runAt ?? -Infinity),
-  backstopWithin10s: dueWithin(kick, 10_000),
-  notBeforeTheFloor: kick !== undefined && kick.startedAt >= floor,
+const asClaim = (attempt: Started | undefined, retryDelay: number, floor: number) => ({
+  path: attempt?.path?.attempts,
+  retryWithin: dueWithin(attempt, retryDelay),
+  notBeforeTheFloor: attempt !== undefined && attempt.startedAt >= floor,
 });
 
-const asBackstop = (backstop: Started | undefined, kick: Started | undefined, floor: number) => ({
-  path: backstop?.path?.attempts,
-  notBeforeItWasDue: backstop !== undefined && backstop.startedAt >= (kick?.path?.runAt ?? Infinity),
-  retryWithin30s: dueWithin(backstop, 30_000),
-  notBeforeTheFloor: backstop !== undefined && backstop.startedAt >= floor,
-});
+const firstClaim = { path: 1, retryWithin: true, notBeforeTheFloor: true };
 
-const asFirstRetry = (retry: Recorded | undefined, backstop: Recorded | undefined, floor: number) => ({
-  path: retry?.path?.attempts,
-  afterTheBackoff: retry !== undefined && retry.startedAt >= (backstop?.endedAt ?? Infinity) + 30_000,
-  retryWithin60s: dueWithin(retry, 60_000),
-  notBeforeTheFloor: retry !== undefined && retry.startedAt >= floor,
-});
+const secondClaim = { path: 2, retryWithin: true, notBeforeTheFloor: true };
 
-const kickPath = { path: 0, beforeItsBackstop: true, backstopWithin10s: true, notBeforeTheFloor: true };
-
-const backstopPath = { path: 1, notBeforeItWasDue: true, retryWithin30s: true, notBeforeTheFloor: true };
-
-const firstRetryPath = { path: 2, afterTheBackoff: true, retryWithin60s: true, notBeforeTheFloor: true };
+const thirdClaim = { path: 3, notBeforeTheFloor: true };
 
 // What a late run is placed against: the aggregate's own commit time, and each attempt from it and from the test's
 // clock, with the row it ran on.
@@ -190,7 +173,7 @@ test(
     );
 
     const attempts = yield* attemptsOf(url, "u-fast");
-    const [kick, backstop, retry] = attempts;
+    const [first, second, third] = attempts;
     const timeline = yield* timelineOf(attempts, submittedAt, completed);
 
     yield* Effect.logInfo("Redelivery fast").pipe(Effect.annotateLogs({ reply, state: completed._tag, timeline }));
@@ -199,16 +182,19 @@ test(
       reply,
       state: completed._tag,
       outcomes: Array.map(attempts, ({ outcome }) => outcome),
-      kick: asKick(kick, submittedAt),
-      backstop: asBackstop(backstop, kick, submittedAt + 9_000),
-      firstRetry: asFirstRetry(retry, backstop, submittedAt + 38_000),
+      first: asClaim(first, 2_000, submittedAt),
+      second: asClaim(second, 4_000, (first?.endedAt ?? Infinity) + 2_000),
+      third: {
+        path: third?.path?.attempts,
+        notBeforeTheFloor: third !== undefined && third.startedAt >= (second?.endedAt ?? Infinity) + 4_000,
+      },
     }).toStrictEqual({
       reply: "finishing",
       state: "Completed",
       outcomes: ["failed", "failed", "ok"],
-      kick: kickPath,
-      backstop: backstopPath,
-      firstRetry: firstRetryPath,
+      first: firstClaim,
+      second: secondClaim,
+      third: thirdClaim,
     });
   }).pipe(Effect.scoped),
   { timeout: 240_000 },
