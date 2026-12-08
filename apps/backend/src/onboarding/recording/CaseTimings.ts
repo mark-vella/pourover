@@ -1,5 +1,4 @@
 import * as Alchemy from "alchemy";
-import { packEnvValue } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -29,11 +28,11 @@ export type CaseTimingsSeconds = typeof CaseTimingsSeconds.Type;
 
 const encodeCaseTimings = Schema.encodeEffect(CaseTimingsSeconds);
 
-// Packed as reminderOffsetsBinding packs REMINDER_OFFSETS (./ReminderOffsets.ts), so init reads back the string.
+// Bound as reminderOffsetsBinding binds REMINDER_OFFSETS (./ReminderOffsets.ts): the JSON text itself.
 export const caseTimingsBinding = Effect.fn("caseTimingsBinding")(function* (seconds: CaseTimingsSeconds) {
   const json = yield* encodeCaseTimings(seconds);
 
-  return { type: "plain_text", name: ACCOUNT_CASE_TIMINGS, text: packEnvValue(json) } as const;
+  return { type: "plain_text", name: ACCOUNT_CASE_TIMINGS, text: json } as const;
 });
 
 const toTimings = (seconds: CaseTimingsSeconds): AccountCaseTimings => ({

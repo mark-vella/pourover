@@ -1,5 +1,4 @@
 import * as Alchemy from "alchemy";
-import { packEnvValue } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,13 +30,12 @@ export type ReminderOffsetsSeconds = typeof ReminderOffsetsSeconds.Type;
 
 const encodeReminderOffsets = Schema.encodeEffect(ReminderOffsetsSeconds);
 
-// Init reads Config through Alchemy's interceptor, whose RuntimeContext.get JSON-parses a value that is a JSON
-// document (alchemy src/RuntimeContext.ts:191-207) and hands the schema a re-serialised string
-// (src/Platform.ts:579-594). packEnvValue quotes it, so the read gives back the string as bound.
+// A Worker's Config hands a bound string to the schema as it is, unwrapping only Alchemy's Redacted marker
+// (alchemy src/Runtime.ts:57-75), so the binding carries the JSON text itself.
 export const reminderOffsetsBinding = Effect.fn("reminderOffsetsBinding")(function* (seconds: ReminderOffsetsSeconds) {
   const json = yield* encodeReminderOffsets(seconds);
 
-  return { type: "plain_text", name: REMINDER_OFFSETS, text: packEnvValue(json) } as const;
+  return { type: "plain_text", name: REMINDER_OFFSETS, text: json } as const;
 });
 
 const toOffsets = (seconds: ReminderOffsetsSeconds): ReminderOffsetsService => ({
