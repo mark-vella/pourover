@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -18,7 +19,7 @@ import { expect } from "@effect/vitest";
 import { destroyUnlessKept } from "../Scenario.ts";
 import ErasureDefaultWorker from "./domain-erasure/default/worker.ts";
 import ErasureEuWorker from "./domain-erasure/eu/worker.ts";
-import { objectsHolding } from "./domain-erasure/objectsHolding.ts";
+import { objectsHolding, storesKey } from "./domain-erasure/objectsHolding.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers());
 
@@ -76,6 +77,8 @@ const Stored = Schema.Struct({
   scheduled: Schema.Array(Schema.String),
 });
 
+const Lease = Schema.Struct({ planted: Schema.NullOr(Schema.Finite), starts: Schema.Array(Schema.Finite) });
+
 const Runs = Schema.Array(
   Schema.Struct({ seq: Schema.Int, inbox: Schema.Array(Schema.Int), seen: Schema.Array(Schema.String) }),
 );
@@ -88,10 +91,11 @@ const getJson = <S extends Schema.Top>(url: string, schema: S) =>
     Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 40 }),
   );
 
+/** Waits until the runs satisfy `found`, or answers the runs as they stand after 30 seconds, for the assertion. */
 const untilRun = (url: string, found: (runs: typeof Runs.Type) => boolean) =>
   getJson(url, Runs).pipe(
     Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: found }),
-    Effect.timeout("30 seconds"),
+    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => getJson(url, Runs) }),
   );
 
 const Hold = Schema.Struct({ state: Schema.Literals(["none", "armed", "waiting", "list", "fail"]) });
@@ -130,13 +134,17 @@ const Unlists = Schema.Struct({ unlists: Schema.Int });
 
 /**
  * Waits until directory nodes were asked `count` times to take back the row an object of `source` lists `id` under,
- * through `query` (`?policy` names the source's stream). Since beta.88 a listing runs in a job after its commit's reply.
+ * through `query` (`?policy` names the source's stream), or answers the count after 30 seconds, for the assertion.
+ * Since beta.88 a listing runs in a job after its commit's reply.
  */
-const untilTakenBack = (url: string, id: string, source: string, count: number, query = "") =>
-  getJson(`${url}/unlists/${id}?source=${source}${query === "" ? "" : `&${query}`}`, Unlists).pipe(
+const untilTakenBack = (url: string, id: string, source: string, count: number, query = "") => {
+  const asked = getJson(`${url}/unlists/${id}?source=${source}${query === "" ? "" : `&${query}`}`, Unlists);
+
+  return asked.pipe(
     Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: ({ unlists }) => unlists >= count }),
-    Effect.timeout("30 seconds"),
+    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => asked }),
   );
+};
 
 /** Holds until the directory has listed the instance and each object its delivery reached. */
 const untilListed = (url: string, worker: string, id: string, holders: ReadonlyArray<string>) =>
@@ -146,6 +154,16 @@ const untilListed = (url: string, worker: string, id: string, holders: ReadonlyA
       until: (held) => Array.every(holders, (holder) => Array.contains(held, holder)),
     }),
     Effect.timeout("30 seconds"),
+  );
+
+/** Waits until exactly `holders` hold `id`, or answers the holders as they stand after 30 seconds, for the assertion. */
+const untilHeld = (url: string, worker: string, id: string, holders: ReadonlyArray<string>) =>
+  heldBy(url, worker, id).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("200 millis"),
+      until: (held) => Array.makeEquivalence(String.Equivalence)(held, holders),
+    }),
+    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => heldBy(url, worker, id) }),
   );
 
 const callsFor = (id: string, calls: ReadonlyArray<typeof Call.Type>) =>
@@ -422,6 +440,115 @@ test(
 );
 
 test(
+  "a take-back of an overlapped listing's row that fails is retried until the row is gone, and no backfill id is kept",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    yield* getJson(`${eu}/hold/retaken-listing`, Hold);
+    const closing = yield* Effect.forkChild(getJson(`${eu}/close/retaken-listing`, Version));
+    yield* untilListingHeld(`${eu}/holding/retaken-listing`);
+    const erased = yield* getJson(`${eu}/erase/retaken-listing/1?unlist`, Erasure);
+    // The erase's own walk has run; the take-back's first walk fails.
+    yield* getJson(`${eu}/fail-unlist/retaken-listing?source=Ledger`, Hold);
+    const released = yield* getJson(`${eu}/release/retaken-listing/list`, Released);
+    const closed = yield* Fiber.join(closing);
+
+    // The erase's walk, the failed take-back, then its retry.
+    const takenBack = yield* untilTakenBack(eu, "retaken-listing", "Ledger", 3);
+    const held = yield* untilHeld(eu, euWorker, "retaken-listing", []);
+
+    expect({ erased: erased.result, released, closed, takenBack, held }).toStrictEqual({
+      erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
+      released: { released: true },
+      closed: { version: 1 },
+      takenBack: { unlists: 3 },
+      held: [],
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a policy's take-back of its row that fails is retried until the row is gone, and no backfill id is kept",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    yield* getJson(`${eu}/hold/retaken-policy?policy`, Hold);
+    yield* getJson(`${eu}/note/retaken-policy/plain`, Version);
+    yield* untilListingHeld(`${eu}/holding/retaken-policy?policy`);
+    yield* getJson(`${eu}/close/retaken-policy`, Version);
+
+    const erased = yield* getJson(`${eu}/erase/retaken-policy/2?unlist`, Erasure);
+    // The erase's own walk of the policy's row has run; the take-back's first walk fails.
+    yield* getJson(`${eu}/fail-unlist/retaken-policy?policy&source=ProbePolicy`, Hold);
+    const released = yield* getJson(`${eu}/release/retaken-policy/list?policy`, Released);
+
+    // The erase's walk, the failed take-back, then its retry.
+    const takenBack = yield* untilTakenBack(eu, "retaken-policy", "ProbePolicy", 3, "policy");
+    // The policy keeps its seen markers, which name the instance's stream.
+    const held = yield* untilHeld(eu, euWorker, "retaken-policy", ["Erasures.ProbePolicy"]);
+
+    expect({ erased: erased.result, released, takenBack, held }).toStrictEqual({
+      erased: Erased.make({ counts: { events: 2, receipts: 2, outbox: 1, scheduled: 0 } }),
+      released: { released: true },
+      takenBack: { unlists: 3 },
+      held: ["Erasures.ProbePolicy"],
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "an unlisting erase whose own walk fails dies, and its repeat walks the row out",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    yield* getJson(`${eu}/close/walk-fails`, Version);
+    yield* untilListed(eu, euWorker, "walk-fails", ["Erasures.DomainDirectory[Ledger]"]);
+    yield* getJson(`${eu}/fail-unlist/walk-fails?source=Ledger`, Hold);
+
+    const first = yield* getJson(`${eu}/erase/walk-fails/1?unlist`, Schema.Union([Erasure, Died]));
+    const firstHeld = yield* heldBy(eu, euWorker, "walk-fails");
+    const repeated = yield* getJson(`${eu}/erase/walk-fails/1?unlist`, Erasure);
+    const repeatedHeld = yield* heldBy(eu, euWorker, "walk-fails");
+
+    expect({ died: "died" in first, firstHeld, repeated: repeated.result, repeatedHeld }).toStrictEqual({
+      died: true,
+      // The erase committed: only the directory row, which its failed walk left, still holds the id.
+      firstHeld: ["Erasures.DomainDirectory[Ledger]"],
+      repeated: Erased.make({ counts: { events: 0, receipts: 0, outbox: 0, scheduled: 0 } }),
+      repeatedHeld: [],
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+const ErasedBy = Schema.Array(Schema.String);
+
+test(
+  "an unlisting erase run from inside a policy's own delivery takes that policy's row and the instance's out",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    yield* getJson(`${eu}/remove/self-erased`, Version);
+
+    const answered = yield* getJson(`${eu}/erased-by/self-erased`, ErasedBy).pipe(
+      Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: Array.isReadonlyArrayNonEmpty }),
+      Effect.timeout("30 seconds"),
+    );
+
+    // The erase's walk of the policy's own row, which it ran after marking that same policy object unlisted.
+    const policyWalked = yield* getJson(`${eu}/unlists/self-erased?source=EraserPolicy&policy=Account`, Unlists);
+
+    // The policy keeps its seen marker, which names the instance's stream.
+    const held = yield* untilHeld(eu, euWorker, "self-erased", ["Erasures.EraserPolicy"]);
+
+    expect({ answered, policyWalked, held }).toStrictEqual({
+      answered: ["Erased"],
+      policyWalked: { unlists: 1 },
+      held: ["Erasures.EraserPolicy"],
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
   "an erase deletes the retention index row of each receipt it erases",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
@@ -518,11 +645,43 @@ test(
       Array.some(({ seq }) => seq === 2),
     );
 
+    const lease = yield* getJson(`${eu}/lease/lease-1`, Lease);
+    const rerunAt = Array.get(lease.starts, 1);
+
+    expect({
+      runs,
+      starts: lease.starts.length,
+      // The stale drain left the planted lease in place, so the next drain waited until it expired.
+      rerunAfterPlantedExpiry: Option.exists(
+        Option.all([Option.fromNullishOr(lease.planted), rerunAt]),
+        ([planted, at]) => at >= planted,
+      ),
+    }).toStrictEqual({
+      runs: [
+        { seq: 1, inbox: [1], seen: ["seen:Ledger/lease-1:1"] },
+        // The row stayed when its drain lost the lease, so the next drain, once the taken lease expired, runs it again.
+        { seq: 1, inbox: [1, 2], seen: ["seen:Ledger/lease-1:1", "seen:Ledger/lease-1:2"] },
+        { seq: 2, inbox: [2], seen: ["seen:Ledger/lease-1:1", "seen:Ledger/lease-1:2"] },
+      ],
+      starts: 3,
+      rerunAfterPlantedExpiry: true,
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a drain whose lease was deleted rather than taken runs its row again with nothing more staged",
+  Effect.gen(function* () {
+    const { eu } = yield* stack;
+    yield* getJson(`${eu}/note/dropped-1/drop`, Version);
+
+    const runs = yield* untilRun(`${eu}/runs/dropped-1`, (found) => found.length >= 2);
+
     expect(runs).toStrictEqual([
-      { seq: 1, inbox: [1], seen: ["seen:Ledger/lease-1:1"] },
-      // The row stayed when its drain lost the lease, so the next drain, once the taken lease expired, runs it again.
-      { seq: 1, inbox: [1, 2], seen: ["seen:Ledger/lease-1:1", "seen:Ledger/lease-1:2"] },
-      { seq: 2, inbox: [2], seen: ["seen:Ledger/lease-1:1", "seen:Ledger/lease-1:2"] },
+      { seq: 1, inbox: [1], seen: ["seen:Ledger/dropped-1:1"] },
+      // Its drain stopped before acknowledging the row, and started another run, which runs the row again.
+      { seq: 1, inbox: [1], seen: ["seen:Ledger/dropped-1:1"] },
     ]);
   }),
   { timeout: 120_000 },
@@ -965,6 +1124,46 @@ test(
       textHeld: [],
       shown: { state: TrackerShown.cases.Shut.make({}) },
     });
+  }),
+  { timeout: 120_000 },
+);
+
+/** Whether the View key `id` of TrackerProgress stores its backfill id, read from its object's SQLite file. */
+const viewKeyStoresId = Effect.fnUntraced(function* (url: string, worker: string, id: string) {
+  const named = yield* getJson(`${url}/objects/${id}`, Named);
+
+  const view = yield* Effect.fromOption(
+    Array.findFirst(named, ({ route }) => route === "Erasures.TrackerProgressView"),
+  );
+
+  return yield* storesKey(worker, view.file, "bf:id");
+});
+
+test(
+  "a view key an unlisting erase took out of the directory stores no backfill id when a later event reaches it",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    yield* getJson(`${eu}/write/vk-1/text-vk-1`, Version);
+    yield* getJson(`${eu}/shut/vk-1`, Version);
+    yield* untilProgress(`${eu}/progress/vk-1`, (progress) => progress.state?._tag === "Shut");
+    yield* untilListed(eu, euWorker, "vk-1", ["Erasures.DomainDirectory[TrackerProgress]"]);
+    const listed = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+
+    yield* getJson(`${eu}/tracker-erase/vk-1/2?unlist`, TrackerErasure);
+    const erased = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+
+    // Upstream's view stores the id on any delivery that finds none.
+    yield* getJson(`${eu}/write/vk-1/later-vk-1`, Version);
+    yield* heldBy(eu, euWorker, "vk-1", "later-vk-1").pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("100 millis"),
+        until: (held) => Array.contains(held, "Erasures.TrackerProgressView"),
+      }),
+      Effect.timeout("30 seconds"),
+    );
+    const later = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+
+    expect({ listed, erased, later }).toStrictEqual({ listed: true, erased: false, later: false });
   }),
   { timeout: 120_000 },
 );
