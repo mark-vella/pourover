@@ -97,3 +97,59 @@ export const objectsHolding = Effect.fnUntraced(function* (
 
   return Array.sort(Array.dedupe(Array.flatten(holding)), String.Order);
 });
+
+/**
+ * Whether the object stored in `file`, of the local Worker `worker`, holds a value under the storage key `key`. Domain's
+ * keys are the `key` column of workerd's key-value table in the object's SQLite file.
+ */
+export const storesKey = Effect.fnUntraced(function* (worker: string, file: string, key: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const local = path.resolve(".alchemy", "local");
+  const names = yield* fs.readDirectory(local);
+  const classes = Array.filter(names, String.startsWith(`${worker}-`));
+
+  const found = yield* Effect.forEach(
+    classes,
+    (directory) =>
+      Effect.gen(function* () {
+        const database = path.join(local, directory, file);
+        const exists = yield* fs.exists(database);
+
+        if (!exists) {
+          return false;
+        }
+
+        return yield* keyStored(database, key);
+      }),
+    { concurrency: 1 },
+  );
+
+  return Array.some(found, (stored) => stored);
+});
+
+const keyStored = (file: string, key: string) =>
+  Effect.acquireUseRelease(
+    Effect.try({
+      try: () => new DatabaseSync(file, { readOnly: true, timeout: 5_000 }),
+      catch: (cause) => StorageUnreadable.make({ file, cause }),
+    }),
+    (database) =>
+      Effect.try({
+        try: () => {
+          const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+
+          return Array.some(tables, ({ name }) => {
+            const table = globalThis.String(name);
+            const columns = database.prepare(`PRAGMA table_info("${table}")`).all();
+
+            return (
+              Array.some(columns, (column) => column.name === "key") &&
+              database.prepare(`SELECT 1 FROM "${table}" WHERE key = ?`).get(key) !== undefined
+            );
+          });
+        },
+        catch: (cause) => StorageUnreadable.make({ file, cause }),
+      }),
+    (database) => Effect.sync(() => database.close()),
+  );

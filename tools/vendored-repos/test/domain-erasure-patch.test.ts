@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as String from "effect/String";
 
@@ -224,6 +225,198 @@ const backfillIdWriters = (files: globalThis.Record<string, string>) =>
     ),
   );
 
+const unreviewedKeys =
+  "The vendored Domain host or backfill spells a storage key the Domain patch's erasure review has not seen, or no " +
+  "longer spells one it has. A new key family may hold a user's id, or a value that names it, which an unlisting " +
+  "erase would leave behind after a deletion. For each key listed, read where the host writes it and decide what an " +
+  "erase of a deleted user's instance must do with it: erase it in the erasure hunks, keep it on purpose and say so " +
+  "in `docs/guides/domain-jurisdiction-patch.md` section 5, or note that it holds no id. Then run `pnpm --filter " +
+  "@pourover/infra exec vitest run test/local/domain-erasure.test.ts` and update `reviewedKeys` with that decision.";
+
+/**
+ * What an unlisting erase of a deleted user's instance does with a key: `erased` deletes it; `kept` keeps a value
+ * that holds or names the id on purpose (section 5 of the guide lists it); `id-free` holds no id; `backfill` exists
+ * only while a deploy's backfill or layout migration runs, and is not erased; `unused` is written only by a Domain
+ * feature Pourover does not use (rewrites, compaction, decisions, projections, streams, emitting views, sealing);
+ * `not a key` is a spelling the scan matches that names a job, a callback, an object or a Workflow instance.
+ */
+type KeyReview = "erased" | "kept" | "id-free" | "backfill" | "unused" | "not a key";
+
+// Every key, key head (`event:…`) or computed key (`[stateKey(target)]`) the vendored host's files and backfill spell,
+// as `spelledKeys` finds them, reviewed against the erasure hunks of the beta.88 patch.
+const reviewedKeys: globalThis.Record<string, KeyReview> = {
+  "[ID_KEY]": "erased",
+  "[INTAKE + delivery.source]": "unused",
+  "[TAKEN + delivery.source]": "unused",
+  "[backfillKey(target)]": "backfill",
+  "[caughtKey(target)]": "backfill",
+  "[className]": "backfill",
+  "[doneKey(target)]": "backfill",
+  "[feedKey(target, stream)]": "backfill",
+  "[fromKey(target)]": "backfill",
+  "[heldKey(key)]": "backfill",
+  "[key(id)]": "backfill",
+  // A consumer's buffered delivery while it backfills, and a directory node's row, which `i:…` reviews.
+  "[key]": "backfill",
+  "[kickedKey(target)]": "backfill",
+  "[pageKey(target, n)]": "backfill",
+  "[pullingKey(target, stream)]": "backfill",
+  "[skipKey(target)]": "backfill",
+  "[starvedKey(target, stream)]": "backfill",
+  "[stateKey(target)]": "backfill",
+  "aged-at:…": "erased",
+  // The receipts' and cancelled names' index rows are erased; the deliveries' rows beside each kept `seen:` stay.
+  "aged:…": "kept",
+  // A pre-stamp instance's scan cursor, which can be a receipt key.
+  "aged-scan:…": "kept",
+  "armed:…": "erased",
+  "bf-merge:…": "not a key",
+  "bf-scan:…": "not a key",
+  "bf:asked:…": "backfill",
+  "bf:b:…": "backfill",
+  "bf:c:…": "backfill",
+  "bf:caught:…": "backfill",
+  "bf:done:…": "backfill",
+  "bf:f:…": "backfill",
+  "bf:from:…": "backfill",
+  "bf:h:…": "backfill",
+  "bf:job:…": "id-free",
+  "bf:kick:…": "backfill",
+  "bf:p:…": "backfill",
+  "bf:q-lease": "backfill",
+  "bf:q:…": "backfill",
+  "bf:retry:…": "backfill",
+  "bf:sc:…": "backfill",
+  "bf:sk:…": "backfill",
+  "bf:tick": "id-free",
+  "bf:tick-progress": "id-free",
+  "bf:x:…": "backfill",
+  "c:…": "id-free",
+  "callback domain:${name}": "id-free",
+  "callback domain:backfill": "id-free",
+  "callback domain:compact": "unused",
+  "callback domain:projection": "unused",
+  "callback domain:rewrite": "unused",
+  // A scheduled command's job carries the command; the erase cancels it.
+  "callback domain:schedule": "erased",
+  "callback domain:settle": "unused",
+  "callback domain:verdicts": "id-free",
+  "ckpt:…": "unused",
+  compacted: "unused",
+  compacting: "unused",
+  "decided:…": "unused",
+  "dev:…": "not a key",
+  "domain:…": "not a key",
+  "drain-progress": "unused",
+  "drive:…": "not a key",
+  "entry:…": "unused",
+  "event:…": "erased",
+  "from:…": "unused",
+  // A directory node's row, walked out by the erase and by a listing's take-back.
+  "i:…": "erased",
+  "in-pruned": "id-free",
+  "in-seq": "id-free",
+  "in:…": "erased",
+  "intake:…": "unused",
+  intent: "unused",
+  key: "unused",
+  linked: "id-free",
+  live: "backfill",
+  // The aggregate's state and version, kept as the tombstone; a deleted state holds no profile.
+  meta: "kept",
+  "mg:page:…": "backfill",
+  "mg:skip:…": "backfill",
+  "mg:why:…": "backfill",
+  "n:…": "backfill",
+  "node:…": "not a key",
+  "p:…": "backfill",
+  "page:…": "not a key",
+  pushed: "backfill",
+  "queue inbox": "erased",
+  "queue outbox": "erased",
+  reached: "unused",
+  readied: "backfill",
+  ready: "backfill",
+  "receipt:…": "erased",
+  registered: "id-free",
+  "relay:…": "not a key",
+  removed: "unused",
+  "rev-n": "unused",
+  "rev-wait:…": "unused",
+  "rev:…": "unused",
+  "revised:…": "unused",
+  revs: "unused",
+  routed: "id-free",
+  "run:…": "not a key",
+  "rw-job": "unused",
+  "rw:…": "unused",
+  "s:…": "backfill",
+  scanned: "backfill",
+  "scheduled:…": "erased",
+  "seen:…": "kept",
+  "settled:…": "unused",
+  "skips:…": "not a key",
+  // A view key's state, checkpoints and last command id per source, kept as the tombstone.
+  snapshot: "kept",
+  split: "id-free",
+  "taken:…": "unused",
+  "tx:…": "unused",
+};
+
+// How a file spells a key: a template literal's head before its first interpolation, a string literal that ends in a
+// colon, the string key of a `put`, each key of an object `put`, a queue's name, and a callback's name.
+const templateHead = /`([a-z~][\w~.-]*(?::[\w.-]*)*:)\$\{/gu;
+
+const prefixLiteral = /"([a-z~][\w~-]*(?::[\w-]*)*:)"/gu;
+
+const putKey = /\.put(?:<[^>]*>)?\(\s*"([^"]+)"/gu;
+
+const putObject = /\.put(?:<[^>]*>)?\(\s*\{([^}]*)\}/gu;
+
+const objectKey = /(?:^|,)\s*("?[\w:~-]+"?|\[[^\]]+\])\s*:/gu;
+
+const queueName = /queue<\w+>\(\s*"(\w+)"/gu;
+
+const callbackName = /makeCallback\(\s*(?:"([^"]+)"|`([^`]+)`)/gu;
+
+const groups = (text: string, pattern: RegExp, name: (match: RegExpMatchArray) => string | undefined) =>
+  Array.filter(Array.map(Array.fromIterable(String.matchAll(text, pattern)), name), Predicate.isString);
+
+/** Every key the host's files and the backfill spell, sorted: see `reviewedKeys` for what each spelling is. */
+const spelledKeys = (files: globalThis.Record<string, string>) =>
+  Function.pipe(
+    Record.values(Record.remove(files, "Platform.ts")),
+    Array.flatMap((text) => [
+      ...groups(text, templateHead, ([, head]) => (head === undefined ? undefined : `${head}…`)),
+      ...groups(text, prefixLiteral, ([, head]) => (head === undefined ? undefined : `${head}…`)),
+      ...groups(text, putKey, ([, key]) => key),
+      ...Array.flatMap(
+        groups(text, putObject, ([, entries]) => entries),
+        (entries) =>
+          groups(entries, objectKey, ([, key]) => (key === undefined ? undefined : String.replaceAll('"', "")(key))),
+      ),
+      ...groups(text, queueName, ([, name]) => (name === undefined ? undefined : `queue ${name}`)),
+      ...groups(text, callbackName, ([, quoted, template]) => {
+        const name = quoted ?? template;
+
+        return name === undefined ? undefined : `callback ${name}`;
+      }),
+    ]),
+    Array.dedupe,
+    Array.sort(String.Order),
+  );
+
+/** The spelled keys `reviewedKeys` does not list, and the listed keys no file spells any more. */
+const keyReviewGaps = (files: globalThis.Record<string, string>) => {
+  const spelled = spelledKeys(files);
+  const reviewed = Record.keys(reviewedKeys);
+
+  return {
+    unreviewed: Array.filter(spelled, (key) => !Array.contains(reviewed, key)),
+    gone: Array.filter(Array.sort(reviewed, String.Order), (key) => !Array.contains(spelled, key)),
+  };
+};
+
 const domainSource = Effect.gen(function* () {
   const path = yield* Path.Path;
 
@@ -354,6 +547,28 @@ describe("@alchemy.run/domain erasure patch", () => {
               "        yield* state.storage.put(`scheduled:${name}`, token);",
           ],
         });
+      }),
+    );
+
+    withFiles.effect("finds, in the vendored host and backfill, only storage keys the erasure review has seen", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        expect(keyReviewGaps(files), unreviewedKeys).toStrictEqual({ unreviewed: [], gone: [] });
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the host that writes a new key family", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const write = "yield* state.storage.put(`by-command:${meta.commandId}`, receipt);";
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`),
+        );
+
+        expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["by-command:…"], gone: [] });
       }),
     );
 

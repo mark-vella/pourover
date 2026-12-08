@@ -68,9 +68,9 @@ export type ListingOutcome = "list" | "fail";
 
 type HoldState = "armed" | "waiting" | ListingOutcome;
 
-// What a Domain object answers when it died (`reportDefects` in the patched
-// `@alchemy.run/domain/src/DurableObjects.ts:232-237`); its caller dies without retrying (`unwrapDefects`, `:258-268`).
-const directoryDied = { "alchemy/Domain/Defect": "fixture: the directory node died on this listing" };
+// What an object answers when it died, under beta.88's tag (`DefectTag` and `reportDefects` in
+// `alchemy/src/Workers/ObjectHost.ts:158-170`); its caller dies without retrying (`unwrapDefects`, `:191-200`).
+const directoryDied = { "alchemy/Workers/Defect": "fixture: the directory node died on this listing" };
 
 const HOLD_LIMIT_MS = 60_000;
 
@@ -91,12 +91,19 @@ export class ListingHolds {
 
   private readonly unlists = new Map<string, number>();
 
+  private readonly failingUnlists = new Set<string>();
+
   arm(id: string) {
     this.states.set(id, "armed");
   }
 
   stateOf(id: string) {
     return this.states.get(id) ?? "none";
+  }
+
+  /** Fails the next walk of an object's row at its first node, as a directory that keeps failing in transit does. */
+  failNextUnlist(ref: SourceRef) {
+    this.failingUnlists.add(`${ref.source} ${ref.id}`);
   }
 
   /** How many directory nodes were asked to take back an object's row: each walk asks its leaf first. */
@@ -146,9 +153,11 @@ export class ListingHolds {
       child: (path, child) => node.child(path, child),
       list: (path, after) => node.list(path, after),
       unlist: (path, ref) => {
-        this.unlists.set(`${ref.source} ${ref.id}`, this.unlistsOf(ref) + 1);
+        const key = `${ref.source} ${ref.id}`;
 
-        return node.unlist(path, ref);
+        this.unlists.set(key, this.unlistsOf(ref) + 1);
+
+        return this.failingUnlists.delete(key) ? Promise.resolve(directoryDied) : node.unlist(path, ref);
       },
     };
   }
