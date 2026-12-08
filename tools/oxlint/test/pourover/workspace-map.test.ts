@@ -43,7 +43,7 @@ const readPatterns = Effect.fn("readPatterns")(function* (root: string) {
   const path = yield* Path.Path;
 
   const yaml = yield* fs.readFileString(path.join(root, "pnpm-workspace.yaml"));
-  const parsed = yield* Effect.sync(() => Yaml.parse(yaml));
+  const parsed = yield* Effect.fromResult(Yaml.parse(yaml));
   const { packages } = yield* Schema.decodeUnknownEffect(Workspace)(parsed);
 
   return packages;
