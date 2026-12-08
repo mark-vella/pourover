@@ -173,6 +173,7 @@ test(
       createAfterSignOut: createAfterSignOut.text,
       websiteServices: resolvedWebsite?.services,
       websiteObservability: resolvedWebsite?.observability,
+      websiteWorkersDev: resolvedWebsite?.workersDev,
       gatewayServices,
       gatewayWorkersDev: resolvedGateway?.workersDev,
     }).toStrictEqual({
@@ -202,6 +203,7 @@ test(
         logs: { enabled: true, invocationLogs: true },
         redactQueryString: true,
       },
+      websiteWorkersDev: { enabled: true, previewsEnabled: false },
       gatewayServices: ["Auth"],
       gatewayWorkersDev: false,
     });
