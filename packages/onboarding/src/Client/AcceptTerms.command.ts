@@ -18,7 +18,7 @@ export class TermsAccepted extends Domain.Event(
 export class AcceptTerms extends Domain.Command(
   "AcceptTerms",
   {
-    target: UserId,
+    input: { userId: UserId },
     middleware: [Session],
     events: [TermsAccepted, OnboardingResumed],
     rejects: [OnboardingForbidden, StepNotAllowed],

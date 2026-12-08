@@ -97,12 +97,12 @@ describe("Reminders on a Churned delivery that runs after later commits", () => 
         const churns: Array<number> = [];
         const { platform, onboardings } = yield* host(clock, churns);
 
-        yield* onboardings.send(target, SaveProfile.make({ profile })).pipe(asSam);
+        yield* onboardings.send(SaveProfile.make({ userId: target, profile })).pipe(asSam);
         yield* settle(platform.control);
         clock.now = t0 + 31 * day;
-        yield* onboardings.send(target, ChurnClient.make({ generation: Generation.make(1) }));
+        yield* onboardings.send(ChurnClient.make({ userId: target, generation: Generation.make(1) }));
         clock.now = t0 + 70 * day;
-        yield* onboardings.send(target, StartOnboarding.make({})).pipe(asSam);
+        yield* onboardings.send(StartOnboarding.make({ userId: target })).pipe(asSam);
         const resumed = yield* onboardings.get(target);
         yield* settle(platform.control);
         clock.now = t0 + 90 * day + 1000;
@@ -144,14 +144,14 @@ describe("Reminders on a Churned delivery that runs after later commits", () => 
       const churns: Array<number> = [];
       const { platform, onboardings } = yield* host(clock, churns);
 
-      yield* onboardings.send(target, SaveProfile.make({ profile })).pipe(asSam);
+      yield* onboardings.send(SaveProfile.make({ userId: target, profile })).pipe(asSam);
       yield* settle(platform.control);
       clock.now = t0 + 31 * day;
-      yield* onboardings.send(target, ChurnClient.make({ generation: Generation.make(1) }));
+      yield* onboardings.send(ChurnClient.make({ userId: target, generation: Generation.make(1) }));
       clock.now = t0 + 32 * day;
-      yield* onboardings.send(target, StartOnboarding.make({})).pipe(asSam);
+      yield* onboardings.send(StartOnboarding.make({ userId: target })).pipe(asSam);
       clock.now = t0 + 40 * day;
-      yield* onboardings.send(target, ChurnClient.make({ generation: Generation.make(3) }));
+      yield* onboardings.send(ChurnClient.make({ userId: target, generation: Generation.make(3) }));
       const churnedTwice = yield* onboardings.get(target);
       yield* settle(platform.control);
       clock.now = t0 + 90 * day + 1000;
@@ -188,8 +188,8 @@ describe("Reminders on a Churned delivery that runs after later commits", () => 
       const churns: Array<number> = [];
       const { platform, onboardings } = yield* host(clock, churns);
 
-      yield* onboardings.send(target, SaveProfile.make({ profile })).pipe(asSam);
-      yield* onboardings.schedule(target, ExpireWorkflow.make({ generation: Generation.make(1) }), {
+      yield* onboardings.send(SaveProfile.make({ userId: target, profile })).pipe(asSam);
+      yield* onboardings.schedule(ExpireWorkflow.make({ userId: target, generation: Generation.make(1) }), {
         at: DateTime.makeUnsafe(t0 + 90 * day),
         commandId: "expire:1",
       });
@@ -220,7 +220,7 @@ describe("Reminders redelivered", () => {
       const clock = { now: t0 };
       const { platform, onboardings, mailed, redeliver, runsOf } = yield* host(clock, []);
 
-      yield* onboardings.send(target, StartOnboarding.make({})).pipe(asSam);
+      yield* onboardings.send(StartOnboarding.make({ userId: target })).pipe(asSam);
       yield* settle(platform.control);
       clock.now = afterStart(Duration.hours(12));
       yield* settle(platform.control);

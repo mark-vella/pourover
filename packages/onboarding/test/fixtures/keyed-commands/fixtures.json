@@ -1,0 +1,39 @@
+{
+  "commit": "encoded by the commit that adds this file",
+  "states": {},
+  "events": [],
+  "commands": [
+    {
+      "_tag": "RecheckAccountWrite",
+      "userId": "u-sam"
+    },
+    {
+      "_tag": "RemindClient",
+      "userId": "u-sam",
+      "stage": "12h",
+      "generation": 4
+    },
+    {
+      "_tag": "ChurnClient",
+      "userId": "u-sam",
+      "generation": 4
+    },
+    {
+      "_tag": "ExpireWorkflow",
+      "userId": "u-sam",
+      "generation": 4
+    },
+    {
+      "_tag": "ReviewAccountCase",
+      "userId": "u-sam",
+      "stage": "review",
+      "openedSeq": 6
+    },
+    {
+      "_tag": "ExpireAccountCase",
+      "userId": "u-sam",
+      "openedSeq": 6
+    }
+  ],
+  "replies": {}
+}

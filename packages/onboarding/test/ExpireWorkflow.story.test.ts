@@ -49,7 +49,7 @@ const expiredAt = at("2027-01-27T09:00:00Z");
 const { NotStarted, NeedsTerms } = ClientOnboardingState.cases;
 
 const expire = (generation: number) =>
-  Story.when(sam, ExpireWorkflow.make({ generation: Generation.make(generation) }));
+  Story.when(ExpireWorkflow.make({ userId: sam.id, generation: Generation.make(generation) }));
 
 const erased = CaseErasureResult.cases.Erased.make({
   counts: { events: 2, receipts: 1, outbox: 0, scheduled: 0, inbox: 0 },
@@ -94,7 +94,7 @@ describe("ExpireWorkflow", () => {
         expire(2),
         Story.then(sam, WorkflowExpired.make({ generation: Generation.make(2), at: expiredAt })),
         ...erasedThrough(3, 2),
-        Story.when(sam, ChurnClient.make({ generation: Generation.make(2) })),
+        Story.when(ChurnClient.make({ userId: sam.id, generation: Generation.make(2) })),
         Story.then(sam),
         Story.state(sam, (state) => expect(state).toStrictEqual(NotStarted.make({ reminders: "active" }))),
       ),
@@ -163,7 +163,7 @@ describe("ExpireWorkflow", () => {
       Story.then(sam, WorkflowExpired.make({ generation: Generation.make(1), at: expiredAt })),
       ...erasedThrough(3, 1),
       Story.provide(CurrentActor, { userId: "u-sam", role: "client", status: "created" }),
-      Story.when(sam, StartOnboarding.make({})),
+      Story.when(StartOnboarding.make({ userId: sam.id })),
       Story.then(sam, OnboardingStarted.make({ at: expiredAt })),
       Story.replied<Progress>({ state: "in-progress", next: ["profile"] }),
     ),

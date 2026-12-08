@@ -68,10 +68,10 @@ describe("AccountCaseRetention redelivered", () => {
       const onboardings = Context.get(hosted, ClientOnboarding);
 
       yield* onboardings
-        .send(target, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } }))
+        .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
         .pipe(asSam);
-      yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-      yield* onboardings.send(target, Submit.make({})).pipe(asSam);
+      yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+      yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
       yield* settle(platform.control);
       const opened = yield* onboardings.get(target);
       clock.now = afterSubmit(Duration.days(7));

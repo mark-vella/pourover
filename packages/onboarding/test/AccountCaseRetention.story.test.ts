@@ -81,7 +81,7 @@ const opensCase = [
   finishing,
   recording,
   Story.clock("2026-10-27T10:00:05Z"),
-  Story.when(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" })),
+  Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
   Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
 ];
 
@@ -156,11 +156,13 @@ describe("AccountCaseRetention timers", () => {
       finishing,
       recording,
       Story.clock("2026-10-27T10:00:00Z"),
-      Story.when(sam, ReviewAccountCase.make({ stage: "review", openedSeq: opened }), { commandId: "case-review:4" }),
-      Story.when(sam, ReviewAccountCase.make({ stage: "final-notice", openedSeq: opened }), {
+      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "review", openedSeq: opened }), {
+        commandId: "case-review:4",
+      }),
+      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "final-notice", openedSeq: opened }), {
         commandId: "case-final:4",
       }),
-      Story.when(sam, ExpireAccountCase.make({ openedSeq: opened }), { commandId: "case-expire:4" }),
+      Story.when(ExpireAccountCase.make({ userId: sam.id, openedSeq: opened }), { commandId: "case-expire:4" }),
       Story.then(sam),
       ...opensCase.slice(2),
       Story.clock("2026-11-03T10:00:05Z"),
@@ -179,14 +181,16 @@ describe("AccountCaseRetention timers", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-10-28T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
       ),
       Story.call(AccountStatus.markOnboarded, { userId: UserId.make("u-sam") }),
       Story.clock("2026-10-28T09:00:05Z"),
-      Story.when(sam, RequireAccountResolution.make({ attempt: secondAttempt, reason: "disallowed-status" })),
+      Story.when(
+        RequireAccountResolution.make({ userId: sam.id, attempt: secondAttempt, reason: "disallowed-status" }),
+      ),
       Story.then(
         sam,
         AccountResolutionRequired.make({
@@ -220,13 +224,13 @@ describe("AccountCaseRetention timers", () => {
       Story.then(sam, reviewDue("review")),
       ...alerted("review"),
       Story.clock("2026-11-04T09:00:00Z"),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-11-04T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
       ),
       Story.call(AccountStatus.markOnboarded, { userId: UserId.make("u-sam") }),
-      Story.when(sam, RequireAccountResolution.make({ attempt: secondAttempt, reason: "missing-user" })),
+      Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: secondAttempt, reason: "missing-user" })),
       Story.then(
         sam,
         AccountResolutionRequired.make({
@@ -250,8 +254,8 @@ describe("AccountCaseRetention anchor", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T10:00:00Z"),
-      Story.when(sam, ReviewAccountCase.make({ stage: "review", openedSeq: AccountCaseSeq.make(5) })),
-      Story.when(sam, ExpireAccountCase.make({ openedSeq: AccountCaseSeq.make(3) })),
+      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "review", openedSeq: AccountCaseSeq.make(5) })),
+      Story.when(ExpireAccountCase.make({ userId: sam.id, openedSeq: AccountCaseSeq.make(3) })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Finishing")),
     ),
@@ -263,7 +267,7 @@ describe("AccountCaseRetention expiry", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteAbandoned.make({ at: at("2026-10-28T09:00:00Z"), attempt: firstAttempt, requestId: retry }),
@@ -300,7 +304,7 @@ describe("AccountCaseRetention expiry", () => {
       Story.then(sam, reviewDue("final-notice")),
       ...alerted("final-notice"),
       Story.clock("2026-11-25T09:00:00Z"),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-11-25T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -319,7 +323,7 @@ describe("AccountCaseRetention expiry", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-10-28T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -359,7 +363,7 @@ const unarmedCase = Story.given(
 const request = MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
 
 const resolve = (action: "retry" | "abandon") =>
-  Story.when(sam, ResolveAccountResolution.make({ action, attempt: firstAttempt, requestId: request }), {
+  Story.when(ResolveAccountResolution.make({ userId: sam.id, action, attempt: firstAttempt, requestId: request }), {
     commandId: maintenanceCommandIdOf(request),
   });
 
@@ -373,8 +377,8 @@ describe("AccountCaseRetention guards", () => {
       Story.rejected(MaintenanceNotApplicable.make({})),
       resolve("abandon"),
       Story.rejected(MaintenanceNotApplicable.make({})),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
-      Story.when(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(sam),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -426,7 +430,7 @@ describe("AccountCaseRetention guards", () => {
       AccountWriteRetried.make({ at: at("2026-11-26T10:00:00Z"), attempt: secondAttempt, requestId: retry }),
     ),
     Story.clock("2026-11-26T10:02:00Z"),
-    Story.when(sam, RecheckAccountWrite.make({})),
+    Story.when(RecheckAccountWrite.make({ userId: sam.id })),
     Story.then(sam, AccountWriteRechecked.make({ at: at("2026-11-26T10:02:00Z"), attempt: secondAttempt })),
   ];
 

@@ -20,8 +20,7 @@ export class WorkflowExpired extends Domain.Event(
 export class ExpireWorkflow extends Domain.Command(
   "ExpireWorkflow",
   {
-    target: UserId,
-    input: { generation: Generation },
+    input: { userId: UserId, generation: Generation },
     events: [WorkflowExpired],
   },
   {

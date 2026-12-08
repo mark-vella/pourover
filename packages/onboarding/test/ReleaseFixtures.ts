@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
@@ -41,5 +42,17 @@ export const decodeCommands = (release: ReleaseFixtures) =>
 export const decodeReplies = (release: ReleaseFixtures) =>
   Effect.all(
     Record.map(release.replies, (reply) => decodeReply(reply)),
+    { concurrency: 1 },
+  );
+
+/** Each stored command this release cannot decode: its tag and why. */
+export const refuseCommands = (release: ReleaseFixtures) =>
+  Effect.forEach(
+    release.commands ?? [],
+    (command) =>
+      Effect.map(Effect.flip(decodeCommand(command)), (error) => ({
+        refused: Predicate.hasProperty(command, "_tag") ? command._tag : command,
+        message: error.message,
+      })),
     { concurrency: 1 },
   );

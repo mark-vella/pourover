@@ -14,8 +14,7 @@ import { AccountDeletionRequested } from "./DeleteAccount.command.ts";
 export class DeleteRestoredAccount extends Domain.Command(
   "DeleteRestoredAccount",
   {
-    target: UserId,
-    input: { requestedAt: Schema.DateTimeUtc },
+    input: { userId: UserId, requestedAt: Schema.DateTimeUtc },
     middleware: [CaseReapplyGate],
     events: [AccountDeletionRequested],
     rejects: [CaseReapplyRefused],

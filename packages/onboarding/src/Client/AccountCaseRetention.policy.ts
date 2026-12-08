@@ -46,15 +46,15 @@ export const accountCaseRetentionLive = (timings: AccountCaseTimings) =>
 
             return Effect.all(
               [
-                onboardings.schedule(source, ReviewAccountCase.make({ stage: "review", openedSeq }), {
+                onboardings.schedule(ReviewAccountCase.make({ userId: source.id, stage: "review", openedSeq }), {
                   at: clock.reviewAt,
                   commandId: ids.review,
                 }),
-                onboardings.schedule(source, ReviewAccountCase.make({ stage: "final-notice", openedSeq }), {
+                onboardings.schedule(ReviewAccountCase.make({ userId: source.id, stage: "final-notice", openedSeq }), {
                   at: clock.finalNoticeAt,
                   commandId: ids.finalNotice,
                 }),
-                onboardings.schedule(source, ExpireAccountCase.make({ openedSeq }), {
+                onboardings.schedule(ExpireAccountCase.make({ userId: source.id, openedSeq }), {
                   at: clock.expiresAt,
                   commandId: ids.expiry,
                 }),

@@ -56,21 +56,19 @@ export const accountWriteLive = (accountResolution: AccountResolution, timings: 
 
           // Each trigger names its own recheck, so only its redelivery arms the name again, as the same arming, which
           // the host leaves as it is (@alchemy.run/domain src/DurableObjects.ts:1180-1192, as patched).
-          yield* onboardings.schedule(source, RecheckAccountWrite.make({}), {
+          yield* onboardings.schedule(RecheckAccountWrite.make({ userId: source.id }), {
             at: DateTime.add(envelope.at, recheckAfter),
             commandId: `recheck:${envelope.seq}`,
           });
 
           const outcome = yield* accountStatus.markOnboarded({ userId: source.id }).pipe(
-            Effect.as(CompleteOnboarding.make({ attempt })),
+            Effect.as(CompleteOnboarding.make({ userId: source.id, attempt })),
             Effect.catchTag("AccountNotWritable", ({ reason }) =>
-              Effect.succeed(RequireAccountResolution.make({ attempt, reason })),
+              Effect.succeed(RequireAccountResolution.make({ userId: source.id, attempt, reason })),
             ),
           );
 
-          yield* onboardings
-            .send(source, outcome)
-            .pipe(Effect.provideService(AccountResolutionAuthority, accountResolution));
+          yield* onboardings.send(outcome).pipe(Effect.provideService(AccountResolutionAuthority, accountResolution));
         },
         Effect.timeout(deadline),
         // Domain annotates the line with the delivery's domain.key, domain.seq and domain.event (@alchemy.run/domain

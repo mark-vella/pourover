@@ -22,8 +22,7 @@ export class AccountCaseReviewDue extends Domain.Event(
 export class ReviewAccountCase extends Domain.Command(
   "ReviewAccountCase",
   {
-    target: UserId,
-    input: { stage: AccountCaseReviewStage, openedSeq: AccountCaseSeq },
+    input: { userId: UserId, stage: AccountCaseReviewStage, openedSeq: AccountCaseSeq },
     events: [AccountCaseReviewDue],
   },
   {

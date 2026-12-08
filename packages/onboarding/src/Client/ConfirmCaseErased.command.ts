@@ -14,8 +14,7 @@ export class CaseErased extends Domain.Event(
 export class ConfirmCaseErased extends Domain.Command(
   "ConfirmCaseErased",
   {
-    target: UserId,
-    input: { through: ErasedThrough },
+    input: { userId: UserId, through: ErasedThrough },
     events: [CaseErased],
   },
   {

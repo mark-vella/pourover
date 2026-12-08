@@ -52,7 +52,7 @@ const reappliedAt = at("2026-12-01T09:00:00Z");
 
 const reapplying = Story.provide(CaseReapplyAuthority, "reapply");
 
-const expireRestored = ExpireRestoredCase.make({ openedSeq, openedAt });
+const expireRestored = ExpireRestoredCase.make({ userId: sam.id, openedSeq, openedAt });
 
 const reExpired = AccountCaseExpired.make({ at: reappliedAt, openedSeq, openedAt, outcome: "unresolved" });
 
@@ -64,7 +64,7 @@ describe("ExpireRestoredCase", () => {
       Story.given(sam, RemindersStopped.make({ at: termsAt }), ProfileSaved.make({ profile })),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam, reExpired),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -103,7 +103,7 @@ describe("ExpireRestoredCase", () => {
       ),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam, AccountCaseExpired.make({ at: reappliedAt, openedSeq, openedAt, outcome: "unresolved" })),
       Story.state(sam, (state) => expect(state._tag).toBe("Expired")),
       Story.call(CaseStore.erase, { through: ErasedThrough.make(4), mode: "unresolved" }),
@@ -122,7 +122,7 @@ describe("ExpireRestoredCase", () => {
       ),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam, AccountCaseExpired.make({ at: reappliedAt, openedSeq, openedAt, outcome: "unresolved" })),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -144,7 +144,7 @@ describe("ExpireRestoredCase", () => {
     story(
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam),
       Story.given(
         sam,
@@ -154,11 +154,11 @@ describe("ExpireRestoredCase", () => {
         OnboardingSubmitted.make({ at: submittedAt }),
         AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
       ),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Finishing")),
       Story.given(sam, OnboardingCompleted.make({ at: openedAt })),
-      Story.when(sam, expireRestored),
+      Story.when(expireRestored),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Completed")),
     ),

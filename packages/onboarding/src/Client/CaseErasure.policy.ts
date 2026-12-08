@@ -79,7 +79,7 @@ export const caseErasureLive = (timings: AccountCaseTimings) =>
         }
 
         yield* alert.raise({ userId, stage: "expired", expiresAt: caseClock(event, timings).expiresAt });
-        yield* onboardings.send(userId, ConfirmCaseErased.make({ through }));
+        yield* onboardings.send(ConfirmCaseErased.make({ userId, through }));
       });
 
       const eraseDeletion = Effect.fnUntraced(function* (
