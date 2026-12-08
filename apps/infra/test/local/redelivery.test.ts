@@ -394,7 +394,7 @@ test(
     const target = TickerId.make(key);
 
     yield* client
-      .Bump(target)
+      .Bump({ tickerId: target })
       .pipe(
         Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
       );
@@ -403,7 +403,7 @@ test(
       Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Predicate.isNotUndefined, times: 150 }),
     );
 
-    yield* client.Bump(target);
+    yield* client.Bump({ tickerId: target });
 
     const takes = yield* takesOf(viewsUrl, key).pipe(
       Effect.repeat({

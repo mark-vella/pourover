@@ -122,6 +122,7 @@ const ObservedPlatform = Layer.effect(
     const { observe } = yield* Recorder;
 
     return Platform.of({
+      keys: real.keys,
       model: (model) =>
         Effect.map(real.model(model), (host) => ({
           ...host,

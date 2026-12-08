@@ -475,6 +475,9 @@ importers:
       '@alchemy.run/planetscale':
         specifier: catalog:runtime
         version: 2.0.0-beta.88(@effect/sql-pg@4.2.1(effect@4.2.1))(@types/pg@8.23.1)(alchemy@2.0.0-beta.88(@effect/platform-bun@4.2.1(effect@4.2.1))(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)(vite@8.3.4(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0))(effect@4.2.1)(pg@8.23.1)
+      '@distilled.cloud/cloudflare':
+        specifier: catalog:runtime
+        version: 1.0.0-rc.23(effect@4.2.1)
       '@effect/platform-node':
         specifier: catalog:runtime
         version: 4.2.1(effect@4.2.1)(redis@6.3.0)

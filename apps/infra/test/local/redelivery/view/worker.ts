@@ -14,13 +14,14 @@ export const TickerId = Schema.NonEmptyString.pipe(Schema.brand("TickerId"));
 
 class Bumped extends Domain.Event("Bumped", {}) {}
 
-class Bump extends Domain.Command("Bump", { target: TickerId, events: [Bumped] }) {}
+class Bump extends Domain.Command("Bump", { input: { tickerId: TickerId }, events: [Bumped] }) {}
 
 class Ticker extends Domain.Aggregate("Ticker", {
   id: TickerId,
   state: Schema.Struct({ bumps: Schema.Finite }),
   initial: { bumps: 0 },
   commands: [Bump],
+  keyOf: (command) => command.tickerId,
   decide: { Bump: () => [Bumped.make({})] },
   evolve: { Bumped: (state) => ({ bumps: state.bumps + 1 }) },
 }) {}
