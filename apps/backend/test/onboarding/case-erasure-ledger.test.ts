@@ -38,6 +38,7 @@ import {
   requestSnapshot,
 } from "../support/EmulatedRestore.ts";
 import { HostClock, layer as inProcessCloudflare } from "../support/InProcessCloudflare.ts";
+import { inWorkerEvent } from "../support/inWorkerEvent.ts";
 
 const ledgerWindow = Duration.seconds(60);
 
@@ -63,7 +64,7 @@ interface Fixture {
 
 /**
  * The ledger, which fails a record once when the test asks, and the first record of every `u-led-late` client, so its
- * case stays `Expired` until the queue's backstop redelivers the erase.
+ * case stays `Expired` until the CaseErasure policy's callback retries the erase.
  */
 const flakyLedger = ({ failNextRecord, failedRecords }: Fixture) =>
   Layer.effect(
@@ -198,7 +199,7 @@ const touch = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
 
   yield* api
-    .StopReminders(UserId.make(userId), {}, as("u-led-intruder"))
+    .StopReminders({ userId: UserId.make(userId) }, as("u-led-intruder"))
     .pipe(Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
   const { command: _command, ...rows } = yield* Effect.fromNullishOr(
@@ -239,10 +240,10 @@ const openCase = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
   const target = UserId.make(userId);
 
-  yield* api.StopReminders(target, {}, as(userId));
-  yield* api.SaveProfile(target, { profile }, as(userId));
-  yield* api.AcceptTerms(target, {}, as(userId));
-  yield* api.Submit(target, {}, as(userId));
+  yield* api.StopReminders({ userId: target }, as(userId));
+  yield* api.SaveProfile({ userId: target, profile }, as(userId));
+  yield* api.AcceptTerms({ userId: target }, as(userId));
+  yield* api.Submit({ userId: target }, as(userId));
 });
 
 const ledgerOf = Effect.fnUntraced(function* (userId: string) {
@@ -293,7 +294,7 @@ const record = Effect.fnUntraced(function* (
 const reapply = Effect.fnUntraced(function* (userId: string) {
   const caseReapply = yield* CaseReapply;
 
-  return yield* caseReapply.reapply({ userId: UserId.make(userId) });
+  return yield* caseReapply.reapply({ userId: UserId.make(userId) }).pipe(inWorkerEvent);
 });
 
 const expiredAlerts = Effect.fnUntraced(function* ({ alerts }: Fixture, userId: string) {
@@ -341,7 +342,7 @@ const newerJobs = ["churn:10", "remind:12h:10", "remind:1m:10", "remind:1w:10"];
 const startOnboarding = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
   const clock = yield* HostClock;
-  const started = yield* api.StartOnboarding(UserId.make(userId), {}, as(userId));
+  const started = yield* api.StartOnboarding({ userId: UserId.make(userId) }, as(userId));
   yield* clock.settle;
 
   return started;
@@ -392,9 +393,9 @@ describe("case erasure ledger and reapply after an emulated restore, on the in-p
           yield* restoreTo(userId, "before-case");
           const first = yield* reapply(userId);
           yield* untilState(userId, "NotStarted");
-          yield* api.StartOnboarding(target, {}, as(userId));
-          yield* api.SaveProfile(target, { profile }, as(userId));
-          yield* api.AcceptTerms(target, {}, as(userId));
+          yield* api.StartOnboarding({ userId: target }, as(userId));
+          yield* api.SaveProfile({ userId: target, profile }, as(userId));
+          yield* api.AcceptTerms({ userId: target }, as(userId));
           const newer = yield* touch(userId);
           const again = yield* reapply(userId);
           const after = yield* touch(userId);
@@ -497,13 +498,13 @@ describe("case erasure ledger and reapply after an emulated restore, on the in-p
           const target = UserId.make(userId);
           const api = yield* ClientOnboardingApi.clientInProcess;
 
-          yield* api.StartOnboarding(target, {}, as(userId));
-          yield* api.SaveProfile(target, { profile }, as(userId));
-          yield* api.AcceptTerms(target, {}, as(userId));
-          yield* api.Submit(target, {}, as(userId));
+          yield* api.StartOnboarding({ userId: target }, as(userId));
+          yield* api.SaveProfile({ userId: target, profile }, as(userId));
+          yield* api.AcceptTerms({ userId: target }, as(userId));
+          yield* api.Submit({ userId: target }, as(userId));
           yield* untilState(userId, "NotStarted");
           const restored = yield* restoreTo(userId, "before-expiry", "drop");
-          yield* api.StopReminders(target, {}, as(userId));
+          yield* api.StopReminders({ userId: target }, as(userId));
           const diverged = yield* touch(userId);
           const first = yield* reapply(userId);
           const erased = yield* untilState(userId, "NotStarted");
@@ -718,10 +719,10 @@ describe("case erasure ledger and reapply after an emulated restore, on the in-p
 
           yield* openCase(userId);
           yield* untilState(userId, "NotStarted");
-          yield* api.StartOnboarding(UserId.make(userId), {}, as(userId));
+          yield* api.StartOnboarding({ userId: UserId.make(userId) }, as(userId));
           yield* untilRows(userId, ({ scheduled }) => scheduled.length === newerJobs.length);
           const held = yield* snapshotAt(userId, "after-confirm");
-          yield* api.SaveProfile(UserId.make(userId), { profile }, as(userId));
+          yield* api.SaveProfile({ userId: UserId.make(userId), profile }, as(userId));
           yield* untilRows(userId, ({ scheduled }) => scheduled.includes("churn:11"));
           const restored = yield* restoreTo(userId, "after-confirm");
           const before = yield* ledgerOf(userId);
@@ -761,13 +762,13 @@ describe("case erasure ledger and reapply after an emulated restore, on the in-p
           const target = UserId.make(userId);
           const api = yield* ClientOnboardingApi.clientInProcess;
 
-          yield* api.StopReminders(target, {}, as(userId));
-          yield* api.SaveProfile(target, { profile }, as(userId));
-          yield* api.AcceptTerms(target, {}, as(userId));
+          yield* api.StopReminders({ userId: target }, as(userId));
+          yield* api.SaveProfile({ userId: target, profile }, as(userId));
+          yield* api.AcceptTerms({ userId: target }, as(userId));
           yield* untilRows(userId, ({ scheduled }) => scheduled.includes("churn:3"));
           const restored = yield* restoreTo(userId, "before-profile");
           const answer = yield* reapply(userId);
-          yield* api.SaveProfile(target, { profile }, as(userId));
+          yield* api.SaveProfile({ userId: target, profile }, as(userId));
           const saved = yield* untilRows(userId, ({ scheduled }) => scheduled.includes("churn:4"));
 
           expect({

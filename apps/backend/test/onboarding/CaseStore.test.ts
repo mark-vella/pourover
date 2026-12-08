@@ -37,6 +37,7 @@ import { CaseReapply, CaseStoreFromLedger } from "../../src/onboarding/CaseStore
 import { CaseTimings } from "../../src/onboarding/CaseTimings.ts";
 import { CaseErasureLedger, CaseErasureLedgerUnavailable } from "../../src/onboarding/ledger/CaseErasureLedger.ts";
 import { CaseErasureEntry } from "../../src/onboarding/ledger/CaseErasureLedgerRpcs.ts";
+import { inWorkerEvent } from "../support/inWorkerEvent.ts";
 import { withLogLines } from "../support/withLogLines.ts";
 
 type Call =
@@ -123,13 +124,15 @@ const erase = (mode: CaseErasureMode, version: "behind" | "current") => {
     const context = yield* Layer.build(store);
     const caseStore = Context.get(context, CaseStore);
 
-    const result = yield* caseStore.erase({
-      userId: UserId.make("u-sam"),
-      through: ErasedThrough.make(8),
-      openedSeq: AccountCaseSeq.make(5),
-      openedAt,
-      mode,
-    });
+    const result = yield* caseStore
+      .erase({
+        userId: UserId.make("u-sam"),
+        through: ErasedThrough.make(8),
+        openedSeq: AccountCaseSeq.make(5),
+        openedAt,
+        mode,
+      })
+      .pipe(inWorkerEvent);
 
     return { result, calls };
   }).pipe(Effect.scoped);
@@ -225,7 +228,7 @@ it.effect("erases nothing and is unavailable when the ledger cannot record the e
         openedAt,
         mode: "unresolved",
       })
-      .pipe(Effect.flip);
+      .pipe(inWorkerEvent, Effect.flip);
 
     expect({ failure: failure._tag, calls }).toStrictEqual({ failure: "CaseStoreUnavailable", calls: [] });
   }).pipe(Effect.scoped),
@@ -241,7 +244,7 @@ const eraseDeletion = (version: "behind" | "current", ledger: "up" | "down" = "u
 
     const result = yield* Context.get(context, CaseStore)
       .eraseDeletion({ userId: UserId.make("u-sam"), through: ErasedThrough.make(6), requestedAt })
-      .pipe(Effect.result);
+      .pipe(inWorkerEvent, Effect.result);
 
     return { result, calls };
   }).pipe(Effect.scoped);
@@ -313,7 +316,7 @@ const eraseChurn = (version: "behind" | "current", ledger: "up" | "down" = "up")
 
     const result = yield* Context.get(context, CaseStore)
       .eraseChurn({ userId: UserId.make("u-sam"), through: ErasedThrough.make(9), generation: Generation.make(3) })
-      .pipe(Effect.result);
+      .pipe(inWorkerEvent, Effect.result);
 
     return { result, calls };
   }).pipe(Effect.scoped);
@@ -376,7 +379,7 @@ it.effect(
       const { result: exit, lines } = yield* withLogLines(
         Context.get(context, CaseStore)
           .eraseChurn({ userId: UserId.make("u-sam"), through: ErasedThrough.make(9), generation: Generation.make(3) })
-          .pipe(Effect.exit),
+          .pipe(inWorkerEvent, Effect.exit),
       );
 
       expect({
@@ -437,7 +440,7 @@ it.effect("seeds the progress view after advancing the version past what every r
       ),
     );
 
-    yield* Context.get(context, CaseReapply).reapply({ userId: sam });
+    yield* Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent);
 
     expect(calls).toStrictEqual([
       "seenThrough",
@@ -532,7 +535,9 @@ it.effect(
         ),
       );
 
-      const { result: answer, lines } = yield* withLogLines(Context.get(context, CaseReapply).reapply({ userId: sam }));
+      const { result: answer, lines } = yield* withLogLines(
+        Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent),
+      );
 
       expect({
         version: answer.version,
@@ -646,7 +651,7 @@ const churnReapply = Effect.fnUntraced(function* ({
     ),
   );
 
-  const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam });
+  const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent);
 
   return { results: Array.map(answer.reapplied, ({ result }) => result._tag), erased };
 }, Effect.scoped);
@@ -745,7 +750,7 @@ it.effect("logs the erases it made again before an auth user deletion that fails
     );
 
     const { result: failure, lines } = yield* withLogLines(
-      Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(Effect.flip),
+      Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent, Effect.flip),
     );
 
     expect({ failure: failure._tag, lines }).toStrictEqual({
@@ -790,12 +795,14 @@ it.effect("answers the deletion a client recorded first when the restored workfl
 
     const onboardings = Context.get(hosted, ClientOnboarding);
 
-    yield* onboardings.send(sam, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } })).pipe(asSam);
+    yield* onboardings
+      .send(SaveProfile.make({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }))
+      .pipe(asSam);
 
     const clientDeletesFirst = Layer.succeed(CaseErasureLedger, {
       record: (request) =>
         onboardings
-          .send(sam, DeleteAccount.make({}))
+          .send(DeleteAccount.make({ userId: sam }))
           .pipe(asSam, Effect.orDie, Effect.as({ ...request, recordedAt: openedAt })),
       entries: () =>
         Effect.succeed([
@@ -831,7 +838,7 @@ it.effect("answers the deletion a client recorded first when the restored workfl
       ),
     );
 
-    const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam });
+    const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent);
 
     expect(answer.reapplied).toStrictEqual([
       ReappliedErasure.cases.Deletion.make({
@@ -871,7 +878,7 @@ it.effect("expires a restored workflow below the newest of two diverged workflow
     yield* Effect.forEach(
       ["Sam", "Samuel", "Sammy", "Sam V", "Samuel V", "Sammy V"],
       (displayName) =>
-        onboardings.send(sam, SaveProfile.make({ profile: { displayName, countryCode: "MT" } })).pipe(asSam),
+        onboardings.send(SaveProfile.make({ userId: sam, profile: { displayName, countryCode: "MT" } })).pipe(asSam),
       { concurrency: 1 },
     );
 
@@ -923,7 +930,7 @@ it.effect("expires a restored workflow below the newest of two diverged workflow
       ),
     );
 
-    const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam });
+    const answer = yield* Context.get(context, CaseReapply).reapply({ userId: sam }).pipe(inWorkerEvent);
     const after = yield* onboardings.get(sam);
 
     expect({
@@ -984,7 +991,9 @@ it.effect("arms the expiry of a workflow that churned unseen by Reminders, from 
 
     const onboardings = Context.get(hosted, ClientOnboarding);
 
-    yield* onboardings.send(sam, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } })).pipe(asSam);
+    yield* onboardings
+      .send(SaveProfile.make({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }))
+      .pipe(asSam);
     yield* settle(platform.control);
     clock.now = savedAt + 31 * day;
     yield* settle(platform.control);
@@ -1016,8 +1025,8 @@ it.effect("arms the expiry of a workflow that churned unseen by Reminders, from 
 
     clock.now = savedAt + 40 * day;
     const { reapply } = Context.get(context, CaseReapply);
-    const { lines } = yield* withLogLines(reapply({ userId: sam }));
-    yield* reapply({ userId: sam });
+    const { lines } = yield* withLogLines(reapply({ userId: sam }).pipe(inWorkerEvent));
+    yield* reapply({ userId: sam }).pipe(inWorkerEvent);
     clock.now = savedAt + 90 * day - 1;
     yield* settle(platform.control);
     const justBefore = yield* onboardings.get(sam);

@@ -85,6 +85,7 @@ import {
   readClientMaintenanceCapability,
 } from "../../../src/onboarding/maintenance/MaintenanceAdmission.ts";
 import { OnboardingEventTracer } from "../../../src/onboarding/OnboardingTelemetry.ts";
+import { inWorkerEvent } from "../../support/inWorkerEvent.ts";
 import { withLogLines } from "../../support/withLogLines.ts";
 
 const now = DateTime.makeUnsafe("2026-11-03T09:00:00.000Z");
@@ -377,6 +378,7 @@ const origin = "http://onboarding.internal";
 const serve = Effect.fnUntraced(function* ({ fetch }: Receiver, request: globalThis.Request) {
   const response = yield* fetch.pipe(
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
+    inWorkerEvent,
     Effect.orDie,
   );
 
