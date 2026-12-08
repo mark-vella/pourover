@@ -18,7 +18,7 @@ import { AccountWriteRetried } from "./RetryAccountResolution.command.ts";
 import { OnboardingSubmitted, SubmissionRepeated } from "./Submit.command.ts";
 
 // Outlasts the 60 s lease the first delivery takes on the policy's inbox drain (LEASE_MS, @alchemy.run/domain
-// src/DurableObjects.ts:333, as patched), so that lease never turns the recheck's delivery away.
+// src/DurableObjects.ts:531, as patched), so that lease never turns the recheck's delivery away.
 const recheckAfter = { minutes: 2 };
 
 export class AccountWrite extends Domain.Policy(
@@ -45,7 +45,7 @@ export const accountWriteLive = (accountResolution: AccountResolution, timings: 
         function* ({ source, event, envelope }) {
           const attempt = Predicate.isTagged(event, "OnboardingSubmitted") ? firstAttempt : event.attempt;
 
-          // A delivery from an aggregate carries no state (@alchemy.run/domain src/Kernel.ts:1000-1013), and the queue
+          // A delivery from an aggregate carries no state (@alchemy.run/domain src/Kernel.ts:1273), and the queue
           // may run one after later commits, so read the current one.
           const current = yield* onboardings.get(source);
           const now = yield* DateTime.now;
@@ -55,7 +55,7 @@ export const accountWriteLive = (accountResolution: AccountResolution, timings: 
           }
 
           // Each trigger names its own recheck, so only its redelivery arms the name again, as the same arming, which
-          // the host leaves as it is (@alchemy.run/domain src/DurableObjects.ts:1180-1192, as patched).
+          // the host leaves as it is (@alchemy.run/domain src/DurableObjects.ts:2611-2624, as patched).
           yield* onboardings.schedule(RecheckAccountWrite.make({ userId: source.id }), {
             at: DateTime.add(envelope.at, recheckAfter),
             commandId: `recheck:${envelope.seq}`,
@@ -72,7 +72,7 @@ export const accountWriteLive = (accountResolution: AccountResolution, timings: 
         },
         Effect.timeout(deadline),
         // Domain annotates the line with the delivery's domain.key, domain.seq and domain.event (@alchemy.run/domain
-        // src/Kernel.ts:1437-1470); userId is the field the other onboarding lines name the client by.
+        // src/Kernel.ts:187-191, :2450-2454); userId is the field the other onboarding lines name the client by.
         (effect, { source }) =>
           Effect.tapErrorTag(effect, "TimeoutError", () =>
             Effect.logError("Account write delivery timed out").pipe(Effect.annotateLogs({ userId: source.id })),

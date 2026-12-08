@@ -369,6 +369,9 @@ const hangOf = (url: string, key: string) =>
     Effect.map((hangs) => hangs[key]),
   );
 
+// The in-process `ack-failed` cases (`apps/backend/test/support/InProcessCloudflare.test.ts`) own queue redelivery on
+// its own; this case shows only that a hung View delivery arrives by either path (Alchemy's transit retry or Domain's
+// queue retry).
 test(
   "view outbox: a View's delivery that hangs until workerd resets its policy is " +
     "redelivered without another command",

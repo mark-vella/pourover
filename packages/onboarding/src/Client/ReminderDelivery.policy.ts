@@ -26,7 +26,7 @@ export const ReminderDeliveryLive = ReminderDelivery.toLayer(
     return Effect.fn(
       function* ({ source, event, envelope }) {
         // A queue drain runs the rows it listed earlier, after any later commit (patched @alchemy.run/domain
-        // src/DurableObjects.ts:443-448), and a delivery carries no state, so read the current one.
+        // src/DurableObjects.ts:699), and a delivery carries no state, so read the current one.
         const current = yield* onboardings.get(source);
 
         if (!isRemindable(current, event.generation)) {
@@ -37,12 +37,12 @@ export const ReminderDeliveryLive = ReminderDelivery.toLayer(
           .send({ userId: source.id, stage: event.stage, deliveryKey: deliveryKeyOf(envelope) })
           .pipe(Effect.catchTag("ReminderUndeliverable", () => Effect.void));
       },
-      // Under the outbox's 10-second backstop (patched @alchemy.run/domain src/DurableObjects.ts:470), so a
-      // first attempt that hangs has ended before the backstop redelivers it, and past the mail adapter's own
-      // 8-second deadline.
+      // Kept at 9 seconds (past the mail adapter's own 8-second deadline) so each delivery attempt stays bounded;
+      // beta.88 has no 10-second backstop and redelivers a failed attempt 2 seconds after it ends, while the claim's
+      // 2-second recovery wake starts no second run while the first holds the object's alarm.
       Effect.timeout("9 seconds"),
       // Domain annotates the line with the delivery's domain.key, domain.seq and domain.event (@alchemy.run/domain
-      // src/Kernel.ts:1437-1470); userId, stage and deliveryKey are the fields `Reminder not sent` names.
+      // src/Kernel.ts:187-191, :2450-2454); userId, stage and deliveryKey are the fields `Reminder not sent` names.
       (effect, { source, event, envelope }) =>
         Effect.tapErrorTag(effect, "TimeoutError", () =>
           Effect.logError("Reminder delivery timed out").pipe(

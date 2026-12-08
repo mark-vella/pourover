@@ -2091,14 +2091,21 @@ decisions shape the next changes:
   before the 2-minute recheck (both measured on 2026-12-08). Its view-outbox
   case holds a View's delivery until workerd resets the policy, and the row is
   taken again at least 25 seconds after the fault, with no other command
-  (measured on 2026-12-08). Its ended-pass case retired with the kick beta.88
-  removed; the in-process case "a reminder's commit in its alarm pass, …" holds
-  its promise that a busy queue keeps its rows and wake. One limit is open: a
-  delivery whose handler hangs outside `blockConcurrencyWhile` holds its
-  object's alarm until the runtime ends the handler, so nothing on that object
-  runs meanwhile, its 2-second recovery wake included (measured on local
-  workerd, 157 seconds with no claim; Cloudflare's alarm wall-time limit
-  unverified). `AccountWrite` and `CaseErasure` (50 seconds) and
+  (measured on 2026-12-08); the in-process `ack-failed` cases own queue
+  redelivery on its own, and this case shows only that a hung View delivery
+  arrives by either path (Alchemy's transit retry or Domain's queue retry). Its
+  ended-pass case retired with the kick beta.88 removed; the in-process case "a
+  reminder's commit in its alarm pass, …" holds its promise that a busy queue
+  keeps its rows and wake. One limit is open: a delivery whose handler hangs
+  outside `blockConcurrencyWhile` holds its object's alarm until the runtime
+  ends the handler, so nothing on that object runs meanwhile, its 2-second
+  recovery wake included (measured on local workerd, 157 seconds with no claim).
+  On Cloudflare, Durable Object alarm handlers have a 15-minute maximum
+  wall-time limit; when a hung handler hits it, the runtime terminates the
+  invocation and automatically retries the alarm (up to 6 retries with
+  exponential backoff from 2 seconds; Cloudflare Workers changelog 2024-02-23
+  and Durable Objects alarms docs, read through web search on 2026-12-08, not
+  measured on Cloudflare). `AccountWrite` and `CaseErasure` (50 seconds) and
   `ReminderDelivery` (9 seconds) bound their own deliveries, and the other
   policies call only Domain's objects, whose calls workerd's 30-second reset
   bounds (inferred). A per-row deadline in the patched queue, below the
@@ -2705,7 +2712,7 @@ decisions shape the next changes:
   key and the failure's tag, never the address. `ReminderDelivery` first reads
   the current state, as `AccountWrite` does, and sends nothing for a reminder
   that is no longer due, such as one a drain listed before an erase deleted its
-  row. The mail attempt has an 8-second deadline (`ReminderMail.ts:86`), within
+  row. The mail attempt has an 8-second deadline (`ReminderMail.ts:87`), within
   which `MailerCloudflare` bounds the send itself at 5 seconds, and the policy
   bounds the whole delivery, the state read included, at 9 seconds
   (`ReminderDelivery.policy.ts:40-43`). The 9 and 8 seconds were set under
@@ -2714,11 +2721,10 @@ decisions shape the next changes:
   seconds after the attempt ends, and the claim's 2-second recovery wake starts
   no second run while the first holds the object's alarm (measured on the
   in-process host; inferred for workerd). The bounds were kept on 2026-12-08
-  because each still bounds one attempt and nothing they guard breaks (traced);
-  their comments in the code still name the backstop. The state read and
-  `GetContact` have no bound of their own, so a delivery that does not finish
-  ends at the first of the three bounds to fire, and that bound decides the
-  lines: the send's 5 seconds logs `Mail send timed out` and then
+  because each still bounds one attempt and nothing they guard breaks (traced).
+  The state read and `GetContact` have no bound of their own, so a delivery that
+  does not finish ends at the first of the three bounds to fire, and that bound
+  decides the lines: the send's 5 seconds logs `Mail send timed out` and then
   `Reminder not sent` with `error=MailUnavailable`, the attempt's 8 seconds logs
   only `Reminder not sent` with `error=TimeoutError`, and the delivery's 9
   seconds logs `Reminder delivery timed out` at ERROR with `userId`, `stage` and
@@ -3901,7 +3907,7 @@ or report a test result.
     deployed suite may poll and retry on real time, because Alchemy's alarm
     scheduler, the browser and Cloudflare's edge run in another process, which a
     `TestClock` does not drive (inferred); "Test cleanup and isolation" keeps
-    those waits. Only ten files under `apps/infra/test` may call `Effect.sleep`
+    those waits. Only nine files under `apps/infra/test` may call `Effect.sleep`
     or `Effect.delay`, each for the wait named beside it:
     - `apps/infra/test/auth.test.ts`: KV's one write a second to one key;
     - `apps/infra/test/auth-hyperdrive-rotation.test.ts`: a 2-second poll for
@@ -3919,8 +3925,6 @@ or report a test result.
       BackofficeGateway;
     - `apps/infra/test/local/backoffice/keys/worker.ts`: stalled and slow key
       fetches, whose pending timer keeps workerd's request open;
-    - `apps/infra/test/local/queue-faults/worker.ts`: listed, but it sleeps no
-      more since its ended-pass case retired with the kick beta.88 removed;
     - `apps/infra/test/local/redelivery/worker.ts`: account writes held for a
       scripted time, so the real alarm retries and lease meet them.
 
@@ -3954,7 +3958,7 @@ or report a test result.
     under a `test/` folder, every file under `src/testing/` and any
     `src/vitestSetup.ts`, which no web app has today, with a message that names
     the in-process host, and `apps/infra/.oxlintrc.json` turns it off only for
-    the ten files above, by name.
+    the nine files above, by name.
     `tools/oxlint/test/pourover/effect-services-lint.test.ts` refuses a sleep in
     an unlisted local workerd test or fixture, an unlisted browser fixture and a
     test directly under `apps/infra/test`, and passes it in two listed files. So
