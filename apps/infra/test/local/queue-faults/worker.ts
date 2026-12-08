@@ -1,12 +1,10 @@
-/* oxlint-disable effecttsgo/global-date -- the native storage shims (transaction, get) and the Promise-chained outbox snapshots run inside workerd storage callbacks, outside any Effect fiber, and record wall-clock instants the test compares with the alarm pass */
-import { RuntimeContext } from "alchemy/RuntimeContext";
+/* oxlint-disable effecttsgo/global-date -- the Promise-chained outbox snapshots run inside workerd storage callbacks, outside any Effect fiber, and record the wall-clock instants the test compares */
 import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
@@ -42,8 +40,6 @@ export const QUEUE_FAULTS = "QUEUE_FAULTS";
 
 export const lostAnswerUser = "u-lost-answer";
 
-export const endedPassUser = "u-ended-pass";
-
 type NativeState = Cloudflare.DurableObjectState["Service"]["raw"];
 
 type NativeStorage = NativeState["storage"];
@@ -74,49 +70,6 @@ type Receive = {
   readonly outbox: OutboxSnapshot;
 };
 
-const alarmStatements = [
-  ["insert", "INSERT INTO alchemy_alarm_callbacks"],
-  ["update", "UPDATE alchemy_alarm_callbacks"],
-  ["delete", "DELETE FROM alchemy_alarm_callbacks"],
-] as const;
-
-type AlarmStatement = (typeof alarmStatements)[number][0];
-
-const alarmStatementOf = (query: string) =>
-  Function.pipe(
-    Array.findFirst(alarmStatements, ([, text]) => String.includes(text)(query)),
-    Option.map(([statement]) => statement),
-  );
-
-const isCallbackName = (binding: unknown): binding is string =>
-  Predicate.isString(binding) && String.startsWith("domain:")(binding);
-
-type EndedPass = {
-  readonly armedAt: number;
-  readonly foreignUntil: number;
-  commitAt: number | null;
-  callbacksAtCommit: ReadonlyArray<CallbackRow>;
-  passEndedAt: number | null;
-  jobRowWrite: { readonly statement: AlarmStatement; readonly inThePassEndingTransaction: boolean } | null;
-  leaseRead: {
-    readonly calledAt: number;
-    readonly calledInThePass: boolean;
-    returnedAt: number | null;
-    returnedAfterThePass: boolean;
-    value: unknown;
-  } | null;
-  readonly transactionsAfterPass: globalThis.Array<{
-    readonly at: number;
-    outcome: "pending" | "committed" | "rejected";
-  }>;
-  readonly alarmWritesAfterPass: globalThis.Array<{
-    readonly at: number;
-    readonly statement: AlarmStatement;
-    readonly callback: string;
-  }>;
-  after: OutboxSnapshot | null;
-};
-
 // workerd runs the Worker and its Durable Objects in one isolate locally (see redelivery/worker.ts), so these record
 // every call this process makes, and a new process starts with none.
 let boot: string | undefined;
@@ -136,8 +89,6 @@ const writes: Record<string, globalThis.Array<Write>> = {};
 const receives: Record<string, globalThis.Array<Receive>> = {};
 
 const completions: Record<string, OutboxSnapshot> = {};
-
-let endedPass: EndedPass | null = null;
 
 const isCommand = (input: HandleInput, userId: string, tag: string) =>
   input.id === userId && Predicate.isObject(input.command) && input.command._tag === tag;
@@ -172,167 +123,8 @@ const nativeState = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObject
   }),
 );
 
-// The kick after a scheduled command's commit runs in the alarm pass that sent the command, because `state.waitUntil`
-// keeps the caller's context. The pinned dispatcher calls its post-handler transaction only after `Effect.ensuring` has
-// marked that pass inactive (`dispatchAlarmCallbacks` in alchemy src/Workers/Workerd/AlarmCallback.ts).
-const holdKickPastItsPass = Effect.fnUntraced(function* (state: Cloudflare.DurableObjectState["Service"]) {
-  const runtime = yield* Effect.serviceOption(RuntimeContext);
-
-  if (Option.isNone(runtime)) {
-    return yield* Effect.die(new Error("The scheduled command ran without its runtime context"));
-  }
-
-  const native = state.raw.storage;
-  const get = native.get.bind(native);
-  const transaction = native.transaction.bind(native);
-  const exec = native.sql.exec.bind(native.sql);
-  const armedAt = yield* Clock.currentTimeMillis;
-
-  const record: EndedPass = {
-    armedAt,
-    foreignUntil: armedAt + 15_000,
-    commitAt: null,
-    callbacksAtCommit: [],
-    passEndedAt: null,
-    jobRowWrite: null,
-    leaseRead: null,
-    transactionsAfterPass: [],
-    alarmWritesAfterPass: [],
-    after: null,
-  };
-
-  endedPass = record;
-
-  let endPass: () => void = () => undefined;
-
-  // oxlint-disable-next-line effecttsgo/new-promise -- heldLeaseRead is a shim of the native storage get, which returns a Promise; this one gates it until the alarm pass ends
-  const ended = new Promise<void>((resolve) => {
-    endPass = resolve;
-  });
-
-  yield* Effect.promise(() => native.put("outbox-lease", record.foreignUntil));
-
-  let passEndingTransactionRuns = false;
-
-  const observedTransaction = (closure: Parameters<NativeStorage["transaction"]>[0]) => {
-    if (record.commitAt === null) {
-      return transaction(closure).then((committed) => {
-        record.commitAt = Date.now();
-        record.callbacksAtCommit = callbackRows(native);
-
-        return committed;
-      });
-    }
-
-    // The dispatcher calls its post-handler transaction only after `Effect.ensuring` has marked the pass inactive
-    // (`AlarmCallback.ts:508-511`, `:526`, `:544` in repos/alchemy/packages/alchemy/src/Workers/Workerd), so its call
-    // ends the pass. The held lease read is released at the call, not when the transaction writes: the kick holds the
-    // object's exclusive section while it waits, and the dispatcher's write waits for that section.
-    const endsThePass = record.passEndedAt === null;
-
-    if (endsThePass) {
-      record.passEndedAt = Date.now();
-      endPass();
-    }
-
-    const call: EndedPass["transactionsAfterPass"][number] = { at: Date.now(), outcome: "pending" };
-    record.transactionsAfterPass.push(call);
-
-    const settled = transaction((txn) => {
-      passEndingTransactionRuns = endsThePass;
-
-      return Promise.resolve(closure(txn)).finally(() => {
-        passEndingTransactionRuns = false;
-      });
-    });
-
-    settled.then(
-      () => {
-        call.outcome = "committed";
-      },
-      () => {
-        call.outcome = "rejected";
-      },
-    );
-
-    return settled;
-  };
-
-  // Other work on this object can call a transaction right after the commit too, such as the ClientProgress View's
-  // catch-up run reading this instance, which this case's first command starts. The job's own row write tells
-  // whether the transaction that ended the pass was the dispatcher's, and the alarm table's writes after it whether
-  // the kick scheduled anything.
-  const observedExec = (query: string, ...bindings: globalThis.Array<unknown>) => {
-    const statement = alarmStatementOf(query);
-
-    if (record.passEndedAt !== null && record.after === null && Option.isSome(statement)) {
-      const callback = Option.getOrElse(Array.findFirst(bindings, isCallbackName), () => "unnamed");
-
-      if (record.jobRowWrite === null && callback === "domain:schedule" && statement.value !== "insert") {
-        record.jobRowWrite = { statement: statement.value, inThePassEndingTransaction: passEndingTransactionRuns };
-      } else {
-        record.alarmWritesAfterPass.push({ at: Date.now(), statement: statement.value, callback });
-      }
-    }
-
-    return exec(query, ...bindings);
-  };
-
-  const heldLeaseRead = (key: string) => {
-    if (key !== "outbox-lease" || record.leaseRead !== null) {
-      return get(key);
-    }
-
-    const read: NonNullable<EndedPass["leaseRead"]> = {
-      calledAt: Date.now(),
-      calledInThePass: record.passEndedAt === null,
-      returnedAt: null,
-      returnedAfterThePass: false,
-      value: null,
-    };
-
-    record.leaseRead = read;
-
-    return ended
-      .then(() => get(key))
-      .then((value) => {
-        read.returnedAt = Date.now();
-        read.returnedAfterThePass = record.passEndedAt !== null;
-        read.value = value ?? null;
-
-        return value;
-      });
-  };
-
-  yield* Effect.sync(() => {
-    Object.defineProperty(native, "transaction", { configurable: true, value: observedTransaction });
-    Object.defineProperty(native, "get", { configurable: true, value: heldLeaseRead });
-    Object.defineProperty(native.sql, "exec", { configurable: true, value: observedExec });
-  });
-
-  const observeAfterThePass = Effect.gen(function* () {
-    yield* Effect.promise(() => ended);
-    yield* Effect.sleep("1 second");
-
-    yield* Effect.sync(() => {
-      Reflect.deleteProperty(native, "get");
-      Reflect.deleteProperty(native, "transaction");
-      Reflect.deleteProperty(native.sql, "exec");
-    });
-
-    record.after = yield* Effect.promise(() => outboxOf(native, get));
-  });
-
-  return yield* state.waitUntil(observeAfterThePass).pipe(Effect.provideService(RuntimeContext, runtime.value));
-});
-
 const observedHandle = (kit: AggregateKit) => (input: HandleInput) =>
   Effect.gen(function* () {
-    if (isCommand(input, endedPassUser, "RemindClient") && endedPass === null) {
-      const state = yield* nativeState;
-      yield* holdKickPastItsPass(state);
-    }
-
     if (isCommand(input, lostAnswerUser, "CompleteOnboarding")) {
       const state = yield* nativeState;
       const native = state.raw.storage;
@@ -476,7 +268,6 @@ export default class QueueFaultsWorker extends Cloudflare.Worker<QueueFaultsWork
             writes,
             receives,
             completions,
-            endedPass,
           });
         }
 

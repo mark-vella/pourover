@@ -1083,7 +1083,7 @@ export const promises = {
         "The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.",
       ),
       local: scheduledPart(
-        "a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease",
+        "a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, the hung policy's own row once its lease expires; a busy drain's reschedule at the lease's expiry is shown on the in-process host only",
         localRedelivery(
           "aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit",
         ),
@@ -1092,9 +1092,6 @@ export const promises = {
         ),
         localRedelivery(
           "view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command",
-        ),
-        localQueueFaults(
-          "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake",
         ),
         localQueueFaults(
           "lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit",

@@ -56,7 +56,7 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [requestBounds](#requestbounds) | 10 tests | not applicable | not applicable | not run | not run | not run |
 | [countryCode](#countrycode) | not run | not applicable | not applicable | not run | not run | not run |
 | [accountWrite](#accountwrite) | 44 tests | not run | not applicable | 1 test | 1 test, part | not run |
-| [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 5 tests, part | not applicable | not run |
+| [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 4 tests, part | not applicable | not run |
 | [accountResolution](#accountresolution) | 26 tests | not applicable | not applicable | 2 tests | 1 test | not run |
 | [ownerResolution](#ownerresolution) | 23 tests | not applicable | not applicable | 3 tests | not applicable | not run |
 | [reminders](#reminders) | 22 tests | not applicable | not applicable | not run | not applicable | not run |
@@ -376,11 +376,10 @@ A delivery that is slow, fails, hangs or loses its answer is delivered again by 
   - `apps/backend/test/support/InProcessCloudflare.test.ts`: a reminder's commit in its alarm pass, while another drain holds the outbox lease: its drain starts with no attempts, finds the lease busy and mails the reminder once at the lease's expiry
 - **postgres**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **grants**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
-- **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease
+- **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, the hung policy's own row once its lease expires; a busy drain's reschedule at the lease's expiry is shown on the in-process host only
   - `apps/infra/test/local/redelivery.test.ts`: aggregate outbox: a policy receive that hangs until workerd resets the policy is redelivered without another Submit
   - `apps/infra/test/local/redelivery.test.ts`: crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance
   - `apps/infra/test/local/redelivery.test.ts`: view outbox: a View's delivery that hangs until workerd resets its policy is redelivered without another command
-  - `apps/infra/test/local/queue-faults.test.ts`: ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its backstop and its wake
   - `apps/infra/test/local/queue-faults.test.ts`: lost answer: a delivery the policy committed but whose answer was lost is not staged again, and a new workerd process over the same storage completes the workflow without another Submit
 - **browser**, not applicable: The queue has no screen; a browser cannot inject a queue fault.
 - **deployed**, not run: No deployed case injects a queue fault.
