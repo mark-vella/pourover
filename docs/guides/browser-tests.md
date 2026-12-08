@@ -44,7 +44,7 @@ that `NO_DESTROY` keeps loses its state with it, and Alchemy does not read
 (`repos/alchemy/packages/alchemy/src/Util/ConfigProvider.ts:134-136`). The first
 hook builds its runtime before the move, and that runtime makes the `.alchemy`
 folder in the working directory
-(`repos/alchemy/packages/alchemy/src/AlchemyContext.ts:43-44`), so each run
+(`repos/alchemy/packages/alchemy/src/AlchemyContext.ts:48-49`), so each run
 leaves an empty `apps/infra/.alchemy`.
 
 Ctrl+C stops the run at once and runs no clean-up (measured on 2026-12-02). Its
@@ -87,9 +87,9 @@ Playwright's `webServer` does not fit. It waits on a `url` or `port` known
 before the server starts (`TestConfigWebServer` in
 `playwright/types/test.d.ts`). The app's local URL is only known after the
 deploy: the Vite dev server takes port 0
-(`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:505`), and each Worker's
+(`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:449`), and each Worker's
 dev port starts at 1337 and moves to the next free one
-(`@alchemy.run/cloudflare/src/Workers/Worker.ts:1067-1078`; the runs log
+(`@alchemy.run/cloudflare/src/Workers/Worker.ts:1092-1103`; the runs log
 `Port 1337 is in use … serving on 1338`). `WwwApp` declares no dev port, and the
 suite should not add one to the production Website.
 
@@ -106,7 +106,7 @@ signed out when `/api/me` is unavailable.
 
 The stack also serves the app's client build, built as a deploy builds it, with
 `NODE_ENV=production`
-(`@alchemy.run/cloudflare/src/Workers/ViteChild.ts:237-243`), through the
+(`@alchemy.run/cloudflare/src/Workers/ViteChild.ts:248-254`), through the
 Website's own Worker and asset settings (`builtWebsite` in
 `apps/infra/test/local/www-app/builtWebsite.ts`, which runs `vite build` into
 `apps/infra/dist/`). Local workerd's asset layer applies that build's `_headers`
@@ -171,12 +171,12 @@ abandoned notice, because abandoning needs the opt-in maintenance entry, which
 this stack does not compose, so the Scene tests in
 `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts` cover it.
 
-`holdOnboarding(page, { after })` (`fixtures.ts:176-228`) holds the live read.
+`holdOnboarding(page, { after })` (`fixtures.ts:182-234`) holds the live read.
 It routes the WebSocket through Playwright, connects it to the real gateway and
 keeps frames the server sends until `release()`. Without `after`, it holds from
 the first frame, so Loading stays on screen until the case lets the first
 progress through. With `after`, it passes frames through until one matches, then
-holds every later frame. `openExpiredCase` (`fixtures.ts:243-254`) holds after
+holds every later frame. `openExpiredCase` (`fixtures.ts:249-260`) holds after
 the first frame that carries `"_tag":"Expired"`, so the expired notice stays on
 screen while the Worker erases the case, and `release()` then lets the erased
 workflow's frames through. It waits up to `CASE_EXPIRY_TIMEOUT`, 60 seconds, for

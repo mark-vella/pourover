@@ -71,8 +71,8 @@ own user id, a colon and a UUID v4
 (`packages/onboarding/src/ClientCommandId.ts:14-17`), which the `Session`
 middleware checks. Without one, Domain takes the next id of the run that sends
 it, such as a policy run's `<source>:<seq>:<policy>:<n>`, or mints a UUID
-(`@alchemy.run/domain/src/Aggregate.ts:680-693`,
-`@alchemy.run/domain/src/Kernel.ts:1447-1450`). A scheduled job's name is not
+(`@alchemy.run/domain/src/Aggregate.ts:915-928`,
+`@alchemy.run/domain/src/Kernel.ts:2461-2464`). A scheduled job's name is not
 its command id (see arming).
 
 ### event
@@ -85,16 +85,16 @@ decodes each stored event by its tag with the running code's schema
 (`AGENTS.md`, "Contract evolution", "Domain events are append-only"). Stored
 events of one client are deleted: an erase removes them through a seq. A
 component's events, such as the onboarding page's `DeletedAccount`
-(`apps/www-app/src/pages/onboarding/message.ts:33`), are a different thing: what
+(`apps/www-app/src/pages/onboarding/message.ts:32`), are a different thing: what
 a child tells its parent.
 
 ### seq
 
 An event's number in its aggregate instance's history, counted from 1
-(`@alchemy.run/domain/src/Aggregate.ts:50-51`). A commit numbers its events from
-the instance's version plus one (`@alchemy.run/domain/src/Kernel.ts:985`).
+(`@alchemy.run/domain/src/Aggregate.ts:62-63`). A commit numbers its events from
+the instance's version plus one (`@alchemy.run/domain/src/Kernel.ts:1256`).
 Domain calls that history the instance's stream, named `<Aggregate>/<id>`, such
-as `ClientOnboarding/<userId>` (`@alchemy.run/domain/src/Aggregate.ts:48-49`);
+as `ClientOnboarding/<userId>` (`@alchemy.run/domain/src/Aggregate.ts:60-61`);
 that is not the Stream a model can also hold.
 
 ### version
@@ -125,7 +125,7 @@ that is not the Stream a model can also hold.
 
 A service outside the model that a policy calls, declared in the model's own
 words with its arguments and results, such as `AccountStatus`
-(`packages/onboarding/src/AccountStatus.external.ts:35`). The package declares
+(`packages/onboarding/src/AccountStatus.external.ts:41`). The package declares
 it; `apps/backend` implements it, here in
 `apps/backend/src/onboarding/AccountStatus.ts`.
 
@@ -176,7 +176,7 @@ keeps it, and `reapply` sets it to the aggregate's version (`AGENTS.md`,
 
 One event on its way to one View or policy: a row in a queue. Deliveries come at
 least once, and the reader drops a repeat by its source stream and seq
-(`@alchemy.run/domain/src/Platform.ts:62-68`).
+(`@alchemy.run/domain/src/Platform.ts:70-76`).
 
 ### outbox
 
@@ -188,7 +188,7 @@ the events that cause them (`:989`), so a commit stores both or neither.
 ### inbox
 
 A policy's queue of deliveries
-(`@alchemy.run/domain/src/DurableObjects.ts:1563`). It drops a delivery it has
+(`@alchemy.run/domain/src/DurableObjects.ts:3349`). It drops a delivery it has
 already accepted, by a `seen:<source>:<seq>` marker (`:1572-1573`). That does
 not stop a repeat: a delivery whose work ran and then failed before its row was
 deleted runs again.
@@ -205,7 +205,7 @@ the lease, a timer's drain tries again when the lease ends and a kick gives up
 ### lease
 
 A queue's 60-second hold, which lets only one drain run at a time
-(`@alchemy.run/domain/src/DurableObjects.ts:333`). Another drain may take over
+(`@alchemy.run/domain/src/DurableObjects.ts:531`). Another drain may take over
 once it expires. The patched drain checks it still holds the lease before each
 row and before it deletes one (`:444-447`), but that check cannot stop a row
 already started, so a row can run twice.
@@ -231,7 +231,7 @@ a retry schedule, not a delivery deadline
 One call that schedules a command on an aggregate instance under a name, such as
 `remind:1w:3` (`@alchemy.run/domain/src/DurableObjects.ts:1173-1192`). A new
 arming replaces the job under that name, pending or already run. The same arming
-again, with the same command id, changes nothing (`:1181-1183`). Pourover gives
+again, with the same command id, changes nothing (`:2611-2613`). Pourover gives
 each name one triggering event, so a redelivered policy repeats the same arming;
 `reapply` is the one other caller, and arms under a fresh id (`AGENTS.md`,
 "Durable onboarding workflows", "Expire an abandoned workflow").
@@ -239,9 +239,9 @@ each name one triggering event, so a redelivered policy repeats the same arming;
 ### backfill
 
 How a view or projection added after its sources recorded events, or rebuilt,
-receives their history (`@alchemy.run/domain/src/Backfill.ts:13-15`). A deploy
+receives their history (`@alchemy.run/domain/src/Backfill.ts:10-12`). A deploy
 starts it through the Cloudflare Workflow `<Model>.DomainBackfill`
-(`@alchemy.run/domain/src/Cloudflare/index.ts:313-318`). It finds the sources in
+(`@alchemy.run/domain/src/Cloudflare/index.ts:479-484`). It finds the sources in
 the model's directory, the `<Model>.DomainDirectory` objects. An instance's row
 there is its **listing**, which the patched host writes after the instance's
 first accepted command (`@alchemy.run/domain/src/DurableObjects.ts:1001-1019`).
@@ -292,7 +292,7 @@ permissions and deploy no Worker
 Cloudflare's Workers runtime. "Local workerd" means a Worker run on this machine
 by Alchemy's dev mode, as `test:local` does. It does not implement
 jurisdictions: there every name addresses the unrestricted namespace
-(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:89-91`), so a local run
+(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:91-93`), so a local run
 cannot show where an object lives.
 
 ### gateway
@@ -349,7 +349,7 @@ exception to that rule ("Effect endpoint composition").
 A Cloudflare Durable Object setting that creates and stores an object only
 inside one region. The same name in the `eu` jurisdiction addresses a different
 object than in the unrestricted namespace
-(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:84-87`), and an object
+(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:86-89`), and an object
 never moves, so adding it later orphans every existing object (`AGENTS.md`,
 "Durable onboarding workflows", "Address every hand-written Durable Object
 namespace"). Both deployable Onboarding entries put Domain's objects in `eu`
@@ -364,7 +364,7 @@ Local workerd ignores it, and most local fixtures leave it out.
    usual meaning.
 2. **Cloudflare Workflow.** A durable Cloudflare job. The only one the app
    deploys is Domain's `Onboarding.DomainBackfill`, which a deploy runs for a
-   backfill (`@alchemy.run/domain/src/Cloudflare/index.ts:313-318`).
+   backfill (`@alchemy.run/domain/src/Cloudflare/index.ts:479-484`).
 3. **GitHub Actions workflow.** A file under `.github/workflows/`, such as
    `ci.yml`.
 
@@ -380,7 +380,7 @@ after it, as `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
 
 An Effect UI unit of a web app with its own Model, Messages, events, `update`
 and `view`, declared with `Html.component`, such as the onboarding page
-(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:24-55`). A parent writes a
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:23-54`). A parent writes a
 child into its view; a child it binds in `children` on its definition keeps its
 Model, Commands and Subscriptions while it is not shown
 (`repos/effect/ai-docs/src/90_ui/02_composition/50_bound-children.ts:16-27`).
@@ -446,8 +446,8 @@ run on neither
 
 The seq of the event that began the client's latest stretch of activity:
 `OnboardingStarted`, `ProfileSaved`, `TermsAccepted` or `OnboardingResumed`
-(`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:464`, `:476-479`,
-`:491`, `:694`). `NeedsProfile`, `NeedsTerms` and `ReadyToSubmit` hold one, and
+(`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:465`, `:477-480`,
+`:492`, `:695`). `NeedsProfile`, `NeedsTerms` and `ReadyToSubmit` hold one, and
 so does a `Churned` state's `resume`. Reminder and churn timers name the
 generation that armed them, and one for an older generation records nothing. A
 state stored before generations reads as 0
@@ -486,7 +486,7 @@ the next one, and a result for an earlier attempt records nothing.
    resolved also loses its profile, the display name and country the client
    saved, and the workflow returns to `NotStarted`; a case resolved by a retry
    that completed keeps the profile as account data
-   (`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:647-669`). A
+   (`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:648-670`). A
    case opens only when the Onboarding Worker's `ACCOUNT_RESOLUTION` is
    `record`, and neither `prod` nor `dev` sets that today
    (`apps/infra/src/StageSettings.ts:26-27`).
@@ -500,7 +500,7 @@ instance's events, receipts and undelivered outbox rows through a seq, cancels
 scheduled jobs, and keeps the state and version. A case's erase cancels the
 case's three timers, or every job when the case is unresolved and the instance
 is `Expired`; a deletion's cancels every job when the instance is `Deleted`; a
-churn expiry's cancels none (`apps/backend/src/onboarding/CaseStore.ts:62-80`).
+churn expiry's cancels none (`apps/backend/src/onboarding/CaseStore.ts:63-81`).
 Pourover then purges the same client's rows from the other policies' inboxes and
 erases the View's input rows
 ([Domain patch, section 5](guides/domain-jurisdiction-patch.md#5-erasure-registration-read-validation-and-adapter-hunks);
@@ -522,7 +522,7 @@ it.
 
 The owner's repair after a point-in-time restore of a client's aggregate,
 `pnpm client-maintenance reapply`
-(`apps/backend/src/onboarding/CaseStore.ts:550`). It reads the erasure ledger,
+(`apps/backend/src/onboarding/CaseStore.ts:554`). It reads the erasure ledger,
 raises the version to the highest seq a policy, the View or a ledger row has
 seen, and repeats each erase and deletion whose ledger row remains
 ([client maintenance, section 7](guides/client-maintenance.md#7-reapply-after-a-restore)).
@@ -563,7 +563,7 @@ with its data (the last two inferred from source)
    refuses unless the sender provides the authority it names, such as
    `AccountResolutionGate` on `RequireAccountResolution`, which also needs that
    authority to be `record`
-   (`packages/onboarding/src/Client/RequireAccountResolution.command.ts:29`).
+   (`packages/onboarding/src/Client/RequireAccountResolution.command.ts:28`).
 3. **A deploy gate.** A check that must pass before a stage deploys something,
    such as the placement gate
    ([Domain patch, section 7](guides/domain-jurisdiction-patch.md#7-before-a-stage-runs-the-eu-entries)).

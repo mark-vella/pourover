@@ -106,7 +106,7 @@ pnpm client-maintenance send --deployment deployment.json \
   `ResolutionRequired`, `Abandoned` or `Completed` outcome that holds an account
   case adds its clock: `opened at:`, `review at:` and `expires at:`, the case's
   first permanent failure plus 7 and 30 days (`inspectLines` in
-  `tools/client-maintenance/src/ClientMaintenance.ts:1015-1040`). An `Expired`
+  `tools/client-maintenance/src/ClientMaintenance.ts:1042-1067`). An `Expired`
   outcome prints `case opened at:` and `expired at:` instead. Its data is being
   erased, and nothing can be retried (`docs/guides/account-case-retention.md`).
   Once the erase is confirmed, the target inspects as `NotStarted`. A `Deleted`
@@ -269,7 +269,7 @@ depends on their rows and `seen` markers outliving the restore.
 - A policy object restored to before a seq loses the `seen` markers through it,
   and its restored inbox rows run again (traced, not tested). `seenThrough`
   reads every policy's markers and the `ClientProgress` View's checkpoint and
-  takes the highest (`@alchemy.run/domain/src/DurableObjects.ts:3092-3128`, as
+  takes the highest (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`, as
   patched). The View applies every event, and its row drains before every
   policy's, so a restored policy alone does not lower how far `reapply` advances
   (inferred from source).
@@ -295,7 +295,7 @@ not expired (sections 1 and 3). It is a separate opt-in from
   workflow restored before its expiry with no alarm whose client acted before
   reapply"). Only `reapply`'s advance moves the version past every seq those
   policies and the View saw, because `seenThrough` reads all of them
-  (`@alchemy.run/domain/src/DurableObjects.ts:3092-3128`, as patched). It runs
+  (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`, as patched). It runs
   for a client with no ledger rows too
   (`apps/backend/src/onboarding/CaseStore.ts:539-540`).
 - **Erased data, on a stage that has erased a case, deleted an account or
@@ -305,7 +305,7 @@ not expired (sections 1 and 3). It is a separate opt-in from
   ask for one (section 10). `record` gates only the commands that open or settle
   a case. A case it opened still expires and is erased after `record` is rolled
   back, because `ExpireAccountCase` has no gate
-  (`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:430-436`) and
+  (`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:431-437`) and
   `CaseErasure` checks no authority
   (`packages/onboarding/src/Client/CaseErasure.policy.ts:50-83`). So rolling
   `record` back does not end this reason.
@@ -332,7 +332,7 @@ pnpm client-maintenance reapply --deployment deployment.json \
 
 It takes the same deployment, target and credential files as inspect
 (`reapplyCommand` in
-`tools/client-maintenance/src/ClientMaintenance.ts:1112-1129`) and posts the
+`tools/client-maintenance/src/ClientMaintenance.ts:1139-1156`) and posts the
 target to `/maintenance/client-account-resolution/reapply`
 (`CLIENT_MAINTENANCE_REAPPLY_PATH`,
 `packages/onboarding/src/ClientMaintenanceReapply.ts:8`). The ingress forwards
@@ -362,7 +362,7 @@ ledger object (`getByName(userId)` in
    logs `Account case version advanced` with `before` and `after`. It then
    resets the View's key to the aggregate's current state and version
    (`seedView`), so the next event reaches the View and an open watch shows the
-   restored state (`advance`, `CaseStore.ts:252-273`). Without the seed the View
+   restored state (`advance`, `CaseStore.ts:254-275`). Without the seed the View
    drops the next event and a re-expiry stalls the client's queue (measured on
    local workerd with the seed removed). It logs `Progress view seeded` with the
    view and the key's checkpoint `before` and `after`. For an id that never had
@@ -374,7 +374,7 @@ ledger object (`getByName(userId)` in
    `CaseErasure` dies on the deletion's delivery rather than acknowledge it, so
    the roll forward erases it (`docs/guides/account-case-retention.md` section
    11); this step is a guard. A deletion covers every other row, so steps 4 to 7
-   do not run (`reapplyDeletion`, `CaseStore.ts:499-516`):
+   do not run (`reapplyDeletion`, `CaseStore.ts:503-520`):
    - It records every row again, the stranded one included, so each 37-day
      window starts again (`ledgerEntries.ts:69-96`).
    - On a `Deleted` workflow it erases each row again, cancelling every job, as
@@ -388,7 +388,7 @@ ledger object (`getByName(userId)` in
      the auth user, as for any deletion. Every row answers that one deletion
      (`ReDeleted`, `deleteAgain`, `CaseStore.ts:470-486`).
    - It then calls `DeleteAuthUser` once for the client
-     (`CaseStore.ts:488-497`). A user already gone answers success. Each
+     (`CaseStore.ts:492-501`). A user already gone answers success. Each
      `Deletion` row carries the answer: `deleted`, or `not-deletable` for an
      account that is not a client's, which also logs `Account not deletable` at
      ERROR. A failed or refused call fails the whole run (below, "Exits").
@@ -438,7 +438,7 @@ ledger object (`getByName(userId)` in
    two `BehindUnhandled` lines. That is one expiry, not two.
 
 It logs `Account case erase reapplied` with the user id, the seq, the kind and
-the result for each row (`logReapplied`, `CaseStore.ts:205-213`), then answers.
+the result for each row (`logReapplied`, `CaseStore.ts:207-215`), then answers.
 
 ### The answer
 
@@ -446,7 +446,7 @@ The CLI prints `stage:`, the version line (`advanced from <before> to <after>`
 or `<n>, not advanced`), `entries: <n>`, one line per row, oldest first, as
 `through <seq> (<kind>, recorded at <time>): …`, where `<kind>` is a case row's
 mode, `deletion` or `workflow expiry`, and the `confirmed:` line when there is
-one (`reappliedLines`, `ClientMaintenance.ts:953-1002`). A `deletion` line ends
+one (`reappliedLines`, `ClientMaintenance.ts:980-1029`). A `deletion` line ends
 with the auth Worker's answer when there is one. Each row's result is one of
 these (`ReapplyResult`,
 `packages/onboarding/src/ClientMaintenanceReapply.ts:13-42`):
@@ -490,7 +490,7 @@ have run, and each is logged as `Account case erase reapplied` before the
 failure; running it again erases nothing more and asks the auth Worker again. So
 does a stage built before `reapply` existed: its ingress answers 404 for the
 path, and the CLI reports that as `transport` too (`unansweredReapply`,
-`ClientMaintenance.ts:527-533`). Running it again there will not help; check the
+`ClientMaintenance.ts:539-545`). Running it again there will not help; check the
 stage's release first.
 
 **Running it again is safe.** The advance never lowers the version. An erase

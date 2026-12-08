@@ -66,7 +66,7 @@ namespace bindings and exports on their host Worker. Ten come from Domain when
 model's aggregate, one for each of its six policies, two for its View
 (`packages/onboarding/src/Onboarding.model.ts`) and its backfill directory.
 Domain names each after the model, `Onboarding.<Class>`, one class per block
-(`named` in `repos/alchemy/packages/domain/src/Cloudflare/index.ts:258-259`),
+(`named` in `repos/alchemy/packages/domain/src/Cloudflare/index.ts:338-339`),
 and a Worker's first beta.85 deploy renames the classes an earlier release
 created (`docs/guides/account-case-retention.md` section 11). The eleventh,
 `CaseErasureLedger`, comes from `CaseErasureLedger.layer`
@@ -185,8 +185,8 @@ takes them apart, as in `client.SaveProfile(userId, { profile }, { commandId })`
   preference survives an erased case's restart at `NotStarted`. It records
   nothing in `Completed` or `Deleted` and does not resume a churned workflow
   (`StopReminders` and `RemindersStopped` in
-  `packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:352-356`,
-  `:623-634`).
+  `packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:353-357`,
+  `:624-635`).
 - **DeleteAccount** `{ target }`. Only the client themself may send it; anyone
   else gets `OnboardingForbidden`. From any state but `Deleted` it records
   `AccountDeletionRequested` and moves the workflow to `Deleted`, which holds no
@@ -255,7 +255,7 @@ The clock counts from the last activity. `OnboardingStarted`, `ProfileSaved`,
 `ReadyToSubmit`, and its generation is the command's. Every other timer records
 nothing when it fires. Pourover cancels no timer, so that is what stops
 reminders. The aggregate client can cancel a pending job by its name
-(`unschedule`, `@alchemy.run/domain/src/Aggregate.ts:328-338`), but no Pourover
+(`unschedule`, `@alchemy.run/domain/src/Aggregate.ts:463-473`), but no Pourover
 policy calls it: a newer activity makes the older timers stale, and `Finishing`,
 `Completed` and `Churned` match no generation. A step that records nothing, such
 as saving an equal profile, starts no generation and leaves the clock running.
@@ -263,7 +263,7 @@ as saving an equal profile, starts no generation and leaves the clock running.
 Since beta.86 the command id is only the job's name. Each arming commits under
 its own command id, which a policy run derives from its delivery,
 `<source>:<seq>:<policy>:<n>`
-(`repos/alchemy/packages/domain/src/Kernel.ts:1446-1450`). Scheduling under a
+(`repos/alchemy/packages/domain/src/Kernel.ts:2460-2464`). Scheduling under a
 name replaces the earlier job, pending or already run
 (`@alchemy.run/domain/src/Aggregate.ts:313-327`), and the same arming again
 changes nothing (`@alchemy.run/domain/src/DurableObjects.ts:1180-1192`, as
@@ -294,7 +294,7 @@ deploying shell (`alchemy/src/Platform.ts:574-577`).
 Bind the value only through `reminderOffsetsBinding` in the same module. At
 runtime, init reads Config through Alchemy's interceptor, whose
 `RuntimeContext.get` parses any value that is a JSON document
-(`alchemy/src/RuntimeContext.ts:191-207`). Under beta.84 raw JSON then reached
+(`alchemy/src/RuntimeContext.ts:211-227`). Under beta.84 raw JSON then reached
 the schema as an object, and init failed with
 `Expected string at ["REMINDER_OFFSETS"]`. beta.85's interceptor turns a parsed
 value back into a JSON string before the schema reads it
@@ -519,7 +519,7 @@ follow from an unchecked id. The first is a regression test in
    `remind:12h:1` or `recheck:1` would have stored a receipt that swallowed the
    scheduled fire. Since beta.86 a job commits under its arming's id,
    `<source>:<seq>:<policy>:<n>` from a policy or a fresh UUID outside one
-   (`commandIdFor`, `@alchemy.run/domain/src/Aggregate.ts:680-693`), so a client
+   (`commandIdFor`, `@alchemy.run/domain/src/Aggregate.ts:915-928`), so a client
    id equal to a timer name no longer reaches the job. `Session` still refuses
    such an id, and the tests still send one.
 
@@ -531,7 +531,7 @@ and one sent by an actor that is not a `client`. The owner is everything before
 the final `:<uuid>`, so `u-1` cannot send `u-10:<uuid>`, and
 `u-sam:u-alex:<uuid>` belongs to neither. No arming id has that form, so even a
 user whose id is a policy run's prefix cannot name one. A command without an id
-passes, and Domain mints one (`@alchemy.run/domain/src/Aggregate.ts:680-693`).
+passes, and Domain mints one (`@alchemy.run/domain/src/Aggregate.ts:915-928`).
 Reads carry no id: their payload schema drops one before `Session` runs.
 
 The app mints ids only with `makeClientCommandId(userId)`, from Effect's
@@ -561,7 +561,7 @@ one, and the local tests provide one that sends the session cookie.
   the gateway forwards `GET /api/onboarding/client` only when it carries
   `Upgrade: websocket`. Any other `GET` gets an empty 426. That is our choice:
   it keeps the gateway's surface to what the app uses, and what Domain's RPC
-  server answers a plain `GET` (`@alchemy.run/domain/src/Api.ts:1092-1095`) is
+  server answers a plain `GET` (`@alchemy.run/domain/src/Api.ts:1403-1406`) is
   unmeasured. Without the route a watch fails as a slow `RpcClientError`, not a
   fast 404 (measured on local workerd while probing).
 - **The source of truth.** Progress on the page comes from the watch alone, so
@@ -588,7 +588,7 @@ one, and the local tests provide one that sends the session cookie.
   reconnect. A socket that closes without an `Exit` reconnects with backoff
   `min(5 s, 100 ms × 2^n)` and resumes; after 8 failed attempts in a row, about
   21 seconds, the watch fails with `RpcClientError`
-  (`@alchemy.run/domain/src/Api.ts:1312`, `:1392-1405`, as patched), which
+  (`@alchemy.run/domain/src/Api.ts:1669`, `:1392-1405`, as patched), which
   `toWatchProblem` maps to `Unavailable`
   (`apps/www-app/src/pages/onboarding/problem.ts`). A frame the page cannot
   decode is a defect: the page's watch logs `Domain watch defect` at ERROR with
@@ -609,7 +609,7 @@ one, and the local tests provide one that sends the session cookie.
   also ends the Subscription. `apps/www-app/src/App.browser.test.ts` shows both
   on the browser host, with the watch's own start and end recorded ("the
   progress watch"). Interrupting the watch completes its stop signal and closes
-  its socket (`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred, not
+  its socket (`@alchemy.run/domain/src/Api.ts:1789-1799`; inferred, not
   measured).
 
 `apps/infra/test/local/www-app.test.ts` runs the watch on local workerd through
@@ -736,12 +736,12 @@ the patch as `c18af836…` with the same hunks, and dropping one retired hunk
 group, every other hunk byte for byte, gave `4a45363c…`, so the gate is due
 again (jurisdiction guide section 7). Its fixture model has one View,
 `CounterTotal`, so it checks a View class, `Counters.CounterTotalView`
-(`apps/infra/test/local/domain-jurisdiction/model.ts:201`), but not
+(`apps/infra/test/local/domain-jurisdiction/model.ts:203`), but not
 `Onboarding.ClientProgressView` itself, a View's run class or the
 `DomainDirectory`, which it does not list. Local workerd ignores the option. An
 object never moves after it is created, and the same name in another
 jurisdiction addresses a different object
-(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:78-92`). So a stage that
+(`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:80-94`). So a stage that
 deployed the unrestricted entry and then deploys this one starts on new, empty
 objects and orphans the old ones; the stage cutover gate in the jurisdiction
 guide (section 7) runs first.
@@ -834,7 +834,7 @@ delivery of the old attempt is skipped once a retry starts a new one.
 - These times describe retry scheduling, not a deadline for recovery. A job that
   keeps failing parks and retries hourly with no end, logging
   `Durable Object alarm callback parked` once
-  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:112`).
+  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:156`).
   Without `ACCOUNT_RESOLUTION=record`, an account that can never be onboarded,
   such as a deleted user, stays on this hourly retry.
 
@@ -982,8 +982,8 @@ decodes each with `RecordedReminder`. The keys sort by record time. An Alchemy
 reads go over HTTP with the browser's cookie jar and `Origin`, and read the
 `ClientProgress` View, with `atLeast` the receipt of the command they follow so
 the View has applied it, and its live reads open a WebSocket whose upgrade
-carries the same cookie (`@alchemy.run/domain/src/Api.ts:1343-1349`,
-`:1414-1428`). Each client's first call retries transport failures for up to 30
+carries the same cookie (`@alchemy.run/domain/src/Api.ts:1701-1707`,
+`:1786-1800`). Each client's first call retries transport failures for up to 30
 seconds, because a fresh deploy can briefly serve a placeholder script. Every
 call is recorded as encoded JSON, `{ ok }` or `{ refused }`, so each case
 asserts a literal or a tag. The ten scenarios run concurrently, each with fresh
@@ -1162,7 +1162,7 @@ to cloud resources. Confirm in the dashboards:
   titles.
 
 Destroying a stage deletes its Onboarding Worker with `force: true`
-(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:982`), and its Durable
+(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:1009`), and its Durable
 Objects' stored workflows go with it (inferred; not measured). `user.status`
 stays in Postgres. `pnpm teardown stage --stage dev --confirm dev` destroys a
 kept test stack on `dev` with the rest of the stage and proves it gone; tearing
@@ -1257,13 +1257,13 @@ guide's cost section describes.
   (`examples/cloudflare-domain/packages/web/src/Bank.ts:124-143` in
   `repos/alchemy`); Pourover's Service does neither.
 - **No offline queue.** Alchemy's offline intents
-  (`packages/domain/skills/alchemy-domain/references/frontend.md:150`) are not
+  (`packages/domain/skills/alchemy-domain/references/frontend.md:161`) are not
   built. An unreachable step shows the same notice.
 - **A display name is bounded in code points, not graphemes.** `SaveProfile`
   accepts at most 64 Unicode code points (`DisplayNameInput`,
   `packages/onboarding/src/ProfileInput.ts:8`), so a joined emoji counts one for
   each code point it holds. A longer name saved before the limit still decodes
-  (`packages/onboarding/test/mixed-version.test.ts:336`).
+  (`packages/onboarding/test/mixed-version.test.ts:342`).
 
 ### Open investigation: choose the browser deadline from measurements
 
