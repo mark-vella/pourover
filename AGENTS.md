@@ -4938,8 +4938,8 @@ is missing.
   adds the Effect language service to tsrs and the `effecttsgo` rules to oxlint.
   Bump `oxlint`, `@oxlint/plugins`, `tsrs` and `@effect/tsgo` together; the
   patch only supports the versions in the "Supported Package Versions" table of
-  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.74.1`
-  lists tsrs `7.1.0-beta.tsrs2`, `7.1.0-beta.tsrs4` and `7.1.0-beta.tsrs5`,
+  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.74.2`
+  lists tsrs `7.1.0-beta.tsrs2`, `7.1.0-beta.tsrs4` and `7.1.0-beta.tsrs6`,
   Oxlint `1.93.0` to `1.95.0`, and `oxlint-tsgolint` `7.0.2006` and `7.0.2009`.
   It refuses any other installed version of these, `oxlint-tsgolint` included,
   and fails `pnpm install`. tsrs renamed its versions after
