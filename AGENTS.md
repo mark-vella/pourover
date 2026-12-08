@@ -3511,9 +3511,10 @@ which would otherwise send every git call to the pushing repository.
 
 ## Patched dependencies
 
-`pnpm-workspace.yaml` lists three patches under `patchedDependencies`, created
+`pnpm-workspace.yaml` lists four patches under `patchedDependencies`, created
 with `pnpm patch` and `pnpm patch-commit`: the Domain patch, below, the Drizzle
-patch and the workerd start patch, the last two bullets of this section.
+patch, the workerd start patch and the RPC stub patch, the last three bullets of
+this section.
 
 - `patches/@alchemy.run__domain@2.0.0-beta.88.patch` patches the Domain host,
   `@alchemy.run/domain/src/DurableObjects.ts`, shared by the Cloudflare, Rivet
@@ -3756,6 +3757,33 @@ patch and the workerd start patch, the last two bullets of this section.
   (`docs/guides/workerd-start-patch.md`). Taken as a patch on 2026-12-08; the
   owner may prefer to wait for upstream, where the classifier is still to be
   reported.
+- `patches/@alchemy.run__cloudflare@2.0.0-beta.88.patch` makes Alchemy's Durable
+  Object stub take a new stub after any failed call when it has `renew`, not
+  only after a placeholder reset (`makeRpcStub`,
+  `packages/cloudflare/src/Workers/Rpc.ts:83-90` in `repos/alchemy`).
+  Cloudflare's "Error handling" page for Durable Objects says many exceptions
+  leave a stub broken, failing every later call at once, and to create a new
+  stub for any later request. Domain's `unwrapDefects` retries a call between
+  objects on the same stub for about a minute (`TRANSIT_RETRY`,
+  `packages/alchemy/src/Workers/ObjectHost.ts:179-200` in `repos/alchemy`), so
+  after workerd reset a policy all 35 retries failed at once and the delivery
+  landed only after the caller's alarm callback retried, about 95 seconds after
+  the fault: `apps/infra/test/local/redelivery.test.ts`, "aggregate outbox",
+  failed (measured on 2026-12-08). The patch changes `src`, which Worker bundles
+  take, and `lib`, which Node takes; the `lib` lines are written by hand and
+  equal tsrs's emit of the patched `src`. It runs in every deployed Worker, on
+  failure paths only. A renewed stub names the same name or id in the same,
+  already placed, namespace, and the repeat it allows earlier, a call whose
+  answer was lost after it committed, the caller's redelivery already made on a
+  new stub (`docs/guides/rpc-stub-patch.md` section 4).
+  `tools/vendored-repos/test/rpc-stub-renew-patch.test.ts` fails when the
+  replaced condition, the placeholder retry, the three `renew` callers or
+  `unwrapDefects`'s retry change, or when the patch's version differs from the
+  vendored one. Retire it when upstream renews after any failed call or
+  `unwrapDefects` takes a new stub per try, and keep it deleted only when the
+  aggregate-outbox case passes five runs in a row without it. Like the others,
+  it is keyed by the exact version, so every `@alchemy.run/cloudflare` bump
+  re-creates or deletes it.
 
 ## Effect design skill and anti-slop rules
 
