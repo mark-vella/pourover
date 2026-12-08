@@ -22,7 +22,7 @@ import {
   Platform,
   type PolicyKit,
   type PolicyStore,
-  type SendResult,
+  type StoredResult,
 } from "@alchemy.run/domain/Platform";
 
 import { AccountNotWritable, AccountStatus } from "@pourover/onboarding/AccountStatus.external";
@@ -43,6 +43,8 @@ import { UserId } from "@pourover/onboarding/UserId";
 import { CaseStoreLive } from "../../../src/onboarding/CaseStore.ts";
 import { composeOnboarding } from "../../../src/onboarding/composeOnboarding.ts";
 import { CookieActorLookup } from "../../support/CookieActorLookup.ts";
+import { receiptVersion } from "../../support/EmulatedRestore.ts";
+import { inWorkerEvent } from "../../support/inWorkerEvent.ts";
 
 /**
  * The retention scenarios' world, shared by both modes: the onboarding model under `record` with 4, 8 and 12-second
@@ -355,8 +357,6 @@ const nativeStorage = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObje
 const seqOf = (key: string) =>
   Number(String.slice(Option.match(String.lastIndexOf(":")(key), { onNone: () => 0, onSome: (at) => at + 1 }))(key));
 
-const receiptVersion = (sent: SendResult) => (Predicate.isTagged(sent, "Accepted") ? sent.receipt.version : -1);
-
 const scheduledIds = (native: Cloudflare.DurableObjectState["Service"]["raw"]["storage"]) => {
   const tables = native.sql
     .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_alarm_callbacks'")
@@ -382,7 +382,7 @@ const observedHandle = (records: Records, kit: AggregateKit) => (input: HandleIn
     const [events, receipts, outbox] = yield* Effect.promise(() =>
       Promise.all([
         native.list({ prefix: "event:" }),
-        native.list<SendResult>({ prefix: "receipt:" }),
+        native.list<StoredResult>({ prefix: "receipt:" }),
         native.list<Delivery>({ prefix: "outbox:" }),
       ]),
     );
@@ -601,8 +601,12 @@ export const retry = Effect.fnUntraced(function* ({ userId }: { readonly userId:
 
   return yield* onboardings
     .send(
-      UserId.make(userId),
-      ResolveAccountResolution.make({ action: "retry", attempt: firstAttempt, requestId: maintenanceRequest }),
+      ResolveAccountResolution.make({
+        userId: UserId.make(userId),
+        action: "retry",
+        attempt: firstAttempt,
+        requestId: maintenanceRequest,
+      }),
       { commandId: maintenanceCommandIdOf(maintenanceRequest) },
     )
     .pipe(
@@ -697,5 +701,5 @@ export const eraseVersionZero = Effect.fnUntraced(function* (
       openedAt,
       mode: "unresolved",
     })
-    .pipe(Effect.orDie);
+    .pipe(inWorkerEvent, Effect.orDie);
 });

@@ -26,6 +26,13 @@ import { ScenarioDriver, notArrived } from "./ScenarioDriver.ts";
 
 const pollEvery = Duration.millis(200);
 
+/**
+ * How far `settle` moves the virtual clock: past the chain of alarms a command starts, each due 1 ms after the commit
+ * that staged it (`reconcileDurableObjectAlarm` in alchemy src/Workers/Workerd/DurableObjectAlarmStorage.ts), as a
+ * Domain queue drains only from its alarm.
+ */
+const settleFor = Duration.millis(10);
+
 const userRecordsJson = Schema.toCodecJson(UserRecords);
 
 /**
@@ -60,7 +67,7 @@ export const fastDriverOver = (records: Records) =>
 
       return ScenarioDriver.of({
         api,
-        settle: clock.settle,
+        settle: clock.advanceBy({ duration: settleFor }),
         state: ({ userId }) => onboardings.get(UserId.make(userId)),
         records: ({ userId }) => snapshotOf(records, userId),
         retry: (input) => retry(input).pipe(Effect.provideContext(services)),
