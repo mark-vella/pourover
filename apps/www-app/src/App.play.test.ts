@@ -395,6 +395,19 @@ describe("landing", () => {
     }).pipe(within(world("/reset-password"))),
   );
 
+  it.effect("a doubled leading slash opens the page after it, and the address drops the extra slash", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(signInHeading).toExist();
+      yield* TestHost.settle;
+
+      const at = yield* currentUrl;
+
+      expect(at).toBe("/login");
+    }).pipe(within(world("//login", signedOut))),
+  );
+
   it.effect("a reset link whose token does not decode asks for a new link, and the address drops the token", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, appProps);

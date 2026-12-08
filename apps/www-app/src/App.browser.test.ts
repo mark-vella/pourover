@@ -310,6 +310,31 @@ describe("the progress watch", () => {
     }).pipe(Effect.scoped, within(services(signedIn))),
   );
 
+  it.live("a display name typed but not saved is still in its field after the client visits the account page", () =>
+    Effect.gen(function* () {
+      const client = yield* ClientOnboardingApi.Client;
+      yield* client.StartOnboarding(sam);
+
+      const app = yield* openAt("/onboarding");
+      yield* shows(app, "Tell us about you");
+
+      const typed = yield* Effect.fromNullishOr(app.querySelector<HTMLInputElement>("#display-name"));
+
+      yield* Effect.sync(() => {
+        typed.value = "Sam Draft";
+        typed.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      yield* click(app, "a", "Account");
+      yield* shows(app, "Signed in as sam@example.com");
+      yield* click(app, "a", "Pourover");
+      yield* shows(app, "Tell us about you");
+
+      const shown = yield* Effect.fromNullishOr(app.querySelector<HTMLInputElement>("#display-name"));
+
+      expect(shown.value).toBe("Sam Draft");
+    }).pipe(Effect.scoped, within(services(signedIn))),
+  );
+
   it.live("returning to onboarding commits no screen from before the client left: loading shows first", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
