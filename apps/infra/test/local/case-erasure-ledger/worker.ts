@@ -41,7 +41,7 @@ export const ledgerKey = "synthetic-ledger-drill-key-0123456789abcdefghijklmnopq
 
 /**
  * Outlives every gap between a row's record and a reapply that reads it here: under 250 ms measured on the fast path,
- * and one delivery that falls back to Domain's 10-second backstop before the reapply.
+ * plus room for a failed delivery to retry on Domain's persistent queue alarm before the reapply.
  */
 const ledgerWindow = Duration.seconds(12);
 

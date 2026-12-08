@@ -52,6 +52,7 @@ describe("prod's protection, by stage", () => {
       const test = yield* policies(testStack, "dev");
 
       expect(prod).toStrictEqual([
+        "AlchemyDomainMigrationEu",
         "Database",
         "Onboarding",
         "Onboarding.DomainBackfill",
@@ -161,24 +162,24 @@ describe("a plain destroy of prod", () => {
       Effect.gen(function* () {
         const { exit, rows, deleted, left } = yield* plainDestroy({ protect: true });
 
-        expect(rows.length).toBe(13);
+        expect(rows.length).toBe(14);
         expect(Exit.isFailure(exit)).toBe(true);
         expect(Option.map(Exit.findErrorOption(exit), ({ message }) => message)).toStrictEqual(
           Option.some(expect.stringContaining("protected by RemovalPolicy.protect()")),
         );
         expect(deleted).toStrictEqual([]);
-        expect(left.length).toBe(13);
+        expect(left.length).toBe(14);
       }),
     );
 
     destroying.effect(
-      "without the protection, deletes 11 of 13 before PlanetScale's flag stops it, as on 13 November",
+      "without the protection, deletes 12 of 14 before PlanetScale's flag stops it, as it deleted 11 of 13 on 13 November",
       () =>
         Effect.gen(function* () {
           const { exit, deleted, left } = yield* plainDestroy({ protect: false });
 
           expect(Exit.isFailure(exit)).toBe(true);
-          expect(deleted.length).toBe(11);
+          expect(deleted.length).toBe(12);
           expect(Array.sort(left, Order.String)).toStrictEqual(["AppSchema", "Database"]);
         }),
     );

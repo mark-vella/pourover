@@ -18,8 +18,7 @@ export class ReminderDue extends Domain.Event(
 export class RemindClient extends Domain.Command(
   "RemindClient",
   {
-    target: UserId,
-    input: { stage: ReminderStage, generation: Generation },
+    input: { userId: UserId, stage: ReminderStage, generation: Generation },
     events: [ReminderDue],
   },
   {

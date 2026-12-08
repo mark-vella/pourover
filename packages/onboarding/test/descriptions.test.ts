@@ -49,10 +49,11 @@ const apis: ReadonlyArray<Api> = Array.filter(exported, isApi);
 
 const externalSystems = Array.filter(exported, isExternalSystem);
 
-// Domain's own View.ConsistencyTimeout, which a View read that waits for a write adds (@alchemy.run/domain/src/
-// ReadRpcs.ts:84-86), is declared without a description (@alchemy.run/domain/src/View.ts:33-41). It is the one error
-// this walk lets through, by Domain's class, as tools/openapi/test/OnboardingOpenApi.test.ts does by its identifier.
-const isConsistencyTimeout = (ast: SchemaAST.AST) => ast === Domain.ConsistencyTimeout.ast;
+// Domain's own View.ConsistencyTimeout, which a View read that waits for a write and every command add
+// (@alchemy.run/domain/src/ReadRpcs.ts:90-91, Command.ts:348), and CommandIdReused, which every command adds (Command.ts:94-96),
+// are declared without a description (@alchemy.run/domain/src/View.ts:39-47). They are the errors this walk lets
+// through, by Domain's class, as tools/openapi/test/OnboardingOpenApi.test.ts does by their identifiers.
+const isDomainOwn = (ast: SchemaAST.AST) => ast === Domain.ConsistencyTimeout.ast || ast === Domain.CommandIdReused.ast;
 
 const isBlank = (description: string | undefined) =>
   description === undefined || String.isEmpty(String.trim(description));
@@ -120,7 +121,7 @@ describe("every Api, every request it serves and every error it can answer says 
     }).toStrictEqual({ apis: [], requests: [], counted: { apis: 3, requests: 13 } });
   });
 
-  it("has a description on each error, but Domain's own ConsistencyTimeout", () => {
+  it("has a description on each error, but Domain's own ConsistencyTimeout and CommandIdReused", () => {
     const failures = Array.flatMap(apis, (api) =>
       Array.flatMap(requestsOf(api), (rpc) =>
         Array.map(failuresOf(rpc), (ast) => ({ request: `${api.apiName} ${rpc._tag}`, ast })),
@@ -128,7 +129,7 @@ describe("every Api, every request it serves and every error it can answer says 
     );
 
     const withoutDescription = Array.map(
-      Array.filter(failures, ({ ast }) => !isConsistencyTimeout(ast) && isBlank(SchemaAST.resolveDescription(ast))),
+      Array.filter(failures, ({ ast }) => !isDomainOwn(ast) && isBlank(SchemaAST.resolveDescription(ast))),
       ({ request, ast }) => `${request}: ${nameOfError(ast)}`,
     );
 

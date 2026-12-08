@@ -22,7 +22,7 @@ const keyCanary = "INGRESSKEYCANARY-0123456789abcdef0123456789abcdef";
 
 const bodyCanary = "INGRESSBODYCANARY";
 
-const line = `{"_tag":"Request","id":"1","tag":"ResolveAccountResolution","payload":{"target":"${bodyCanary}"},"headers":[]}\n`;
+const line = `{"_tag":"Request","id":"1","tag":"ResolveAccountResolution","payload":{"input":{"userId":"${bodyCanary}"}},"headers":[]}\n`;
 
 const resolution = () =>
   new Request(`https://maintenance.example.com${CLIENT_MAINTENANCE_PATH}`, {
@@ -133,7 +133,7 @@ it.effect("forwards a JSON reapply to the same path, and refuses one that is not
 
 it.effect("forwards an NDJSON deletion to its own path, with or without the client's slash, and refuses JSON", () =>
   Effect.gen(function* () {
-    const deletionLine = `{"_tag":"Request","id":"1","tag":"DeleteClientAccount","payload":{"target":"${bodyCanary}"},"headers":[]}\n`;
+    const deletionLine = `{"_tag":"Request","id":"1","tag":"DeleteClientAccount","payload":{"input":{"userId":"${bodyCanary}"}},"headers":[]}\n`;
     const received: globalThis.Array<{ readonly path: string; readonly body: string }> = [];
 
     const onboarding = {

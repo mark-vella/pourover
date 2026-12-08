@@ -68,38 +68,40 @@ export class Onboarding extends Context.Service<Onboarding, OnboardingService>()
           Effect.catchTags({
             RpcClientError: () => Effect.fail(OnboardingUnavailable.make({})),
             ClientCommandIdRefused: Effect.die,
+            CommandIdReused: Effect.die,
+            ConsistencyTimeout: Effect.die,
           }),
           Effect.timeoutOrElse({ duration: CALL_DEADLINE, orElse: () => Effect.fail(OnboardingUnavailable.make({})) }),
         );
 
       return {
         start: ({ userId }) =>
-          client.StartOnboarding(userId).pipe(
+          client.StartOnboarding({ userId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),
         saveProfile: ({ userId, profile, commandId }) =>
-          client.SaveProfile(userId, { profile }, { commandId }).pipe(
+          client.SaveProfile({ userId, profile }, { commandId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),
         acceptTerms: ({ userId, commandId }) =>
-          client.AcceptTerms(userId, {}, { commandId }).pipe(
+          client.AcceptTerms({ userId }, { commandId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),
         submit: ({ userId, commandId }) =>
-          client.Submit(userId, {}, { commandId }).pipe(
+          client.Submit({ userId }, { commandId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),
         stopReminders: ({ userId }) =>
-          client.StopReminders(userId).pipe(
+          client.StopReminders({ userId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),
         deleteAccount: ({ userId, commandId }) =>
-          client.DeleteAccount(userId, {}, { commandId }).pipe(
+          client.DeleteAccount({ userId }, { commandId }).pipe(
             Effect.map(({ reply }) => reply),
             overTransport,
           ),

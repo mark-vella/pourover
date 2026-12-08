@@ -142,7 +142,7 @@ it.effect("passes the largest SaveProfile the client sends unchanged, with at le
           const commandId = yield* makeClientCommandId(betterAuthUserId);
 
           yield* client
-            .SaveProfile(betterAuthUserId, { profile: { displayName, countryCode: "MT" } }, { commandId })
+            .SaveProfile({ userId: betterAuthUserId, profile: { displayName, countryCode: "MT" } }, { commandId })
             .pipe(Effect.withSpan("SaveProfile"), Effect.exit);
         }),
       { concurrency: 1 },

@@ -22,15 +22,14 @@ export const MaintenanceDecision = Schema.TaggedUnion({
 export class ResolveAccountResolution extends Domain.Command(
   "ResolveAccountResolution",
   {
-    target: UserId,
     input: {
+      userId: UserId,
       action: Schema.Literals(["retry", "abandon"]),
       attempt: AccountWriteAttempt,
       requestId: MaintenanceRequestId,
     },
-    // The RPC server wraps each middleware around the ones before it, so the last runs first
-    // (effect src/rpc/RpcServer.ts:622-629): MaintenanceCommandId refuses a foreign id before the gate runs.
-    middleware: [AccountResolutionGate, MaintenanceCommandId],
+    // Domain runs middleware in the order written: MaintenanceCommandId refuses a foreign id before the gate runs.
+    middleware: [MaintenanceCommandId, AccountResolutionGate],
     events: [AccountWriteRetried, AccountWriteAbandoned],
     rejects: [AccountResolutionDisabled, MaintenanceTargetMissing, MaintenanceNotApplicable],
     reply: { decision: MaintenanceDecision },

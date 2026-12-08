@@ -104,7 +104,7 @@ the same forward. A link carries the host the sign-up came through, so a sign-up
 through the app gets an app link (section 3, "Deploy inputs"). Better Auth
 answers 302 with the session cookie, so the click signs the user in. The gateway
 passes the redirect and every `Set-Cookie` through as they are. It does not use
-Alchemy's fetch client for this. At beta.87, as at beta.84 to beta.86, that
+Alchemy's fetch client for this. At beta.88, as at beta.84 to beta.87, that
 client forwards the incoming request, but it rebuilds the response and
 re-serialises every `Set-Cookie`, and its `HttpClientRequest` path rebuilds the
 request too (inferred from source; `AGENTS.md` cites the lines).
@@ -184,10 +184,11 @@ Both Workers read the key through `Config` at init, decoded by the contract's
 bound value the schema rejects does the same and logs
 `Account write key invalid`, rather than failing init. That includes an empty
 key. Alchemy's Worker config provider passes an empty env value through as `""`
-(`reifyBoundConfigProvider` in `alchemy/src/Runtime.ts`), so the schema read is
-what keeps it from reaching the call, where it would fail to encode. The auth
-Worker compares the presented key in constant time: it hashes both with SHA-256
-and folds the digests byte by byte.
+(`runtimeConfigProvider` in `alchemy/src/Runtime.ts:57-75`, which beta.88
+renamed from `reifyBoundConfigProvider`), so the schema read is what keeps it
+from reaching the call, where it would fail to encode. The auth Worker compares
+the presented key in constant time: it hashes both with SHA-256 and folds the
+digests byte by byte.
 
 | Request                                | Answer                                                   | Write |
 | -------------------------------------- | -------------------------------------------------------- | ----- |
@@ -360,7 +361,7 @@ which adds that host to `authBaseUrl`; otherwise it leaves the optional host out
 the auth Worker reads both URLs, so they form a cycle. Alchemy accepts it
 because each Worker publishes its URL before it is created (section 7 lists the
 sources; the Website is a Worker,
-`@alchemy.run/cloudflare/src/Website/Vite.ts:295`).
+`@alchemy.run/cloudflare/src/Website/Vite.ts:308`).
 
 ## 4 Know how mail behaves
 
@@ -435,7 +436,7 @@ paths. The auth Worker closes them as follows:
   `sig`. `RedactedQueryNames` adds `token`, so the span records `token=REDACTED`
   (`RedactedQueryNames.test.ts`). It is a registered telemetry Layer because
   Alchemy builds a request's context only from those
-  (`alchemy/src/Telemetry.ts:94-100`).
+  (`alchemy/src/Telemetry.ts:95-101`).
 - Neither mechanism touches a path: Effect records `url.path` as it is
   (`effect/src/http/internal/tracing.ts:27`), unless the route declares
   `redactedParams` (`effect/src/http/HttpMiddleware.ts:361`), and no Pourover
@@ -554,11 +555,11 @@ stack. The scenarios each use a fresh email:
     `Origin`; the watch's upgrade carries the same. `watchProgress` in
     `Scenario.ts` counts equal frames in a row once, because a `ReminderDue`
     raises the View's version with the same progress
-    (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched). It waits for each
-    step's state and then for `completed`. The watch moves through
-    `not-started`, three `in-progress` states, `finishing` and `completed`, in
-    that order; the raw frames go in the failure message. `completed` comes from
-    the real `MarkOnboarded` on the auth Worker, and `GET /api/me` then shows
+    (`@alchemy.run/domain/src/Watch.ts:191-212`). It waits for each step's state
+    and then for `completed`. The watch moves through `not-started`, three
+    `in-progress` states, `finishing` and `completed`, in that order; the raw
+    frames go in the failure message. `completed` comes from the real
+    `MarkOnboarded` on the auth Worker, and `GET /api/me` then shows
     `onboarded`. This is the live read through the app origin.
 
 The browser, recorder and scenario helpers live in
@@ -589,7 +590,7 @@ installed Alchemy packages:
 - `node_modules/alchemy/src/Apply.ts:484-488` and `:494-517`. Outside a
   dependency cycle, a downstream waits for the upstream's final deploy. Inside
   one, it waits only for the placeholder.
-- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5212-5248`. A Worker's
+- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5365-5401`. A Worker's
   placeholder step uploads a stub script and already returns its name and URL.
 
 **Timing.** The scenarios run concurrently. A link that never arrives holds the
@@ -959,7 +960,7 @@ export default Alchemy.Stack(
 `HttpApiPlatform` supplies the shared no-op file services. The gateway provides
 `AuthForward.layer`, `OnboardingForward.layer` and `ActorLookup.layer` inside
 its init Effect, because `bindWorker` yields Alchemy's host Worker there
-(`@alchemy.run/cloudflare/src/Workers/WorkerBinding.ts:285-288`).
+(`@alchemy.run/cloudflare/src/Workers/WorkerBinding.ts:287-290`).
 `OnboardingForward.layer` is the only place the gateway declares its
 `Onboarding` binding. Its `Auth` binding is declared by both `AuthForward.layer`
 and `ActorLookup.layer` (`apps/backend/src/auth/ActorLookup.ts:73`). Each
@@ -1068,7 +1069,7 @@ BackofficeGateway (`apps/backend/src/backoffice`) is the backoffice website's
 only application caller of auth. It binds `Auth` and nothing else: no client
 gateway, Onboarding Worker, Domain storage or Hyperdrive. It sets
 `workersDev: false`, which turns off both the `workers.dev` URL and preview URLs
-(`@alchemy.run/cloudflare/src/Workers/Worker.ts:2202-2229`), and declares no
+(`@alchemy.run/cloudflare/src/Workers/Worker.ts:2244-2271`), and declares no
 routes or domain. The client gateway has no binding to it and serves no
 `/api/backoffice/*` path. With valid backoffice setup, `composeAuth` declares it
 beside `www-backoffice` and the Access application; otherwise none of these
@@ -1204,7 +1205,7 @@ invalid, the deploy logs `Backoffice not deployed` and declares none of them;
 the client app and auth are unchanged. There is no custom domain: the Website's
 generated URL is the backoffice origin. Outside local mode, Alchemy declares
 Access destinations of type `worker` and `preview_worker`
-(`@alchemy.run/cloudflare/src/Workers/WorkerAsyncBindings.ts:104-141`). The
+(`@alchemy.run/cloudflare/src/Workers/WorkerAsyncBindings.ts:109-146`). The
 source does not establish whether the stable `workers.dev` URL is protected;
 that still needs a deployed check.
 
@@ -1457,7 +1458,7 @@ Website runs its Worker first only for `/api` and `/api/*`
 (`apps/www-app/binding.ts:7`), so a navigation to the page is served from its
 assets; that Cloudflare invokes no Worker for it is inferred, and a deploy must
 show it. A request that does reach the www-app Worker meets only Cloudflare's
-`redactQueryString` (`binding.ts:17`): that Worker is a plain module with no
+`redactQueryString` (`binding.ts:19`): that Worker is a plain module with no
 Effect tracer (`apps/www-app/src/worker.ts`), so `RedactedQueryNames` does not
 apply to it. The page keeps the token in its Model as a `Redacted` value, so the
 reset Command's span shows `<redacted:reset token>`. The root's first Command

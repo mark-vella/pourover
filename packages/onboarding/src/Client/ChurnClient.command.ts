@@ -14,8 +14,7 @@ export class Churned extends Domain.Event(
 export class ChurnClient extends Domain.Command(
   "ChurnClient",
   {
-    target: UserId,
-    input: { generation: Generation },
+    input: { userId: UserId, generation: Generation },
     events: [Churned],
   },
   {

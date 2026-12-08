@@ -1,48 +1,24 @@
-import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as String from "effect/String";
 
 import * as Domain from "@alchemy.run/domain";
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 
-import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
-
-const review =
-  "The vendored Domain Api or Watch module no longer reads a view or stream key the way the read-validation hunks " +
-  "in patches/@alchemy.run__domain@2.0.0-beta.87.patch assume, so upstream may now judge a key before an `events` " +
-  "read's history, as `list` does. Read the vendored `events` handlers in Api.ts and `markCaughtUp` in Watch.ts. If " +
-  "upstream judges the key itself, remove those hunks and run `pnpm --filter @pourover/vendored-repos test`, " +
-  "`pnpm --filter @pourover/onboarding exec vitest run test/ClientProgress.test.ts` and " +
-  '`pnpm --filter @pourover/infra exec vitest run test/local/case-erasure-ledger.test.ts -t "live events"`. ' +
-  "Remove them only if each foreign `events` read still fails with its rejection. Otherwise re-derive the hunks " +
-  "from the new source.";
-
-const unjudgedApiHistory = [
-  "            latest(id).pipe(\n              Effect.map((last) =>\n                withCaughtUp(",
-  "            viewStore.read(id).pipe(\n              Effect.map((snapshot) =>\n                withCaughtUp(",
-  'const caughtUpAt = (seq: number): Read.CaughtUp => ({ _tag: "CaughtUp", cursor: seq });',
-];
-
-const unjudgedLiveHistory = [
-  "const markCaughtUp = (subscription: Subscription, items: ReadonlyArray<Item>, cursor: number) =>",
-  "      const marked = markCaughtUp(subscription, items, cursor);\n      return yield* encode(\n        validatorOf(view.viewName),",
-  "      const marked = markCaughtUp(subscription, items, cursor);\n      return yield* encode(\n        validatorOf(stream.streamName),",
-];
+// Pourover patched Api.ts and Watch.ts through beta.87 so that an `events` read judged the key's current state before
+// its history: upstream judged only the entries it sent, so a View that emits none, as `ClientProgress` does, let any
+// reader follow any key. beta.88 judges the end of a history it sends nothing of (`withCaughtUp` in Api.ts and
+// `markCaughtUp` in Watch.ts, alchemy-run/alchemy#3060), so the hunks retired. This case runs on that unpatched code
+// and fails if a refused key's `events` read is ever let through again.
 
 const NoteId = Schema.String.pipe(Schema.brand("NoteId"));
 
 class Written extends Domain.Event("Written", { text: Schema.String }) {}
 
 class Write extends Domain.Command("Write", {
-  target: NoteId,
-  input: { text: Schema.String },
+  input: { noteId: NoteId, text: Schema.String },
   events: [Written],
 }) {}
 
@@ -51,6 +27,7 @@ class Note extends Domain.Aggregate("Note", {
   state: Schema.Struct({ text: Schema.String }),
   initial: { text: "" },
   commands: [Write],
+  keyOf: (command) => command.noteId,
   decide: { Write: (_, command) => [Written.make({ text: command.text })] },
   evolve: { Written: (_, event) => ({ text: event.text }) },
 }) {}
@@ -128,7 +105,7 @@ const settle = (control: InMemory.Control) =>
     Effect.repeat({ until: (idle) => idle, times: 200 }),
   );
 
-describe("@alchemy.run/domain read-validation patch", () => {
+describe("@alchemy.run/domain read validation", () => {
   it.effect("refuses a view's and a stream's events read of a key whose validate refuses, with nothing to judge", () =>
     Effect.gen(function* () {
       const platform = InMemory.make({ manual: true });
@@ -136,7 +113,7 @@ describe("@alchemy.run/domain read-validation patch", () => {
       const api = yield* Effect.provideContext(NotesApi.clientInProcess, hosted);
       const sealed = NoteId.make("sealed");
 
-      yield* api.Write(sealed, { text: "kept from readers" });
+      yield* api.Write({ noteId: sealed, text: "kept from readers" });
       yield* settle(platform.control);
 
       const firstOf = <A, E>(events: Stream.Stream<A, E>) =>
@@ -155,29 +132,4 @@ describe("@alchemy.run/domain read-validation patch", () => {
       ]);
     }),
   );
-
-  it.layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect("is still needed: the vendored events reads judge only the entries they send", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/domain/src/", import.meta.url));
-
-        const api = yield* fs.readFileString(path.join(root, "Api.ts"));
-        const watch = yield* fs.readFileString(path.join(root, "Watch.ts"));
-
-        expect(
-          { api: ambiguousAnchors(api, unjudgedApiHistory), watch: ambiguousAnchors(watch, unjudgedLiveHistory) },
-          ambiguity,
-        ).toStrictEqual({ api: [], watch: [] });
-
-        const missing = [
-          ...Array.filter(unjudgedApiHistory, (snippet) => !String.includes(snippet)(api)),
-          ...Array.filter(unjudgedLiveHistory, (snippet) => !String.includes(snippet)(watch)),
-        ];
-
-        expect(missing, review).toStrictEqual([]);
-      }),
-    );
-  });
 });

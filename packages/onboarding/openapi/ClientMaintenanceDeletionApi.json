@@ -59,12 +59,64 @@
                           ]
                         }
                       ]
+                    },
+                    "commits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "stream": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "sig": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "stream",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sig": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "reply",
                     "stream",
-                    "version"
+                    "version",
+                    "commits"
                   ],
                   "additionalProperties": false
                 }
@@ -82,11 +134,21 @@
             }
           },
           "422": {
-            "description": "Returned when the sender carries no maintenance deletion authority, which only the owner's deletion surface provides; nothing is recorded.",
+            "description": "Returned when the sender carries no maintenance deletion authority, which only the owner's deletion surface provides; nothing is recorded. | ConsistencyTimeout | CommandIdReused",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MaintenanceDeletionRefusedEncoded"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MaintenanceDeletionRefusedEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsistencyTimeoutEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CommandIdReusedEncoded"
+                    }
+                  ]
                 }
               }
             }
@@ -99,10 +161,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "target": {
-                    "type": "string",
-                    "minLength": 1
-                  },
                   "commandId": {
                     "anyOf": [
                       {
@@ -116,19 +174,37 @@
                   "input": {
                     "type": "object",
                     "properties": {
+                      "userId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
                       "requestId": {
                         "type": "string",
                         "minLength": 1
                       }
                     },
                     "required": [
+                      "userId",
                       "requestId"
                     ],
                     "additionalProperties": false
+                  },
+                  "consistency": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "strong",
+                          "eventual"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
-                  "target",
                   "input"
                 ],
                 "additionalProperties": false
@@ -154,6 +230,68 @@
         },
         "required": [
           "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "CommandIdReusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "CommandIdReused"
+            ]
+          },
+          "commandId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "_tag",
+          "commandId"
+        ],
+        "additionalProperties": false
+      },
+      "ConsistencyTimeoutEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "ConsistencyTimeout"
+            ]
+          },
+          "view": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "_tag",
+          "view",
+          "key",
+          "stream",
+          "version"
         ],
         "additionalProperties": false
       },

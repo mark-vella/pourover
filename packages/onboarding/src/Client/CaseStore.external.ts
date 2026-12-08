@@ -68,7 +68,10 @@ export class CaseStoreUnavailable extends Schema.TaggedError<CaseStoreUnavailabl
  * `AccountCaseExpired` event, with the case's timers. `eraseDeletion` deletes a deleted account's history through its
  * `AccountDeletionRequested` event, with every scheduled job. `eraseChurn` deletes an expired workflow's history through
  * its `WorkflowExpired` event and cancels no job. Each drops every other policy's undelivered rows through the same
- * event.
+ * event. Domain types every External System operation as requiring its RuntimeContext, which the host provides
+ * (@alchemy.run/domain src/ExternalSystem.ts:230-239).
+ *
+ * @effect-expect-leaking RuntimeContext
  */
 export class CaseStore extends Domain.ExternalSystem(
   "CaseStore",

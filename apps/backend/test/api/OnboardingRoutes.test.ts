@@ -51,7 +51,7 @@ const gateway = Effect.gen(function* () {
   return { send, actorLookups: () => actorLookups };
 });
 
-const submitLine = '{"_tag":"Request","id":"1","tag":"Submit","payload":{"target":"u-sam"},"headers":[]}\n';
+const submitLine = '{"_tag":"Request","id":"1","tag":"Submit","payload":{"input":{"userId":"u-sam"}},"headers":[]}\n';
 
 const headers = { cookie: "__Secure-better-auth.session_token=t1", "content-type": "application/ndjson" };
 

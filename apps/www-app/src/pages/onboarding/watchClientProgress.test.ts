@@ -75,15 +75,15 @@ describe("onboarding progress watch", () => {
 
       const beforeStart = yield* Queue.take(received);
 
-      yield* client.StartOnboarding(sam);
+      yield* client.StartOnboarding({ userId: sam });
       yield* settled;
       const afterStart = yield* Queue.take(received);
 
-      yield* client.SaveProfile(sam, { profile });
+      yield* client.SaveProfile({ userId: sam, profile });
       yield* settled;
       const afterProfile = yield* Queue.take(received);
 
-      yield* client.DeleteAccount(sam, {});
+      yield* client.DeleteAccount({ userId: sam });
       yield* settled;
       const afterDeletion = yield* Queue.take(received);
 

@@ -21,7 +21,10 @@ type ClientApi = Effect.Success<typeof ClientOnboardingApi.client>;
  */
 export type ScenarioDriverService = {
   readonly api: ClientApi;
-  /** Lets the work a command handed to the runtime run before the next step: the host's settle in fast, nothing in full. */
+  /**
+   * Lets the work a command staged run before the next step: 10 ms of the host's virtual clock in fast, past the alarms
+   * that drain it, and nothing in full.
+   */
   readonly settle: Effect.Effect<void>;
   readonly state: (input: { readonly userId: string }) => Effect.Effect<ClientOnboardingState>;
   readonly records: (input: { readonly userId: string }) => Effect.Effect<UserRecords>;

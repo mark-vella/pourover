@@ -81,8 +81,9 @@ export const makeReminderMail = Effect.fnUntraced(function* <R, EKey, RKey, ELin
       return yield* Effect.logInfo("Reminder sent").pipe(Effect.annotateLogs({ deliveryKey, stage, messageId }));
     },
     Effect.scoped,
-    // Under the outbox's 10-second backstop (@alchemy.run/domain src/DurableObjects.ts:470), so a first attempt
-    // that fails has ended before the backstop runs and redelivers it.
+    // Kept at 8 seconds (past MailerCloudflare's 5-second send bound and under ReminderDelivery's 9-second delivery
+    // bound) so each mail attempt stays bounded; beta.88 has no 10-second backstop and redelivers a failed attempt
+    // 2 seconds after it ends.
     Effect.timeout("8 seconds"),
     (effect, { stage, deliveryKey }) =>
       Effect.catch(effect, (error) => {

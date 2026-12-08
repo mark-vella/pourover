@@ -83,7 +83,7 @@ it.effect("the onboarding Api client sends its commands with the browser's sessi
     const { browser, sent, anonymous } = yield* signedInBrowser;
     const client = yield* openOnboarding(browser).pipe(Effect.provideService(HttpClient.HttpClient, anonymous));
 
-    yield* Effect.exit(client.StartOnboarding(UserId.make("u-ada")));
+    yield* Effect.exit(client.StartOnboarding({ userId: UserId.make("u-ada") }));
 
     const requests = yield* sent;
 

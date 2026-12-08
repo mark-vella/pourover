@@ -59,14 +59,16 @@ type Step<E> = (onboardings: Onboardings) => Effect.Effect<unknown, E>;
 const target = UserId.make("u-sam");
 
 const profileSaved = (onboardings: Onboardings) =>
-  onboardings.send(target, SaveProfile.make({ profile: { displayName: "Alexandra", countryCode: "MT" } })).pipe(asSam);
+  onboardings
+    .send(SaveProfile.make({ userId: target, profile: { displayName: "Alexandra", countryCode: "MT" } }))
+    .pipe(asSam);
 
 const opened = Effect.fnUntraced(function* (onboardings: Onboardings) {
   yield* profileSaved(onboardings);
-  yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-  yield* onboardings.send(target, Submit.make({})).pipe(asSam);
+  yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+  yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
   yield* onboardings
-    .send(target, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }))
+    .send(RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }))
     .pipe(recording);
 });
 
@@ -143,7 +145,7 @@ const run = <EGiven, EWhen>(erase: Erase, given: Step<EGiven>, when: Step<EWhen>
 };
 
 const expireCase = (onboardings: Onboardings) =>
-  onboardings.send(target, ExpireAccountCase.make({ openedSeq: AccountCaseSeq.make(4) }));
+  onboardings.send(ExpireAccountCase.make({ userId: target, openedSeq: AccountCaseSeq.make(4) }));
 
 const expiredWith = (erase: Erase) => run(erase, opened, expireCase);
 
@@ -256,11 +258,11 @@ const deletedLogging = Effect.fnUntraced(function* (deletion: Deletion, lines: g
   yield* settle(platform.control);
 
   yield* onboardings
-    .send(target, SaveProfile.make({ profile: { displayName: "Alexandra", countryCode: "MT" } }))
+    .send(SaveProfile.make({ userId: target, profile: { displayName: "Alexandra", countryCode: "MT" } }))
     .pipe(asSam);
-  yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-  yield* onboardings.send(target, Submit.make({})).pipe(asSam);
-  yield* onboardings.send(target, DeleteAccount.make({})).pipe(asSamSignedIn);
+  yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+  yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
+  yield* onboardings.send(DeleteAccount.make({ userId: target })).pipe(asSamSignedIn);
   lines.splice(0);
 
   const failures = yield* settle(platform.control);
@@ -408,11 +410,11 @@ const expiredWorkflowLogging = Effect.fnUntraced(function* (eraseChurn: EraseChu
   const generation = Generation.make(1);
 
   yield* onboardings
-    .send(target, SaveProfile.make({ profile: { displayName: "Alexandra", countryCode: "MT" } }))
+    .send(SaveProfile.make({ userId: target, profile: { displayName: "Alexandra", countryCode: "MT" } }))
     .pipe(asSam);
-  yield* onboardings.send(target, ChurnClient.make({ generation }));
+  yield* onboardings.send(ChurnClient.make({ userId: target, generation }));
   yield* settle(platform.control);
-  yield* onboardings.send(target, ExpireWorkflow.make({ generation }));
+  yield* onboardings.send(ExpireWorkflow.make({ userId: target, generation }));
   lines.splice(0);
 
   const failures = yield* settle(platform.control);
@@ -528,7 +530,7 @@ describe("CaseErasure deadline", () => {
       const onboardings = Context.get(hosted, ClientOnboarding);
 
       yield* profileSaved(onboardings);
-      yield* onboardings.send(target, DeleteAccount.make({})).pipe(asSamSignedIn);
+      yield* onboardings.send(DeleteAccount.make({ userId: target })).pipe(asSamSignedIn);
       yield* settle(platform.control);
       yield* TestClock.adjust("49999 millis");
       const failuresAt49999ms = yield* settle(platform.control);

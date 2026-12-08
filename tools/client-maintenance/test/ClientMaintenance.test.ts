@@ -29,6 +29,7 @@ import * as String from "effect/String";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.make takes Node's createServer as its server factory, and every NodeHttpServer layer is built on it.
 import { createServer } from "node:http";
 
+import * as Domain from "@alchemy.run/domain";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -130,7 +131,9 @@ const decodeSentCommandId = Schema.decodeUnknownEffect(
 );
 
 const decodeSentTarget = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ payload: Schema.Struct({ target: Schema.Unknown }) })),
+  Schema.fromJsonString(
+    Schema.Struct({ payload: Schema.Struct({ input: Schema.Struct({ userId: Schema.Unknown }) }) }),
+  ),
 );
 
 type Answer = {
@@ -148,10 +151,13 @@ const decodeRequestLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Schem
 
 const decodeRequestId = (body: string) => decodeRequestLine(String.trim(body)).pipe(Effect.map(({ id }) => id));
 
+const Commits = Schema.Array(Schema.Struct({ stream: Schema.String, version: Schema.Int }));
+
 const Resolved = Schema.Struct({
   reply: Schema.Struct({ decision: MaintenanceDecision }),
   stream: Schema.String,
   version: Schema.Int,
+  commits: Commits,
 });
 
 const Rejection = Schema.Union([
@@ -159,6 +165,7 @@ const Rejection = Schema.Union([
   MaintenanceTargetMissing,
   MaintenanceNotApplicable,
   MaintenanceCommandIdRefused,
+  Domain.CommandIdReused,
 ]);
 
 const ExitFrame = Schema.TaggedStruct("Exit", {
@@ -196,7 +203,7 @@ const abandoned = MaintenanceDecision.cases.Abandoned.make({
 });
 
 const accepted = (decision: typeof MaintenanceDecision.Type = retried, stream = "ClientOnboarding/u-sam") =>
-  answering(Exit.succeed({ reply: { decision }, stream, version: 5 }));
+  answering(Exit.succeed({ reply: { decision }, stream, version: 5, commits: [{ stream, version: 5 }] }));
 
 const rejected = (rejection: typeof Rejection.Type) => answering(Exit.fail(rejection));
 
@@ -449,9 +456,9 @@ describe("the client-maintenance CLI", () => {
               url: "/maintenance/client-account-resolution/",
               authorization: `Bearer ${credential}`,
               payload: {
-                target: "u-sam",
                 commandId: `maintenance:v1:${requestId}:request`,
-                input: { action: "retry", attempt: 1, requestId },
+                input: { userId: "u-sam", action: "retry", attempt: 1, requestId },
+                consistency: "eventual",
               },
               tag: "ResolveAccountResolution",
             },
@@ -752,6 +759,12 @@ describe("the client-maintenance CLI", () => {
         accepted(MaintenanceDecision.cases.Retried.make({ ...retried, nextAttempt: AccountWriteAttempt.make(3) })),
         3,
         "Conflict: this request id already holds Retried (attempt 3, decided 2026-11-03T10:00:00.000Z). Nothing new was recorded.",
+      ],
+      [
+        "a stage that holds this id for another input",
+        rejected(Domain.CommandIdReused.make({ commandId: `maintenance:v1:${requestId}:request` })),
+        3,
+        `Conflict: command id maintenance:v1:${requestId}:request was sent before with another decision. Nothing new was recorded.`,
       ],
     ] as const) {
       cli.effect(`${name} saves no receipt and exits ${code}`, () =>
@@ -1178,9 +1191,14 @@ const Deletion = Schema.Struct({
   reply: Schema.Struct({ outcome: DeletionOutcome, requestedAt: Schema.DateTimeUtc }),
   stream: Schema.String,
   version: Schema.Int,
+  commits: Commits,
 });
 
-const DeletionRejection = Schema.Union([MaintenanceDeletionRefused, MaintenanceCommandIdRefused]);
+const DeletionRejection = Schema.Union([
+  MaintenanceDeletionRefused,
+  MaintenanceCommandIdRefused,
+  Domain.CommandIdReused,
+]);
 
 const DeletionExitFrame = Schema.TaggedStruct("Exit", {
   requestId: RequestId,
@@ -1203,7 +1221,9 @@ const deletionAnswer =
 const requestedAt = DateTime.makeUnsafe("2026-11-08T09:00:00.000Z");
 
 const deletedAs = (outcome: typeof DeletionOutcome.Type, stream = "ClientOnboarding/u-sam") =>
-  deletionAnswer(Exit.succeed({ reply: { outcome, requestedAt }, stream, version: 3 }));
+  deletionAnswer(
+    Exit.succeed({ reply: { outcome, requestedAt }, stream, version: 3, commits: [{ stream, version: 3 }] }),
+  );
 
 type PreviewOf = Answering;
 
@@ -1310,6 +1330,23 @@ describe("client-maintenance delete", () => {
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, MaintenanceHttpClient), {
     excludeTestServices: true,
   })((cli) => {
+    cli.effect("its help lists every exit a deletion can end with, the conflict included", () =>
+      Effect.gen(function* () {
+        const run = yield* runCli(["delete", "--help"]);
+
+        expect({
+          code: run.code,
+          exits: String.includes(
+            run.stdout + run.stderr,
+            "Exit 0 accepted, 1 nothing sent, 2 not applied, 3 conflict, 4 unconfirmed, 5 refused at the stage's entry.",
+          ),
+        }).toStrictEqual({
+          code: 0,
+          exits: true,
+        });
+      }),
+    );
+
     cli.effect(
       "previews the target without --confirm and --stage: prints the stage, ingress, user id, account and state, writes the request file, and sends no deletion",
       () =>
@@ -1400,7 +1437,11 @@ describe("client-maintenance delete", () => {
               url: "/maintenance/client-account-deletion/",
               authorization: `Bearer ${credential}`,
               tag: "DeleteClientAccount",
-              payload: { target: "u-sam", commandId: `maintenance:v1:${id}:request`, input: { requestId: id } },
+              payload: {
+                commandId: `maintenance:v1:${id}:request`,
+                input: { userId: "u-sam", requestId: id },
+                consistency: "eventual",
+              },
             },
             credentialInBody: false,
           });
@@ -1425,7 +1466,7 @@ describe("client-maintenance delete", () => {
           deleted: deleted.code,
           requestTarget: request.target,
           asked: Array.map(asked, ({ body }) => body),
-          sentTarget: sentLine.payload.target,
+          sentTarget: sentLine.payload.input.userId,
         }).toStrictEqual({
           previewed: [1, previewedLines(origin)],
           deleted: 0,
@@ -1790,6 +1831,12 @@ describe("client-maintenance delete", () => {
         deletionAnswer(Exit.fail(MaintenanceDeletionRefused.make({}))),
         2,
         notApplied("MaintenanceDeletionRefused"),
+      ],
+      [
+        "a stage that holds this id for another input",
+        deletionAnswer(Exit.fail(Domain.CommandIdReused.make({ commandId: "maintenance:v1:reused:request" }))),
+        3,
+        "Conflict: command id maintenance:v1:reused:request was sent before with another decision. Nothing new was recorded.",
       ],
       [
         "a receipt for another stream",

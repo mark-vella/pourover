@@ -1,3 +1,4 @@
+import type * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -160,7 +161,8 @@ export type CaseReapplyService = {
     readonly userId: UserId;
   }) => Effect.Effect<
     ReapplyAnswer,
-    CaseErasureLedgerUnavailable | AccountUpdateFailed | AccountWriteConfigurationFailed
+    CaseErasureLedgerUnavailable | AccountUpdateFailed | AccountWriteConfigurationFailed,
+    Alchemy.RuntimeContext
   >;
 };
 
@@ -285,7 +287,7 @@ const makeReapply = Effect.gen(function* () {
       const current = yield* onboardings.get(entry.userId);
 
       if (Option.isSome(expiredThrough(current, entry.through))) {
-        yield* onboardings.send(entry.userId, ConfirmCaseErased.make({ through: entry.through }));
+        yield* onboardings.send(ConfirmCaseErased.make({ userId: entry.userId, through: entry.through }));
       }
     }
 
@@ -299,13 +301,15 @@ const makeReapply = Effect.gen(function* () {
       return ReapplyResult.cases.NothingToErase.make({ version });
     }
 
-    const withCase = yield* onboardings.send(entry.userId, ExpireAccountCase.make({ openedSeq: entry.openedSeq }));
+    const withCase = yield* onboardings.send(
+      ExpireAccountCase.make({ userId: entry.userId, openedSeq: entry.openedSeq }),
+    );
 
     const expiry = yield* Option.match(committedIn(withCase, "AccountCaseExpired"), {
       onSome: Effect.succeedSome,
       onNone: () =>
         onboardings
-          .send(entry.userId, ExpireRestoredCase.make({ openedSeq: entry.openedSeq, openedAt: entry.openedAt }))
+          .send(ExpireRestoredCase.make({ userId: entry.userId, openedSeq: entry.openedSeq, openedAt: entry.openedAt }))
           .pipe(
             asReapply,
             Effect.orDie,
@@ -336,7 +340,7 @@ const makeReapply = Effect.gen(function* () {
     }
 
     const sent = yield* onboardings
-      .send(userId, ExpireRestoredWorkflow.make({ through: newest.through }))
+      .send(ExpireRestoredWorkflow.make({ userId, through: newest.through }))
       .pipe(asReapply, Effect.orDie);
 
     const result = Option.match(committedIn(sent, "WorkflowExpired"), {
@@ -377,7 +381,7 @@ const makeReapply = Effect.gen(function* () {
         return nothingCompleted;
       }
 
-      yield* onboardings.send(userId, ConfirmCaseErased.make({ through }));
+      yield* onboardings.send(ConfirmCaseErased.make({ userId, through }));
 
       return { completed: [], confirmed: Option.some(through) };
     }
@@ -479,7 +483,7 @@ const makeReapply = Effect.gen(function* () {
 
   const deleteAgain = Effect.fnUntraced(function* (userId: UserId, requestedAt: DateTime.Utc) {
     const sent = yield* onboardings
-      .send(userId, DeleteRestoredAccount.make({ requestedAt }))
+      .send(DeleteRestoredAccount.make({ userId, requestedAt }))
       .pipe(asReapply, Effect.orDie);
 
     const deletion = yield* Option.match(committedIn(sent, "AccountDeletionRequested"), {
@@ -529,7 +533,7 @@ const makeReapply = Effect.gen(function* () {
 
   const armChurnExpiry = Effect.fnUntraced(function* (userId: UserId) {
     const current = yield* onboardings.get(userId);
-    const job = Option.flatMap(offsets.expireAfterChurn, (period) => churnExpiry(current, period));
+    const job = Option.flatMap(offsets.expireAfterChurn, (period) => churnExpiry(userId, current, period));
 
     if (Option.isNone(job)) {
       return;
@@ -537,7 +541,7 @@ const makeReapply = Effect.gen(function* () {
 
     const { command, options } = job.value;
 
-    yield* onboardings.schedule(userId, command, options);
+    yield* onboardings.schedule(command, options);
     yield* Effect.logInfo("Workflow expiry armed").pipe(
       Effect.annotateLogs({
         userId,

@@ -214,6 +214,19 @@ class MaintenanceRequestConflict extends Schema.TaggedError<
   }
 }
 
+class MaintenanceRequestReused extends Schema.TaggedError<
+  MaintenanceRequestReused,
+  { readonly brand: unique symbol }
+>()("MaintenanceRequestReused", { commandId: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = EXIT_CODES.conflict;
+  override readonly [Runtime.errorReported] = false;
+
+  // The stage keys a request's receipt by its own workflow, so only another decision for that target reuses the id.
+  override get message() {
+    return `Conflict: command id ${this.commandId} was sent before with another decision. Nothing new was recorded.`;
+  }
+}
+
 class MaintenanceUnconfirmed extends Schema.TaggedError<MaintenanceUnconfirmed, { readonly brand: unique symbol }>()(
   "MaintenanceUnconfirmed",
   {
@@ -572,6 +585,7 @@ type SendError =
   | MaintenanceNotApplied
   | MaintenanceRefusedAtEntry
   | MaintenanceRequestConflict
+  | MaintenanceRequestReused
   | MaintenanceUnconfirmed;
 
 const connect = Effect.fnUntraced(function* (options: SendOptions) {
@@ -604,6 +618,12 @@ const notApplied = (rejection: MaintenanceNotApplied["rejection"]) =>
 
 const refusedCommandId = () => Effect.fail(MaintenanceRefusedAtEntry.make({ refusal: "MaintenanceCommandIdRefused" }));
 
+const reusedRequest = ({ commandId }: Domain.CommandIdReused) =>
+  Effect.fail(MaintenanceRequestReused.make({ commandId }));
+
+// Only a command sent with consistency "strong" waits for its views; the CLI sends every command eventual.
+const unexpectedTimeout = (timeout: Domain.ConsistencyTimeout) => Effect.die(timeout);
+
 const answeredWithin =
   (deadline: Duration.Duration | undefined) =>
   <A, E, R>(call: Effect.Effect<A, E, R>) =>
@@ -621,14 +641,20 @@ export const send = Effect.fn("ClientMaintenance.send")(function* (
 
   const answer = yield* maintenance
     .ResolveAccountResolution(
-      request.target,
-      { action: request.action, attempt: request.expectedAttempt, requestId: request.requestId },
+      {
+        userId: request.target,
+        action: request.action,
+        attempt: request.expectedAttempt,
+        requestId: request.requestId,
+      },
       { commandId: request.commandId },
     )
     .pipe(
       Effect.catchTags({
         RpcClientError: () => Effect.flatMap(answered, unconfirmedSend),
         MaintenanceCommandIdRefused: refusedCommandId,
+        CommandIdReused: reusedRequest,
+        ConsistencyTimeout: unexpectedTimeout,
         AccountResolutionDisabled: () => notApplied("AccountResolutionDisabled"),
         MaintenanceTargetMissing: () => notApplied("MaintenanceTargetMissing"),
         MaintenanceNotApplicable: () => notApplied("MaintenanceNotApplicable"),
@@ -779,6 +805,7 @@ type DeleteError =
   | PreviewUnanswered
   | MaintenanceNotApplied
   | MaintenanceRefusedAtEntry
+  | MaintenanceRequestReused
   | MaintenanceUnconfirmed;
 
 const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
@@ -833,11 +860,13 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
   const owner = yield* Effect.provideContext(ClientMaintenanceDeletionApi.client, protocol);
 
   const answer = yield* owner
-    .DeleteClientAccount(request.target, { requestId: request.requestId }, { commandId: request.commandId })
+    .DeleteClientAccount({ userId: request.target, requestId: request.requestId }, { commandId: request.commandId })
     .pipe(
       Effect.catchTags({
         RpcClientError: () => Effect.flatMap(sender.answered, unconfirmedSend),
         MaintenanceCommandIdRefused: refusedCommandId,
+        CommandIdReused: reusedRequest,
+        ConsistencyTimeout: unexpectedTimeout,
         MaintenanceDeletionRefused: () => notApplied("MaintenanceDeletionRefused"),
       }),
       answeredWithin(options.deadline),
@@ -1179,7 +1208,7 @@ const deleteCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Delete one client's account: erase its onboarding history, then its auth user. Without --confirm and --stage it only previews the target and writes the request file; with them it sends that file. Run it again with the same request file to resend. Exit 0 accepted, 1 nothing sent, 2 not applied, 4 unconfirmed, 5 refused at the stage's entry.",
+    "Delete one client's account: erase its onboarding history, then its auth user. Without --confirm and --stage it only previews the target and writes the request file; with them it sends that file. Run it again with the same request file to resend. Exit 0 accepted, 1 nothing sent, 2 not applied, 3 conflict, 4 unconfirmed, 5 refused at the stage's entry.",
   ),
 );
 

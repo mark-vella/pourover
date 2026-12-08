@@ -31,6 +31,7 @@ import { RequireAccountResolution } from "../src/Client/RequireAccountResolution
 import { ResolveAccountResolution } from "../src/Client/ResolveAccountResolution.command.ts";
 import { CurrentActor } from "../src/CurrentActor.context.ts";
 import type { Profile } from "../src/Profile.ts";
+import { UserId } from "../src/UserId.ts";
 
 // A typed sender must provide every authority its command's middleware declares, so neither a story nor the aggregate
 // client can send without one. The host still restores whatever context a command arrived with, and decide refuses
@@ -57,6 +58,7 @@ const kitOf = Effect.fnUntraced(function* (layer: Layer.Layer<Domain.Platform | 
       const platform = yield* Domain.Platform;
 
       return Domain.Platform.of({
+        ...platform,
         model: (hosted) =>
           Effect.map(platform.model(hosted), (host) => ({
             ...host,
@@ -85,6 +87,8 @@ const kitLayer = Layer.effect(OnboardingKit, kitOf(InMemory.make({ manual: true 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
 const now = at("2026-12-01T09:00:00Z");
+
+const target = UserId.make("u-sam");
 
 const profile: Profile = { displayName: "Sam", countryCode: "MT" };
 
@@ -147,7 +151,7 @@ const handledWith = Effect.fnUntraced(function* <C extends Schema.Top>(
   const encodedCommand = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(command))(sent);
 
   const handled = yield* kit.handle({
-    id: "u-sam",
+    id: target,
     state: encodedState,
     version: 2,
     command: encodedCommand,
@@ -166,8 +170,19 @@ describe("a command that arrives without the authority its middleware provides",
   it.layer(kitLayer)((kit) => {
     kit.effect("is refused every account resolution, as is one whose authority is not record", () =>
       Effect.gen(function* () {
-        const missingUser = RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" });
-        const retry = ResolveAccountResolution.make({ action: "retry", attempt: firstAttempt, requestId });
+        const missingUser = RequireAccountResolution.make({
+          userId: target,
+          attempt: firstAttempt,
+          reason: "missing-user",
+        });
+
+        const retry = ResolveAccountResolution.make({
+          userId: target,
+          action: "retry",
+          attempt: firstAttempt,
+          requestId,
+        });
+
         const pending = finishing(pendingFirstAttempt);
 
         const handled = yield* Effect.all(
@@ -193,7 +208,7 @@ describe("a command that arrives without the authority its middleware provides",
 
     kit.effect("is refused a client account deletion, a client's own session included", () =>
       Effect.gen(function* () {
-        const deletion = DeleteClientAccount.make({ requestId });
+        const deletion = DeleteClientAccount.make({ userId: target, requestId });
 
         const handled = yield* Effect.all(
           {
@@ -214,14 +229,15 @@ describe("a command that arrives without the authority its middleware provides",
 
     kit.effect("is refused every reapply command, even with the maintenance deletion or resolution authority", () =>
       Effect.gen(function* () {
-        const deleteRestored = DeleteRestoredAccount.make({ requestedAt: at("2026-11-02T09:00:00Z") });
+        const deleteRestored = DeleteRestoredAccount.make({ userId: target, requestedAt: at("2026-11-02T09:00:00Z") });
 
         const expireRestored = ExpireRestoredCase.make({
+          userId: target,
           openedSeq: AccountCaseSeq.make(5),
           openedAt: at("2026-10-27T10:00:05Z"),
         });
 
-        const expireWorkflow = ExpireRestoredWorkflow.make({ through: ErasedThrough.make(3) });
+        const expireWorkflow = ExpireRestoredWorkflow.make({ userId: target, through: ErasedThrough.make(3) });
 
         const handled = yield* Effect.all(
           {

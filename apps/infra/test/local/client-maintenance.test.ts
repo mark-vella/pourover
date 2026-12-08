@@ -178,9 +178,9 @@ const requireResolution = Effect.fnUntraced(function* (url: string, userId: stri
   const client = yield* clientAs(url, userId);
   const target = UserId.make(userId);
 
-  yield* client.SaveProfile(target, { profile }).pipe(untilReachable);
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.SaveProfile({ userId: target, profile }).pipe(untilReachable);
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 
   const required = yield* client.ClientProgress.get(target).pipe(
     Effect.map(outcomeOf),
@@ -192,12 +192,13 @@ const requireResolution = Effect.fnUntraced(function* (url: string, userId: stri
 });
 
 const request = (action: "retry" | "abandon", userId: string, requestId: MaintenanceRequestId) => ({
-  target: UserId.make(userId),
   commandId: maintenanceCommandIdOf(requestId),
-  input: { action, attempt: firstAttempt, requestId },
+  input: { userId: UserId.make(userId), action, attempt: firstAttempt, requestId },
 });
 
-const asCall = ({ target, commandId, input }: ReturnType<typeof request>) => [target, input, { commandId }] as const;
+const asCall = ({ commandId, input }: ReturnType<typeof request>) => [input, { commandId }] as const;
+
+const waitFor = ({ stream, version }: { readonly stream: string; readonly version: number }) => ({ stream, version });
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -325,7 +326,7 @@ test(
     const nobody = yield* inspect(ingress, "u-maint-nobody", authorized);
     const never = yield* inspect(ingress, "u-maint-never-started", authorized);
     const nobodyClient = yield* clientAs(viaGateway, "u-maint-nobody");
-    const nobodyStart = yield* nobodyClient.StartOnboarding(UserId.make("u-maint-nobody"));
+    const nobodyStart = yield* nobodyClient.StartOnboarding({ userId: UserId.make("u-maint-nobody") });
 
     const maintenance = yield* maintenanceAs(ingress, key);
     const retried = yield* maintenance.ResolveAccountResolution(...asCall(request("retry", "u-maint-sam", retryId)));
@@ -334,15 +335,22 @@ test(
       ...asCall(request("abandon", "u-maint-ada", abandonId)),
     );
 
-    const samAfter = yield* sam.client.ClientProgress.get(sam.target, { atLeast: retried }).pipe(
+    const samAfter = yield* sam.client.ClientProgress.get(sam.target, { atLeast: waitFor(retried) }).pipe(
       Effect.repeat({ schedule: Schedule.spaced("250 millis"), until: (state) => outcomeOf(state) !== "Pending 2" }),
       Effect.timeout("30 seconds"),
     );
 
-    const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: abandoned });
+    const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: waitFor(abandoned) });
     const samInspected = yield* inspect(ingress, "u-maint-sam", authorized);
     const adaInspected = yield* inspect(ingress, "u-maint-ada", authorized);
-    const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)));
+    const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("retry", "u-maint-sam", retryId)));
+
+    // Another decision under the same request id is refused and recorded nowhere (beta.88's command fingerprint).
+    const reused = yield* maintenance
+      .ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)))
+      .pipe(Effect.flip);
+
+    const samAfterReuse = yield* inspect(ingress, "u-maint-sam", authorized);
     const writes = yield* writesOf(gateway);
     const decisionOf = ({ reply, stream, version }: typeof retried) => ({ decision: reply.decision, stream, version });
     const answers = [samBefore, nobody, samInspected, adaInspected];
@@ -359,6 +367,8 @@ test(
       retried: decisionOf(retried),
       abandoned: decisionOf(abandoned),
       replayed: decisionOf(replayed),
+      reused,
+      samAfterReuse,
       samInspected,
       adaInspected: { status: adaInspected.status, tag: String.split(adaInspected.text, '"')[3] },
       sam: [outcomeOf(samAfter), profileOf(samAfter)],
@@ -390,6 +400,8 @@ test(
         version: 5,
       },
       replayed: decisionOf(retried),
+      reused: Domain.CommandIdReused.make({ commandId: maintenanceCommandIdOf(retryId) }),
+      samAfterReuse: { status: 200, text: samInspectedText },
       samInspected: { status: 200, text: samInspectedText },
       adaInspected: { status: 200, tag: "Abandoned" },
       sam: ["ResolutionRequired 2", canaries.profile],
@@ -728,6 +740,7 @@ const SpansAnswer = Schema.Struct({
   ),
   logs: Schema.Array(Schema.String),
   logHits: Schema.Array(Schema.String),
+  logCauses: Schema.Array(Schema.String),
   defects: Schema.Array(
     Schema.Struct({ target: Schema.String, inDurableObject: Schema.Boolean, objectName: Schema.NullOr(Schema.String) }),
   ),
@@ -747,7 +760,7 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
 
   const [decided, concurrent] = yield* Effect.all(
     [
-      maintenance.ResolveAccountResolution(...asCall({ ...request("abandon", userId, requestId), target })),
+      maintenance.ResolveAccountResolution(...asCall(request("abandon", userId, requestId))),
       client.ClientProgress.get(target),
     ],
     { concurrency: 2 },
@@ -755,7 +768,7 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
 
   const inspected = yield* inspect(url, userId, { authorization: `Bearer ${canaries.key}` });
   yield* HttpClient.get(`${url}/control`);
-  const after = yield* client.ClientProgress.get(target, { atLeast: decided });
+  const after = yield* client.ClientProgress.get(target, { atLeast: waitFor(decided) });
   const answer = yield* HttpClient.get(`${url}/spans`).pipe(Effect.flatMap((response) => response.json));
   const { summaries, logs } = yield* Schema.decodeUnknownEffect(SpansAnswer)(answer);
   const named = (name: string) => Array.filter(summaries, (summary) => summary.name === name);
@@ -893,6 +906,7 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     response: {
       status: response.status,
       defect: defectLine.defect.name,
+      message: defectLine.defect.message,
       canaries: canaryNames(defectLine.defect.message),
     },
     afterFault,
@@ -910,11 +924,12 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     spanHits,
     logHits: Array.drop(after.logHits, before.logHits.length),
     logs: Array.drop(after.logs, before.logs.length),
+    logCauses: Array.drop(after.logCauses, before.logCauses.length),
   };
 });
 
 test(
-  "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span holding it",
+  "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
   Effect.gen(function* () {
     const { owner, natural } = yield* stack;
     const [ownerTarget, naturalTarget] = defectTargets;
@@ -930,11 +945,18 @@ test(
       { concurrency: 1 },
     );
 
+    const summarizeCause = (line: string) => ({
+      firstLine: Option.getOrUndefined(Array.head(String.split(line, "\n"))),
+      hasFrame: String.includes("\n    at ")(line),
+    });
+
     expect({
       response: [ownerRun.response, naturalRun.response],
       spanHits: ownerRun.spanHits,
-      logHits: [ownerRun.logHits, naturalRun.logHits],
+      // Without OnboardingLogCauses the Worker's console gets the defect, profile included.
+      logHits: [ownerRun.logHits, Array.map(naturalRun.logHits, String.replace(/@log\d+\./u, "@log."))],
       logs: [ownerRun.logs, naturalRun.logs],
+      logCauses: [Array.map(ownerRun.logCauses, summarizeCause), naturalRun.logCauses],
       afterFault: [ownerRun.afterFault, naturalRun.afterFault],
       resent: [ownerRun.resent, naturalRun.resent],
       defects: [ownerRun.defects, naturalRun.defects],
@@ -945,22 +967,37 @@ test(
         String.startsWith("r1t1.do-defect: error@")(hit),
       ),
     }).toStrictEqual({
+      // beta.88 answers a defect as Domain's own internal error, and logs the cause instead
+      // (`redactCause`, @alchemy.run/domain/src/internal.ts:31-54).
       response: [
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
       ],
       spanHits: [],
-      logHits: [[], []],
+      logHits: [[], ["profile@log.cause.reasons.0.defect.message", "error@log.cause.reasons.0.defect.message"]],
+      logCauses: [
+        [
+          { firstLine: "Domain object call failed: Die Object (defect, value redacted)", hasFrame: true },
+          {
+            firstLine: "Domain: a request failed with an undeclared error: Die Error (defect, value redacted)",
+            hasFrame: true,
+          },
+        ],
+        ["Domain: a request failed with an undeclared error: Die <value>"],
+      ],
       logs: [
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain object call failed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
@@ -971,8 +1008,20 @@ test(
         ["Abandoned", naturalId, `ClientOnboarding/${naturalTarget}`, 5],
       ],
       defects: [
-        [{ target: ownerTarget, inDurableObject: true, objectName: ownerTarget }],
-        [{ target: naturalTarget, inDurableObject: true, objectName: naturalTarget }],
+        [
+          {
+            target: ownerTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${ownerTarget}`,
+          },
+        ],
+        [
+          {
+            target: naturalTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${naturalTarget}`,
+          },
+        ],
       ],
       defectSpans: [[["failure", 1]], [["failure", 1]]],
       defectOutsideAdmissionEvents: [true, true],

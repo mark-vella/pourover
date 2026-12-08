@@ -2,11 +2,9 @@ import * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -21,7 +19,7 @@ import { UserId } from "@pourover/onboarding/UserId";
 import { cloudflareDomainProviders } from "../../src/providers.ts";
 import { destroyUnlessKept } from "../Scenario.ts";
 import { aggregateStateOf } from "./onboardingState.ts";
-import QueueFaultsWorker, { QUEUE_FAULTS, endedPassUser, lostAnswerUser } from "./queue-faults/worker.ts";
+import QueueFaultsWorker, { QUEUE_FAULTS, lostAnswerUser } from "./queue-faults/worker.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: cloudflareDomainProviders,
@@ -94,41 +92,6 @@ const Records = Schema.Struct({
     ),
   ),
   completions: Schema.Record(Schema.String, OutboxSnapshot),
-  endedPass: Schema.NullOr(
-    Schema.Struct({
-      armedAt: Schema.Finite,
-      foreignUntil: Schema.Finite,
-      commitAt: Schema.NullOr(Schema.Finite),
-      callbacksAtCommit: OutboxSnapshot.fields.callbacks,
-      passEndedAt: Schema.NullOr(Schema.Finite),
-      jobRowWrite: Schema.NullOr(
-        Schema.Struct({
-          statement: Schema.Literals(["insert", "update", "delete"]),
-          inThePassEndingTransaction: Schema.Boolean,
-        }),
-      ),
-      leaseRead: Schema.NullOr(
-        Schema.Struct({
-          calledAt: Schema.Finite,
-          calledInThePass: Schema.Boolean,
-          returnedAt: Schema.NullOr(Schema.Finite),
-          returnedAfterThePass: Schema.Boolean,
-          value: Schema.Unknown,
-        }),
-      ),
-      transactionsAfterPass: Schema.Array(
-        Schema.Struct({ at: Schema.Finite, outcome: Schema.Literals(["pending", "committed", "rejected"]) }),
-      ),
-      alarmWritesAfterPass: Schema.Array(
-        Schema.Struct({
-          at: Schema.Finite,
-          statement: Schema.Literals(["insert", "update", "delete"]),
-          callback: Schema.String,
-        }),
-      ),
-      after: Schema.NullOr(OutboxSnapshot),
-    }),
-  ),
 });
 
 const recordsAt = (url: string) =>
@@ -152,73 +115,6 @@ const untilServed = { while: Predicate.isTagged("RpcClientError"), schedule: Sch
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const reminderDueConsumers = ["ReminderDelivery", "ClientProgress"];
-
-const outboxDrain = (callbacks: ReadonlyArray<{ readonly callback: string; readonly version: string }>) =>
-  Function.pipe(
-    Array.findFirst(callbacks, ({ callback }) => callback === "domain:outbox"),
-    Option.map(({ version }) => version),
-    Option.getOrNull,
-  );
-
-test(
-  "ended pass: a kick whose alarm pass has finished finds the lease busy, schedules nothing, and keeps its rows, its " +
-    "backstop and its wake",
-  Effect.gen(function* () {
-    const { url } = yield* stack;
-    const client = yield* clientFor(url, endedPassUser);
-    const target = UserId.make(endedPassUser);
-
-    yield* client.StartOnboarding(target).pipe(Effect.retry(untilServed));
-
-    const records = yield* recordsAt(url).pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced("1 second"),
-        until: (taken) => taken.endedPass !== null && taken.endedPass.after !== null,
-        times: 60,
-      }),
-    );
-
-    const pass = records.endedPass;
-    const read = pass?.leaseRead;
-    const after = pass?.after;
-    const run = yield* encodeJson({ pass });
-
-    yield* Effect.logInfo("Ended pass").pipe(Effect.annotateLogs({ run }));
-
-    expect({
-      committedInThePass: (pass?.commitAt ?? Infinity) <= (pass?.passEndedAt ?? 0),
-      readReturnedAfterThePass: read?.returnedAfterThePass,
-      readFoundTheForeignLease: read?.value === pass?.foreignUntil,
-      passEndedByTheJobsDelete: pass?.jobRowWrite,
-      uncommittedAfterThePass: Array.filter(pass?.transactionsAfterPass ?? [], ({ outcome }) => outcome !== "committed")
-        .length,
-      outboxSchedulesAfterThePass: Array.filter(
-        pass?.alarmWritesAfterPass ?? [],
-        ({ callback, statement }) => callback === "domain:outbox" && statement === "insert",
-      ).length,
-      leaseKept: after?.lease === pass?.foreignUntil,
-      rowsKept: after?.rows.length,
-      backstopUnchanged: outboxDrain(after?.callbacks ?? []) === outboxDrain(pass?.callbacksAtCommit ?? []),
-      backstopStaged: outboxDrain(pass?.callbacksAtCommit ?? []) !== null,
-      wake: after?.alarm !== null && after?.alarm !== undefined,
-    }).toStrictEqual({
-      committedInThePass: true,
-      readReturnedAfterThePass: true,
-      readFoundTheForeignLease: true,
-      passEndedByTheJobsDelete: { statement: "delete", inThePassEndingTransaction: true },
-      uncommittedAfterThePass: 0,
-      outboxSchedulesAfterThePass: 0,
-      leaseKept: true,
-      rowsKept: reminderDueConsumers.length,
-      backstopUnchanged: true,
-      backstopStaged: true,
-      wake: true,
-    });
-  }),
-  { timeout: 120_000 },
-);
-
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
 
 // Last: it replaces this stack's workerd process.
@@ -230,10 +126,10 @@ test(
     const client = yield* clientFor(url, lostAnswerUser);
     const target = UserId.make(lostAnswerUser);
 
-    yield* client.SaveProfile(target, { profile }).pipe(Effect.retry(untilServed));
-    yield* client.AcceptTerms(target);
+    yield* client.SaveProfile({ userId: target, profile }).pipe(Effect.retry(untilServed));
+    yield* client.AcceptTerms({ userId: target });
     const submittedAt = yield* Clock.currentTimeMillis;
-    yield* client.Submit(target);
+    yield* client.Submit({ userId: target });
 
     const before = yield* recordsAt(url).pipe(
       Effect.repeat({
@@ -286,7 +182,9 @@ test(
     expect({
       lostThenReturned: [lost?.answer, returned?.answer],
       sameDelivery: lost?.seq === returned?.seq,
-      returnedByTheBackstop: (returned?.at ?? 0) - (lost?.at ?? Infinity) >= 9_000,
+      // beta.88 has no 10 s backstop: the aggregate's outbox row is redelivered by its callback's retry, 2 s after the
+      // failed claim (`recoveryDelay`, alchemy src/Workers/Workerd/AlarmCallback.ts).
+      returnedByTheRetry: (returned?.at ?? 0) - (lost?.at ?? Infinity) >= 2_000,
       outboxKeptTheRowUntilAnswered: [lost?.outbox.rows.length, returned?.outbox.rows.length],
       heldInTheFirstProcess:
         firstWrites === undefined
@@ -305,7 +203,7 @@ test(
     }).toStrictEqual({
       lostThenReturned: ["lost", "returned"],
       sameDelivery: true,
-      returnedByTheBackstop: true,
+      returnedByTheRetry: true,
       outboxKeptTheRowUntilAnswered: [1, 1],
       heldInTheFirstProcess: [[true, 1]],
       heldSawItsReceive: true,

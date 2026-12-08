@@ -181,7 +181,7 @@ Choose resource ownership by scope:
   `apps/infra/src/composeAuth.ts`), and the database keeps PlanetScale's
   `deletionProtection: true`. Alchemy refuses a whole plan that would delete or
   replace a protected row before anything is applied
-  (`alchemy/src/Plan.ts:2674-2716`), so a plain `alchemy destroy --stage prod`
+  (`alchemy/src/Plan.ts:2705-2753`), so a plain `alchemy destroy --stage prod`
   deletes nothing, and a deploy that would replace or drop either is refused.
   Only `pnpm teardown prod` lifts both, for its one destroy. On every ending the
   process can act on while the database stands, a closed terminal's `SIGHUP`
@@ -208,9 +208,12 @@ Choose resource ownership by scope:
   `Cloudflare.Website.Vite` with `rootDir: import.meta.dirname`, and binds the
   gateway Worker it is given as `GATEWAY`. Its Worker, `src/worker.ts`, hands
   `/api` and `/api/*` to that binding unchanged and serves everything else from
-  its assets. Set `assets.notFoundHandling` explicitly. Alchemy derives it only
-  after a build, which local dev skips, so a deep link answers 404 there
-  (measured; `@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:418-429`).
+  its assets. Set `assets.notFoundHandling` explicitly: its default is `"none"`
+  (`@alchemy.run/cloudflare/src/Workers/Assets.ts:45-54`), which answers a deep
+  link 404, and since the web apps left Foldkit, Alchemy derives nothing from
+  the build; it reads the declared assets as they are
+  (`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:376-388`; inferred from
+  source).
 - Each `www-*` app sends `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: strict-origin-when-cross-origin` and one static
   `Content-Security-Policy` from `public/_headers`, for every path (`/*`):
@@ -219,8 +222,8 @@ Choose resource ownership by scope:
   origins. Vite copies `public/` into the build, and a deploy reads `_headers`
   from the build's client directory, leaves it out of the uploaded files and
   sends its rules in the Worker's asset config
-  (`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:434`,
-  `Workers/Assets.ts:291-304`, `:410`, `Workers/WorkerProvider.ts:3512`).
+  (`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:380`,
+  `Workers/Assets.ts:294-307`, `:411`, `Workers/WorkerProvider.ts:3852`).
   Cloudflare's asset layer applies them to every answer it serves: a file, the
   single-page fallback for a deep link, a 304
   (`packages/cloudflare-runtime/src/internal/workers-shared/workers/asset-worker/src/handler.ts:211`,
@@ -235,7 +238,7 @@ Choose resource ownership by scope:
   Chromium below; a browser older than that rule refuses the socket, inferred).
   Vite's dev server sends none of the three: a Website in dev has no assets
   directory to read `_headers` from
-  (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1665-1673`).
+  (`@alchemy.run/cloudflare/src/Workers/LocalWorkerProvider.ts:1668-1676`).
   `apps/infra/test/local/security-headers.test.ts` serves each app's production
   build through its own asset settings on local workerd (`builtWebsite`), finds
   the headers on `/`, a deep link and the entry script, and shows with a probe
@@ -261,12 +264,14 @@ Choose resource ownership by scope:
   cannot import `apps/backend`. Without a date, Alchemy deploys its own default,
   which moves with each Alchemy release
   (`@alchemy.run/cloudflare/src/Workers/Compatibility.ts:79`). The pin is that
-  default at beta.84, `2026-08-31`, and beta.85, beta.86 and beta.87 keep the
-  same default
+  default at beta.84, `2026-08-31`, which beta.85 to beta.87 kept. beta.88 moves
+  the default to `2026-11-17`
   (`@alchemy.run/cloudflare-runtime/src/core/internal/constants.ts:9`), so the
-  pin leaves each Worker's resolved date, flags and deploy metadata hash as they
-  were (`Workers/WorkerProvider.ts:1210-1221`; inferred, not deployed). Move it
-  on purpose, in its own change, with `test:local` run on the new date.
+  pin is what keeps each Worker on `2026-08-31` through that upgrade, and the
+  date feeds the deploy metadata hash (`Workers/WorkerProvider.ts:1237-1248`;
+  traced, not deployed). Local workerd's start retry depends on the new default
+  too (`docs/guides/workerd-start-patch.md`). Move the pin on purpose, in its
+  own change, with `test:local` run on the new date.
 - `packages/db` owns reusable database schema, migrations, and access code.
   Concrete deployment choices such as the shared database's region, cluster
   size, and stage topology belong in infra.
@@ -276,9 +281,9 @@ Choose resource ownership by scope:
 - A stack output is plain data: a string, number, boolean, `null`, `undefined`,
   or a plain array or object of them, each of which may hold an Output.
   Alchemy's `Output.evaluate` recurses only into plain arrays and objects
-  (`repos/alchemy/packages/alchemy/src/Output.ts:803-816`, `isPlainData` in
+  (`repos/alchemy/packages/alchemy/src/Output.ts:852-865`, `isPlainData` in
   `Util/data.ts:35-40`) and returns every other value as it is
-  (`Output.ts:817-824`). An `Option` holding a resource's URL therefore never
+  (`Output.ts:866-873`). An `Option` holding a resource's URL therefore never
   resolves, and the stored output is `{}` (measured 2026-11-08). Map an optional
   output with `Option.getOrUndefined`, or `Option.getOrNull` to keep the key.
   `backofficeUrl` and `maintenanceUrl` in `apps/infra/alchemy.run.ts` do so
@@ -332,14 +337,14 @@ Every block of `packages/onboarding` carries a `description`, one sentence for
 its caller: what a command records and when it records nothing, when a rejection
 or middleware error is returned. A command, view, policy, External System, model
 and Api take it as their last argument, an event, rejection and error as a
-Schema annotation (`@alchemy.run/domain/src/Annotations.ts:28-33`).
+Schema annotation (`@alchemy.run/domain/src/Annotations.ts:27-32`).
 `packages/onboarding/test/descriptions.test.ts` fails on a block, an Api request
 or an error without one, and finds the Apis and External Systems among the
 package's exports by their `kind`. Domain's own `ConsistencyTimeout` is the
 exception it names, because describing it needs the Domain patch. The Session
 and maintenance middleware errors also carry `httpApiStatus` (401, 503 and 403),
 which only Domain's HTTP projection reads
-(`@alchemy.run/domain/src/Http.ts:117-119`);
+(`@alchemy.run/domain/src/Http.ts:122-124`);
 `packages/onboarding/test/middleware-wire.test.ts`, committed before them, pins
 their encoded RPC `Exit` byte for byte. `packages/onboarding/openapi/` holds
 each onboarding Api's OpenAPI document, generated in memory by Domain's
@@ -368,7 +373,7 @@ reads its model already declares, so a domain's endpoints need no
   `SessionLive`, `CaseStoreLive`, `ReminderMailLive` or `RemindersLive`, built
   with the block's `toLayer` or `Layer.effect`, which is how Alchemy's Domain
   docs name them (`AccountSummaryLive = AccountSummary.toLayer(…)`,
-  `website/src/content/docs/domain/view.mdx:276` in `repos/alchemy`);
+  `website/src/content/docs/domain/view.mdx:306` in `repos/alchemy`);
   `AuthenticationLive`, which implements the `Authentication` middleware that
   `packages/api/src/Me.ts` declares; and composition constants such as
   `onboardingLive` in `apps/backend/src/onboarding/worker.ts`.
@@ -434,7 +439,7 @@ reads its model already declares, so a domain's endpoints need no
   silently every time (measured on local workerd, 2026-11-08). So read every
   service the handler needs at init and close over it, or provide it inside the
   handler, as Alchemy's registry sweep does
-  (`repos/alchemy/packages/pkg/src/Registry/Handler.ts:494`). Every cron gets a
+  (`repos/alchemy/packages/pkg/src/Registry/Handler.ts:525`). Every cron gets a
   local-workerd test that fires the real handler through Miniflare's
   `/cdn-cgi/handler/scheduled?cron=…` route, as Alchemy's own test does
   (`repos/alchemy/packages/integration-tests/test/Cloudflare/Workers/CronEventSource.local.test.ts:77-80`),
@@ -572,24 +577,35 @@ through its own Subscription over the Api client. `ClientOnboardingApi` is an
 Alchemy Domain Api on one path, `/api/onboarding/client`. Commands and one-off
 reads are Effect RPC over HTTP `POST` (NDJSON); a live read (`watch`, `events`)
 is a WebSocket upgrade on `GET` of the same path. Submit's payload is
-`{ target: UserId, commandId?: ClientCommandId, input: {} }`: Domain nests a
-command's own fields under `input` (`@alchemy.run/domain/src/Command.ts:47-52`,
-`:249-253`), and Submit has none. The client names its own `userId`, read from
-`GET /api/me`, and mints the id with `makeClientCommandId`. It succeeds with
-`{ reply: Progress, stream, version }`, and a resend under the same `commandId`
-returns that first receipt. It fails with `StepNotAllowed` (carrying the current
-progress), `OnboardingForbidden` (any actor but the `client` whose `userId` is
-the target), and `Unauthorized`, `AuthenticationUnavailable` or
-`ClientCommandIdRefused` from `Session`. The handler requires `CurrentActor`,
-which `Session` provides, and the model's `AccountWrite` policy requires the
-`AccountStatus` External System. `docs/guides/onboarding.md` section 11 shows
-every file on this path, including the aggregate, the adapters and
-`composeAuth`. Read it before changing the onboarding domain or its composition.
+`{ commandId?: ClientCommandId, input: { userId: UserId }, consistency? }`:
+since beta.88 a command names its instance in its own input, and the aggregate's
+`keyOf` reads it (`@alchemy.run/domain/src/Command.ts:71-76`, `:333-338`;
+`keyOf: (command) => command.userId` in `ClientOnboarding.aggregate.ts:280`).
+The client names its own `userId`, read from `GET /api/me`, and mints the id
+with `makeClientCommandId`. Domain's client sends `consistency: "eventual"`
+unless told otherwise (`DefaultConsistency`, `Command.ts:66-69`), and Pourover
+never does. It succeeds with
+`{ reply: Progress, stream, version, commits, sig? }`, where `commits` is
+`[{ stream, version }]` for this one-aggregate command and no `sig` is set,
+because no Api has a `ReceiptKey` (`Command.ts:101-109`; no file under `apps` or
+`packages` names one). A resend under the same `commandId` with the same input
+returns that first receipt; with another input it fails
+`CommandIdReused { commandId }` and records nothing (`Command.ts:89-96`,
+`:247-249`). It fails with `StepNotAllowed` (carrying the current progress),
+`OnboardingForbidden` (any actor but the `client` whose `userId` the input
+names), `CommandIdReused`, Domain's `ConsistencyTimeout`, which only a
+`"strong"` command can get (`:258-262`), and `Unauthorized`,
+`AuthenticationUnavailable` or `ClientCommandIdRefused` from `Session`. The
+handler requires `CurrentActor`, which `Session` provides, and the model's
+`AccountWrite` policy requires the `AccountStatus` External System.
+`docs/guides/onboarding.md` section 11 shows every file on this path, including
+the aggregate, the adapters and `composeAuth`. Read it before changing the
+onboarding domain or its composition.
 
 ```ts
 // packages/onboarding/src/Client/Submit.command.ts (the command's contract)
 export class Submit extends Domain.Command("Submit", {
-  target: UserId,
+  input: { userId: UserId }, // the instance it is for; keyOf reads it
   middleware: [Session],
   events: [OnboardingSubmitted, SubmissionRepeated, OnboardingResumed],
   rejects: [OnboardingForbidden, StepNotAllowed],
@@ -597,8 +613,11 @@ export class Submit extends Domain.Command("Submit", {
 }) {}
 
 // packages/onboarding/src/Client/ClientOnboarding.aggregate.ts (pure decide)
+keyOf: (command) => command.userId, // every command's input names its workflow
+decide: {
+// …
 Submit: Effect.fn(function* (state, _command, { id, now }) {
-  yield* ownWorkflow(id); // OnboardingForbidden unless CurrentActor is this client
+  yield* ownWorkflow(id); // id is the routed key; OnboardingForbidden unless CurrentActor is this client
 
   // From Churned, decides on the state it resumes and records OnboardingResumed first.
   return yield* resuming(state, now, (current) =>
@@ -656,18 +675,18 @@ return Effect.fn(function* ({ source, event, envelope }) {
   }
 
   // Each trigger names its own recheck. A redelivery repeats the same arming, which the host leaves as it is.
-  yield* onboardings.schedule(source, RecheckAccountWrite.make({}), {
+  yield* onboardings.schedule(RecheckAccountWrite.make({ userId: source.id }), {
     at: DateTime.add(envelope.at, recheckAfter), // { minutes: 2 }
     commandId: `recheck:${envelope.seq}`,
   });
   const outcome = yield* accountStatus.markOnboarded({ userId: source.id }).pipe(
-    Effect.as(CompleteOnboarding.make({ attempt })),
+    Effect.as(CompleteOnboarding.make({ userId: source.id, attempt })),
     Effect.catchTag("AccountNotWritable", ({ reason }) =>
-      Effect.succeed(RequireAccountResolution.make({ attempt, reason })),
+      Effect.succeed(RequireAccountResolution.make({ userId: source.id, attempt, reason })),
     ),
   );
   // The Worker's parsed ACCOUNT_RESOLUTION; decide refuses a resolution unless it is "record".
-  yield* onboardings.send(source, outcome).pipe(Effect.provideService(AccountResolutionAuthority, accountResolution));
+  yield* onboardings.send(outcome).pipe(Effect.provideService(AccountResolutionAuthority, accountResolution));
 }, Effect.timeout(deadline), /* … logs "Account write delivery timed out" with userId */ Effect.orDie);
 // DeliveryDeadline, 50 s; a failure, refusal or timeout dies, so the platform redelivers the event
 
@@ -751,7 +770,13 @@ const onboardingLive = <RMailer, ROffsets, RTimings>(
         AuthUserDirectory.layer,
       );
     }),
-  ).pipe(Layer.provideMerge(timings), Layer.provide(DomainCloudflare.layerDurableObjects({ jurisdiction: "eu" })));
+  ).pipe(Layer.provideMerge(timings), Layer.provide(onboardingPlatform));
+
+// apps/backend/src/onboarding/onboardingPlatform.ts (the platform both entries host on)
+export const onboardingPlatform = DomainCloudflare.layerDurableObjects({
+  jurisdiction: "eu",
+  retention: { receipts: "forever", deliveries: "forever" }, // reapply reads every seen: marker
+});
 // …composeOnboardingWorker(main, mailer, offsets, timings) makes the Worker;
 // SendingOnboardingWorker passes MailerCloudflare, ReminderOffsets.layer and
 // CaseTimings.layer, and the test stacks' entry passes RecordingMailer,
@@ -766,10 +791,11 @@ const make = Effect.gen(function* () {
 
 // apps/www-app/src/service/Onboarding.ts (the app's Service over the commands)
 submit: ({ userId, commandId }) =>
-  client.Submit(userId, {}, { commandId }).pipe(
+  client.Submit({ userId }, { commandId }).pipe(
     Effect.map(({ reply }) => reply),
     overTransport, // RpcClientError and the 20-second deadline become OnboardingUnavailable
   ),
+// overTransport dies on ClientCommandIdRefused, CommandIdReused and ConsistencyTimeout: only a bug sends them.
 // …start, saveProfile, acceptTerms, stopReminders and deleteAccount map the same way.
 
 static readonly layerAt = (appOrigin: string) =>
@@ -836,39 +862,47 @@ return yield* sent.pipe(
 
 Call path: the click → `Predicting`, which shows the finishing screen at once →
 `SendStep` → `onboarding.submit({ userId, commandId })` →
-`client.Submit(userId, {}, { commandId })`
-(`@alchemy.run/domain/src/Api.ts:246-281`) → `POST /api/onboarding/client` on
-the app origin → the www-app Worker hands `/api/*` to the gateway's binding
-unchanged → `OnboardingRoutes` → `OnboardingForward` hands the `Request`
-unchanged to the `Onboarding` service binding's raw `fetch` →
-`ClientOnboardingApi.fetch` on the Onboarding Worker → `Session` resolves the
-actor through `ActorLookup.getActor({ cookie })` (`GetActor` over the Onboarding
-Worker's own `Auth` binding), refuses a `commandId` that is not the actor's own
-`ClientCommandId`, and provides `CurrentActor` → `ClientOnboarding.send` → the
-`Onboarding.ClientOnboardingAggregate` Durable Object named `userId` → `decide`
-inside `blockConcurrencyWhile` → `ownWorkflow` → `OnboardingSubmitted`, after
-`OnboardingResumed` when the workflow was churned → one storage transaction
-holds the event, the state, the receipt, the outbox rows, the View's first, and
-a 10-second backstop (`commit` in
-`@alchemy.run/domain/src/DurableObjects.ts:941-993`, as patched) → reply
-`Progress { state: "finishing", next: ["submit"] }` → HTTP 200 with the encoded
-`Exit` → client decode → `SucceededStep`, which settles the button. After the
-commit, and in the background, so with no order against the reply
-(`state.waitUntil`, `@alchemy.run/domain/src/DurableObjects.ts:474` and
-`@alchemy.run/domain/src/Cloudflare/index.ts:152-153`, as patched): outbox kick
-→ the `Onboarding.ClientProgressView` Durable Object named `userId` applies
+`client.Submit({ userId }, { commandId })`, which adds the client's
+`consistency: "eventual"` (`@alchemy.run/domain/src/Api.ts:307-324`,
+`:1381-1385`) → `POST /api/onboarding/client` on the app origin → the www-app
+Worker hands `/api/*` to the gateway's binding unchanged → `OnboardingRoutes` →
+`OnboardingForward` hands the `Request` unchanged to the `Onboarding` service
+binding's raw `fetch` → `ClientOnboardingApi.fetch` on the Onboarding Worker →
+`Session` resolves the actor through `ActorLookup.getActor({ cookie })`
+(`GetActor` over the Onboarding Worker's own `Auth` binding), refuses a
+`commandId` that is not the actor's own `ClientCommandId`, and provides
+`CurrentActor` → `ClientOnboarding.send`, routed by `keyOf` to the input's
+`userId` (`targetOf`, `@alchemy.run/domain/src/Aggregate.ts:1025-1028`) → the
+object `Onboarding.ClientOnboardingAggregate/<userId>` of the model's one
+Durable Object class, `Onboarding.Domain` ("Backend entrypoint naming") →
+`decide` inside the object's exclusive section, `blockConcurrencyWhile` on
+Cloudflare (`@alchemy.run/cloudflare/src/Workers/ObjectHost.ts:79-83`) →
+`ownWorkflow` → `OnboardingSubmitted`, after `OnboardingResumed` when the
+workflow was churned → one storage transaction holds the receipt with the
+command's fingerprint, the event, the state, the outbox rows, the View's first,
+and the outbox drain's alarm job, scheduled `after: 0` (`commitOnce`, `persist`
+and the queue's `stage` in
+`@alchemy.run/domain/src/DurableObjects.ts:1613-1656`, `:1741-1760`, `:727-736`,
+as patched) → reply `Progress { state: "finishing", next: ["submit"] }` → HTTP
+200 with the encoded `Exit` → client decode → `SucceededStep`, which settles the
+button. After the commit the aggregate's alarm runs the drain, so the delivery
+has no order against the reply; Domain drains a queue only from its alarm
+callback, and nothing is handed to `waitUntil` (`queue`,
+`DurableObjects.ts:650-740`): outbox drain → the object
+`Onboarding.ClientProgressView/ClientOnboarding/<userId>` applies
 `OnboardingSubmitted` with the aggregate's `evolve` in its own transaction and
-pushes `Finishing` to the page's open socket
-(`@alchemy.run/domain/src/DurableObjects.ts:1304-1315`) → `ReceivedProgress`,
-which replaces the prediction with the watched finishing screen. On local
-workerd that frame reached the page 2 to 5 ms before Submit's reply
+pushes `Finishing` to the page's open socket (`DurableObjects.ts:2897-2908`) →
+`ReceivedProgress`, which replaces the prediction with the watched finishing
+screen. On beta.87, where a kick drained the outbox right after the commit, that
+frame reached the page 2 to 5 ms before Submit's reply on local workerd
 (`apps/infra/test/local/www-app.test.ts`, 3 runs, measured on 2026-11-12 in
-`live-read.test.ts` before the two files merged; not a Cloudflare measurement).
-The next row in the same queue: → `Onboarding.AccountWritePolicy` Durable Object
-→ `AccountWrite` schedules `RecheckAccountWrite` on the aggregate, due 2 minutes
-after the event's commit → `AccountStatus.markOnboarded` (`MarkOnboarded` with
-the account write key over the `Auth` binding, 4-second deadline) → the auth
-Worker checks the key and moves `user.status` from `created` to `onboarded` →
+`live-read.test.ts` before the two files merged); on beta.88 the order is not
+measured. The next row in the same queue: → the object
+`Onboarding.AccountWritePolicy/ClientOnboarding/<userId>` → `AccountWrite`
+schedules `RecheckAccountWrite` on the aggregate, due 2 minutes after the
+event's commit → `AccountStatus.markOnboarded` (`MarkOnboarded` with the account
+write key over the `Auth` binding, 4-second deadline) → the auth Worker checks
+the key and moves `user.status` from `created` to `onboarded` →
 `CompleteOnboarding`, whose command id is derived from the triggering event →
 `OnboardingCompleted` → `Completed`, which the View applies and pushes, and the
 page shows with no command sent. The recheck fires later and records nothing in
@@ -881,13 +915,22 @@ Failures:
   status). Those status codes carry no meaning; clients match tags. The
   exceptions are the gateway's own 503 below, its empty 426 for a `GET` without
   `Upgrade: websocket`, and a live read's upgrade, which answers 400 or 501
-  before any RPC runs (`@alchemy.run/domain/src/Api.ts:846-855`).
+  before any RPC runs (`@alchemy.run/domain/src/Api.ts:1132-1141`).
 - Rejections and middleware errors are typed failures. A rejected command
-  records nothing.
+  records nothing, and neither does one refused with `CommandIdReused`, which
+  Domain answers from the stored receipt before it decides (`commitOnce`,
+  `@alchemy.run/domain/src/DurableObjects.ts:1613-1618`). The www-app dies on
+  `CommandIdReused` and `ConsistencyTimeout`, as on `ClientCommandIdRefused`:
+  the page resends an id only with an intent equal to the first, so the same
+  input, and sends every command eventual, so reaching either is a bug in the
+  app, and a retry the server refuses again forever would hide it
+  (`overTransport` in `apps/www-app/src/service/Onboarding.ts`;
+  `Onboarding.test.ts` and `pages/onboarding/command.test.ts` beside it, and
+  `apps/infra/test/local/www-app.test.ts` through the real stack, measured on
+  2026-12-08).
 - Storage and Durable Object transport failures die after Domain's transit
-  retries (`TRANSIT_RETRY`,
-  `@alchemy.run/domain/src/DurableObjects.ts:246-267`). The client sees a
-  defect, not a typed error (inferred; no test fails the storage).
+  retries (`TRANSIT_RETRY`, `alchemy/src/Workers/ObjectHost.ts:179-183`). The
+  client sees a defect, not a typed error (inferred; no test fails the storage).
 - A gateway that cannot reach the Onboarding Worker answers an empty 503, which
   the client sees as `RpcClientError`. The HTTP protocol ignores the status and
   fails an empty answer (`effect/src/rpc/RpcClient.ts:1192`, `:1233-1243`).
@@ -911,14 +954,15 @@ Failures:
   `error=TimeoutError`.
 - A failed account write does not reach the client. Submit has already replied
   `finishing`; the policy dies, Domain redelivers it, and the recheck redelivers
-  a delivery the backstop missed ("Durable onboarding workflows" below).
+  a delivery the queue's retries have not completed ("Durable onboarding
+  workflows" below).
 - A watch refused by `Session` or `ownWorkflow` ends with that typed failure and
   does not reconnect. A socket that closes without an `Exit` reconnects with
   backoff (`min(5 s, 100 ms × 2^n)`) and resumes after its last frame; after 8
   failed attempts in a row, about 21 seconds, the watch fails with
-  `RpcClientError` (`@alchemy.run/domain/src/Api.ts:1312`, `:1392-1405`, as
-  patched). The page shows each as its problem with a retry, which opens a new
-  watch (`toWatchProblem` in `apps/www-app/src/pages/onboarding/problem.ts`).
+  `RpcClientError` (`@alchemy.run/domain/src/Api.ts:1669`, `:1767-1776`). The
+  page shows each as its problem with a retry, which opens a new watch
+  (`toWatchProblem` in `apps/www-app/src/pages/onboarding/problem.ts`).
 - A frame the page cannot decode, such as a state a newer deploy wrote, is a
   defect. The page's watch logs `Domain watch defect` at ERROR with its full
   Cause before it maps the defect to a problem (`watchClientProgress` in
@@ -933,16 +977,17 @@ shows up too. beta.86 removed the Api-served aggregate read
 (alchemy-run/alchemy#3078,
 `website/src/content/docs/blog/2026-11-12-beta-87.md:44` in `repos/alchemy`, the
 post that covers beta.86 and beta.87). A command's reply only settles its button
-or shows its rejection. Each `watch` frame is `{ state, cursor }`
-(`@alchemy.run/domain/src/ReadRpcs.ts:27-28`); the page's watch turns a missing
-state into `Option.none()` and ignores the cursor (`watchClientProgress.ts`), so
-the page orders no reply against a frame. One watch never goes backwards. The
-View object pushes after each of its own commits, and the socket skips a
-snapshot whose version is at or below its cursor
-(`@alchemy.run/domain/src/Watch.ts:176-178`, as patched), and a reconnect
-resumes from that cursor. So no older progress overwrites a newer one. The View
-holds the aggregate's state because it folds every event with the aggregate's
-own `evolve` (`ClientProgress.view.ts`), and
+or shows its rejection. Since beta.88 each `watch` frame of a View is
+`{ state, cursor, position }`, `position` the stream and seq of the last event
+the key applied, or `null` (`@alchemy.run/domain/src/ReadRpcs.ts:31-33`,
+`Read.ts:27-28`); the page's watch turns a missing state into `Option.none()`
+and ignores the cursor and the position (`watchClientProgress.ts`), so the page
+orders no reply against a frame. One watch never goes backwards. The View object
+pushes after each of its own commits, and the socket sends a snapshot only when
+its version is above its cursor (`@alchemy.run/domain/src/Watch.ts:191-212`),
+and a reconnect resumes from that cursor. So no older progress overwrites a
+newer one. The View holds the aggregate's state because it folds every event
+with the aggregate's own `evolve` (`ClientProgress.view.ts`), and
 `packages/onboarding/test/ClientProgress.test.ts` holds the two equal over Story
 histories that cover every event tag.
 
@@ -962,40 +1007,42 @@ old step. A frame can also supersede a prediction without recording it
 with the terms accepted for a profile step, the submit recorded for the terms,
 or the workflow completed for a submit. That happens when another device saves a
 different profile and moves on, because a reconnecting watch resumes at the
-current state (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched), so the
-frame carrying this tab's profile may never arrive. A superseded prediction
-stops deciding the screen. `Confirming` settles, and `Predicting` becomes
-`Sending` with `recorded: false`, which keeps the step in flight until its
-reply. A step runs only while no step is in flight and the watched progress
-lists it in `next` (`canTake` in `model.ts`), which both the update and the
-button check. So the screen a prediction shows stays closed until the watch
-supplies what its step needs. A rejection drops the prediction and shows why. A
-lost reply (`OnboardingUnavailable`) drops it too, because the write is
-uncertain, and keeps the intent and its id (`Unconfirmed`). A lost reply after a
-frame has recorded the step leaves the step settled, with no notice. A
-superseded step is not recorded, so its lost reply keeps the id while the
-watched `next` still lists the step, and settles otherwise. Only a frame that
-records the step, a frame whose `next` no longer lists it, or a different intent
-ends `Unconfirmed`; other frames and a restarted watch keep it. Taking the same
-step again, with the same intent, resends under that id, and the aggregate
-returns the stored receipt if the first attempt landed. A changed intent, such
-as an edited profile, gets a new id. A failed `StartOnboarding` stops the page
-only while no frame has arrived. Once the watch has shown progress, a late start
-failure leaves the page and its watch running, because the watch is the only
-source of progress and a repeated start converges. A start records
-`OnboardingStarted` only from `NotStarted`. From `Churned` it records
-`OnboardingResumed`, as `SaveProfile`, `AcceptTerms` and `Submit` do (`resuming`
-in `packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:97-104`), and a
+current state (`@alchemy.run/domain/src/Watch.ts:191-212`), so the frame
+carrying this tab's profile may never arrive. A superseded prediction stops
+deciding the screen. `Confirming` settles, and `Predicting` becomes `Sending`
+with `recorded: false`, which keeps the step in flight until its reply. A step
+runs only while no step is in flight and the watched progress lists it in `next`
+(`canTake` in `model.ts`), which both the update and the button check. So the
+screen a prediction shows stays closed until the watch supplies what its step
+needs. A rejection drops the prediction and shows why. A lost reply
+(`OnboardingUnavailable`) drops it too, because the write is uncertain, and
+keeps the intent and its id (`Unconfirmed`). A lost reply after a frame has
+recorded the step leaves the step settled, with no notice. A superseded step is
+not recorded, so its lost reply keeps the id while the watched `next` still
+lists the step, and settles otherwise. Only a frame that records the step, a
+frame whose `next` no longer lists it, or a different intent ends `Unconfirmed`;
+other frames and a restarted watch keep it. Taking the same step again, with the
+same intent, resends under that id, and the aggregate returns the stored receipt
+if the first attempt landed. A changed intent, such as an edited profile, gets a
+new id. A failed `StartOnboarding` stops the page only while no frame has
+arrived. Once the watch has shown progress, a late start failure leaves the page
+and its watch running, because the watch is the only source of progress and a
+repeated start converges. A start records `OnboardingStarted` only from
+`NotStarted`. From `Churned` it records `OnboardingResumed`, as `SaveProfile`,
+`AcceptTerms` and `Submit` do (`resuming` in
+`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:97-104`), and a
 later start records nothing. A lost session is still reported. The gateway
 routes `GET` only for an upgrade; what Domain's RPC server answers a plain
-`GET`, which Domain hands to it (`@alchemy.run/domain/src/Api.ts:1092-1095`), is
+`GET`, which Domain hands to it (`@alchemy.run/domain/src/Api.ts:1403-1406`), is
 unmeasured, so the gateway answers 426 itself. `Session` runs once, when the
-socket opens (`@alchemy.run/domain/src/Api.ts:859-873`). A session revoked after
-that keeps receiving pushes until the socket reconnects. That is accepted for
-progress reads. The watch runs only on the onboarding route. The signed-in shell
-keeps the onboarding page alive on its other routes, and the page writes its
-watch Subscription only while it holds the onboarding route, which leaves its
-updates and Commands running
+socket opens (`@alchemy.run/domain/src/Api.ts:1145-1159`). A session revoked
+after that keeps receiving pushes until the socket reconnects. That is accepted
+for progress reads. beta.88 lets a middleware end a live read when its verdict
+expires (`Domain.setExpiry`, `@alchemy.run/domain/src/Api.ts:1094-1105`), and
+`Session` sets none (`rg setExpiry apps packages` finds nothing). The watch runs
+only on the onboarding route. The signed-in shell keeps the onboarding page
+alive on its other routes, and the page writes its watch Subscription only while
+it holds the onboarding route, which leaves its updates and Commands running
 (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:51-53`). Signing out or
 losing the session removes the signed-in shell and the page with it, which ends
 the Subscription. `apps/www-app/src/App.browser.test.ts` mounts the whole app on
@@ -1021,7 +1068,7 @@ as an expired notice kept from an earlier visit, never shows before the new
 watch's first frame. A stopped page stays stopped, because its watch does not
 restart (`apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`,
 `apps/www-app/src/App.browser.test.ts`). Interrupting the watch completes its
-stop signal and closes the socket (`@alchemy.run/domain/src/Api.ts:1417-1427`;
+stop signal and closes the socket (`@alchemy.run/domain/src/Api.ts:1789-1799`;
 inferred, not measured).
 
 `packages/api` no longer imports onboarding. `packages/onboarding` imports
@@ -1043,9 +1090,9 @@ that leaves one out fails the typecheck with the missing service. beta.84 typed
 `Projection.ProgressIdentifier<never>` as `unknown`, so a model without
 projections hid its handlers' requirements, and `composeOnboarding` carried
 `satisfies` guards and two type probes. beta.85 makes it distributive, so
-`never` stays `never` (`@alchemy.run/domain/src/Projection.ts:98-102`), and
+`never` stays `never` (`@alchemy.run/domain/src/Projection.ts:147-151`), and
 `Onboarding.layer` keeps every requirement it does not provide
-(`Model.ts:138-145`, `:186-197`). The guards and the probes are gone. With them
+(`Model.ts:285-292`, `:383-396`). The guards and the probes are gone. With them
 removed, dropping `caseStore` from the handlers' provide failed 30 test sites
 with a missing `CaseStore` (measured on 2026-11-11, when `composeOnboarding`
 still took its adapters as arguments).
@@ -1126,9 +1173,11 @@ Organize backend implementations into lowercase domain directories under
 - `durable.ts` for a hand-written Durable Object, such as a future
   `auth/durable.ts`. Use a nested purpose directory when a domain owns multiple
   Durable Object implementations, such as `auth/flow/durable.ts`. Alchemy Domain
-  declares the Onboarding Worker's Domain classes when `onboarding/worker.ts`
-  provides `DomainCloudflare.layerDurableObjects({ jurisdiction: "eu" })`. Its
-  one hand-written object, the erasure ledger, lives in its purpose directory,
+  declares the Onboarding Worker's Domain class when `onboarding/worker.ts`
+  provides `onboardingPlatform` (`onboarding/onboardingPlatform.ts`),
+  `DomainCloudflare.layerDurableObjects` in the `eu` jurisdiction with no
+  receipt or delivery mark pruned ("Durable onboarding workflows"). Its one
+  hand-written object, the erasure ledger, lives in its purpose directory,
   `onboarding/ledger/durable.ts`, beside its class in `ledger/binding.ts`.
 - A nested purpose directory also holds a second entry for the same Worker
   class. `auth/worker.ts` is the auth Worker entry for `prod` and `dev`
@@ -1179,25 +1228,31 @@ through service bindings unless an explicit public endpoint is required. The
 auth and onboarding Workers set `workersDev: false` and declare no routes or
 domain, so they have no public URL. Keep each Durable Object with its owning
 backend implementation. Use PascalCase for exported Durable Object classes, such
-as `AuthFlow`. Domain names its own classes after their model and block since
-beta.85, as `<Model>.<Block><Kind>` (`className` and `named` in
-`@alchemy.run/domain/src/DurableObjects.ts:2588-2589` and
-`@alchemy.run/domain/src/Cloudflare/index.ts:270-271`), one class per block, not
-one per model, whatever the beta.87 release note says
-(`website/src/content/docs/blog/2026-11-12-beta-87.md:59` in `repos/alchemy`):
-`Onboarding.ClientOnboardingAggregate`, `Onboarding.AccountWritePolicy`,
-`Onboarding.RemindersPolicy`, `Onboarding.ReminderDeliveryPolicy`,
-`Onboarding.AccountCaseRetentionPolicy`, `Onboarding.AccountCaseAlertsPolicy`
-and `Onboarding.CaseErasurePolicy` on the Onboarding Worker, plus
-`Onboarding.ClientProgressView` and its run class
-`Onboarding.ClientProgressViewRun` (`consumerClass` and `runClass`,
-`@alchemy.run/domain/src/DurableObjects.ts:291-300`), and
-`Onboarding.DomainDirectory`, the model's backfill directory (`:2214`). The
-hand-written `CaseErasureLedger` keeps its name and is the eleventh class
-(`apps/infra/test/local/backoffice-gateway.test.ts:525-540` pins the eleven). A
-model with a View also gets the Cloudflare Workflow `Onboarding.DomainBackfill`
-and a `Cloudflare.Domain.Backfill` resource, `Onboarding.DomainBackfillRun`
-(`@alchemy.run/domain/src/Cloudflare/index.ts:318`, `:397`), so every stack that
+as `AuthFlow`. Since beta.88 Domain keeps every object of a model in one Durable
+Object class named after the model, `Onboarding.Domain`, and names each object
+`<Model>.<Block><Kind>/<key>` inside it, such as
+`Onboarding.ClientOnboardingAggregate/<userId>`; a policy's key is its source
+stream, so `Onboarding.AccountWritePolicy/ClientOnboarding/<userId>`
+(`domainClassName`, `@alchemy.run/domain/src/Cloudflare/DomainClass.ts:25-40`;
+`DOMAIN_VERSION`, `Cloudflare/Version.ts:3-12`; measured on local workerd in
+`apps/infra/test/local/domain-placement-smoke.test.ts`, where every observed
+object's name is its label and key). The class holds the aggregate, the
+`ClientProgress` View, the six policies (`AccountWrite`, `Reminders`,
+`ReminderDelivery`, `AccountCaseRetention`, `AccountCaseAlerts` and
+`CaseErasure`) and `Onboarding.DomainDirectory`, the model's backfill directory,
+each as a route of it (`Cloudflare/Router.ts`). The hand-written
+`CaseErasureLedger` keeps its own class, so the Onboarding Worker binds two
+Durable Object classes (`apps/infra/test/local/backoffice-gateway.test.ts:547`,
+`:608`, measured on 2026-12-08). Each Worker that hosts a model in a
+jurisdiction also declares that jurisdiction's migration Workflow,
+`AlchemyDomainMigrationEu` here, which moves the objects of an older layout's
+classes into the model's class during a deploy (`migrationWorkflowClass`,
+`Cloudflare/Version.ts:25-40`; `Cloudflare/DomainClass.ts:171-188`). On `prod`
+it is protected with the rest of the Onboarding Worker
+(`apps/infra/test/node/prod-protection.test.ts:54-60`). A model with a View also
+gets the Cloudflare Workflow `Onboarding.DomainBackfill` and a
+`Cloudflare.Domain.Backfill` resource, `Onboarding.DomainBackfillRun`
+(`@alchemy.run/domain/src/Cloudflare/index.ts:484`, `:561`), so every stack that
 hosts the model merges `DomainCloudflare.providers()`
 (`apps/infra/src/providers.ts`). Reserve `worker.ts` and `durable.ts` for
 runtime entrypoints; ordinary modules follow "File naming" below, such as
@@ -1218,7 +1273,7 @@ Private calls to a Worker or Durable Object that is not an Alchemy Domain model,
 such as the auth Worker, use Effect RPC contracts over Cloudflare native RPC. A
 Domain model is reached through its `Domain.Api` over HTTP, never by native RPC
 into its aggregates: Alchemy has one model call another model's Api
-(`website/src/content/docs/domain/model.mdx:334-336` in `repos/alchemy`).
+(`website/src/content/docs/domain/model.mdx:385-387` in `repos/alchemy`).
 Cloudflare recommends native RPC over `fetch` for internal calls, and Effect RPC
 adds Schema validation on both sides, typed errors and span propagation. The
 transport pair lives in `apps/backend/src/rpc/`:
@@ -1228,10 +1283,9 @@ lookup is the reference use (`apps/backend/src/auth/worker.ts`,
 `apps/backend/src/auth/ActorLookup.ts`). The erasure ledger is the reference
 Durable Object callee (`apps/backend/src/onboarding/ledger/`). Two paths are not
 this transport. Alchemy Domain makes its own calls to its Durable Objects, with
-its own transit retries (`@alchemy.run/domain/src/DurableObjects.ts:246-267`).
-The gateway reaches the Onboarding Worker over HTTP, because
-`ClientOnboardingApi` is the public contract and the gateway forwards it
-unchanged.
+its own transit retries (`alchemy/src/Workers/ObjectHost.ts:179-183`). The
+gateway reaches the Onboarding Worker over HTTP, because `ClientOnboardingApi`
+is the public contract and the gateway forwards it unchanged.
 
 - Define each private interface as an `RpcGroup` with Schema payloads, successes
   and `Schema.TaggedError` failures in its domain package, such as `AuthRpcs` in
@@ -1266,10 +1320,10 @@ unchanged.
   Never capture request context at initialization, and never share an
   `RpcClient` or server across requests (see "Effect endpoint composition").
 - A service binding reaches the callee's whole `call`, so it cannot limit which
-  operations a caller runs. Alchemy beta.87 cannot serve a named
+  operations a caller runs. Alchemy beta.88 cannot serve a named
   `WorkerEntrypoint` from an Effect Worker: its generated entry module exports
   only the default bridge and the Durable Object and Workflow classes
-  (`@alchemy.run/cloudflare/src/Workers/Sources/Rolldown.ts:190-248`). Give each
+  (`@alchemy.run/cloudflare/src/Workers/Sources/Rolldown.ts:192-250`). Give each
   caller its own `RpcGroup`, so its client cannot name another caller's
   operations, and serve their merge on the callee's one `call`. When an
   operation must not run for every binding holder, have it carry a deploy-time
@@ -1296,13 +1350,13 @@ unchanged.
   (`apps/backend/src/api/AuthRoutes.ts`, through `makeForward` in `Forward.ts`).
   It hands the incoming `Request` to the binding's raw `fetch` and returns the
   auth Worker's `Response` as is, so status, `Location` and every `Set-Cookie`
-  survive. Do not forward through Alchemy's fetch client. At beta.87 its
-  `HttpServerRequest` path forwards the native request
-  (`@alchemy.run/cloudflare/src/Fetcher.ts:144-162`), but it wraps the answer in
-  `HttpServerResponse.fromWeb` (`:171`), which strips every `Set-Cookie` and
-  re-serialises it through `Cookies.fromSetCookie`
+  survive. Do not forward through Alchemy's fetch client. At beta.88 its
+  `HttpServerRequest` path forwards the native request, rebuilt only when its
+  headers changed (`@alchemy.run/cloudflare/src/Fetcher.ts:143-162`), but it
+  wraps the answer in `HttpServerResponse.fromWeb` (`:182`), which strips every
+  `Set-Cookie` and re-serialises it through `Cookies.fromSetCookie`
   (`effect/src/http/HttpServerResponse.ts:1558-1572`). Its `HttpClientRequest`
-  path also rebuilds the request (`Fetcher.ts:120-127`). Only the raw `fetch`
+  path also rebuilds the request (`Fetcher.ts:107-110`). Only the raw `fetch`
   returns Better Auth's `Response` byte for byte (inferred from source, not
   measured).
 - The gateway rate limits auth writes before it forwards them: every
@@ -1324,7 +1378,7 @@ unchanged.
   `@cloudflare/workers-types/index.d.ts:16201-16209` at 5.20261108.1), but local
   workerd's emulator refuses any option but `key`, `limit` and `period`
   (`packages/cloudflare-runtime/src/core/bindings/rate-limit/RateLimitBinding.worker.ts:6`,
-  `:35-38` in `repos/alchemy`). `clientKeys` reads the keys from
+  `:36-39` in `repos/alchemy`). `clientKeys` reads the keys from
   `CF-Connecting-IP` with Effect's `NetAddress`, after dropping anything from a
   `%` on. An IPv4-mapped IPv6 address counts as its IPv4 address. A 6to4 address
   (`2002:V4ADDR::/48`, RFC 3056 section 2) and a Teredo address, by its client
@@ -1792,9 +1846,9 @@ unchanged.
   `Planetscale.PostgresRole` has no settings prop (`PostgresRoleProps` and
   `createRole` in
   `repos/alchemy/packages/planetscale/src/Postgres/PostgresRole.ts:57-99`,
-  `:314-322`). Branch migrations cannot name the role, whose name PlanetScale
+  `:321-329`). Branch migrations cannot name the role, whose name PlanetScale
   assigns per stage (`:107`), and changing `inheritedRoles` replaces it
-  (`:215-218`). Hyperdrive does not document connection startup parameters. The
+  (`:225-228`). Hyperdrive does not document connection startup parameters. The
   candidate fix is a role-settings option upstream, or a small Alchemy resource
   keyed to the role's `id` that runs `ALTER ROLE … SET statement_timeout`, with
   a value below that 4-second deadline.
@@ -1837,42 +1891,44 @@ than existing only as a sequence of client screens.
   and reusable domain transitions. Employee onboarding follows authorized
   admission; client onboarding follows public registration.
 - Give each audience its own aggregate keyed by `UserId`: `ClientOnboarding`
-  now, and a backoffice aggregate later. Domain declares one Durable Object
-  class per aggregate and addresses each instance with `getByName(id)`
-  (`@alchemy.run/domain/src/DurableObjects.ts:2249-2269`), so the audience is
-  the class. Progress, reminders, completion, and churn state must remain
-  independent even for the same person. Web and native client apps resume the
-  same client workflow.
+  now, and a backoffice aggregate later. Domain names each instance's object
+  after its aggregate and key, `getByName("<Model>.<Name>Aggregate/<id>")` in
+  the model's one class (`@alchemy.run/domain/src/DurableObjects.ts:4422`,
+  `Cloudflare/DomainClass.ts:67`), so the audience is the aggregate. Progress,
+  reminders, completion, and churn state must remain independent even for the
+  same person. Web and native client apps resume the same client workflow.
 - For incomplete sessions, remind after 12 hours, one week and one month, then
   churn one day after the last reminder. Keep timing anchors and the churn
   transition explicit in the domain. Drive them with Domain scheduled commands,
   not hand-written alarms: a policy calls the aggregate client's `schedule`
-  (`@alchemy.run/domain/src/Aggregate.ts:313-327`), and the host keeps one
-  durable callback per name on the aggregate's object
-  (`@alchemy.run/domain/src/DurableObjects.ts:1032-1064`, `:1173-1193`, as
-  patched). Since beta.86 the `commandId` option is only the job's name; each
-  arming commits under its own command id, derived like a send's
-  (alchemy-run/alchemy#2806; `Model.ts:797-812`). Only a command that never
-  rejects can be scheduled (`Aggregate.ts:346-350`). Schedule at an absolute
-  time (`at`) computed from the triggering event's commit time, so a redelivered
-  policy does not move the deadline.
+  (`@alchemy.run/domain/src/Aggregate.ts:450-462`), and the host keeps one
+  durable callback job per name on the aggregate's object (`timers` and
+  `schedule`, `@alchemy.run/domain/src/DurableObjects.ts:2429-2440`,
+  `:2603-2637`). Since beta.88 the command names its instance in its input, so
+  `schedule(command, { at, commandId })` takes no target. Since beta.86 the
+  `commandId` option is only the job's name; each arming commits under its own
+  command id, derived like a send's (alchemy-run/alchemy#2806;
+  `Model.ts:1450-1470`). Only a command that never rejects can be scheduled
+  (`Aggregate.ts:541-545`). Schedule at an absolute time (`at`) computed from
+  the triggering event's commit time, so a redelivered policy does not move the
+  deadline.
 - Let the aggregate decide the race, rather than cancel. beta.85 added
   `unschedule(target, commandId)`
-  (`@alchemy.run/domain/src/Aggregate.ts:328-338`; host
-  `@alchemy.run/domain/src/DurableObjects.ts:1194-1208`, as patched), and no
-  Pourover code calls it. A timer that fires after its moment has passed records
-  nothing, so completing, submitting or any new activity stops the earlier
-  reminders (`repos/alchemy/website/src/content/docs/domain/deadlines.mdx`, "Let
-  the aggregate decide the race"). Since beta.86, scheduling again under the
-  same name replaces the earlier job, pending or already run, and `schedule` has
-  no error channel (`Aggregate.ts:313-327`). The same arming again, a policy
-  that runs again for the same delivery, changes nothing: the host keeps the
-  latest arming's command id in `armed:<name>` and returns early when it matches
-  (`DurableObjects.ts:1180-1182`, as patched; `deadlines.mdx:67-69`). A policy
-  run's ids are `<source>:<seq>:<policy>:<n>` (`Kernel.ts:1446-1450`), so a
-  redelivery repeats them only while it calls `schedule` and `send` in the same
-  order on every run. Each policy keeps that order, with sequential `Effect.all`
-  and `Effect.forEach` and no send that only a redelivery takes before its
+  (`@alchemy.run/domain/src/Aggregate.ts:463-473`; host
+  `@alchemy.run/domain/src/DurableObjects.ts:2638-2660`), and no Pourover code
+  calls it. A timer that fires after its moment has passed records nothing, so
+  completing, submitting or any new activity stops the earlier reminders
+  (`repos/alchemy/website/src/content/docs/domain/deadlines.mdx`, "Let the
+  aggregate decide the race"). Since beta.86, scheduling again under the same
+  name replaces the earlier job, pending or already run, and `schedule` has no
+  error channel (`Aggregate.ts:450-462`). The same arming again, a policy that
+  runs again for the same delivery, changes nothing: the host keeps the latest
+  arming's command id in `armed:<name>` and returns early when it matches
+  (`DurableObjects.ts:2610-2612`; `deadlines.mdx:67-69`). A policy run's ids are
+  `<source>:<seq>:<policy>:<n>` (`Kernel.ts:2460-2464`), so a redelivery repeats
+  them only while it calls `schedule` and `send` in the same order on every run.
+  Each policy keeps that order, with sequential `Effect.all` and
+  `Effect.forEach` and no send that only a redelivery takes before its
   schedules. So each name has one trigger, and a fired name fires again only
   when a different trigger arms it: `AccountCaseRetention` arms a case's timers
   only from the event that opened the case
@@ -1885,7 +1941,7 @@ than existing only as a sequence of client screens.
   after its timer fired and observe one fire. A reminder already handed to a
   mail provider cannot be taken back. Policies run at least once. Domain's
   policy inbox drops a delivery it has already accepted (`seen:<source>:<seq>`,
-  `@alchemy.run/domain/src/DurableObjects.ts:1565-1580`), but a delivery that
+  `@alchemy.run/domain/src/DurableObjects.ts:3353-3376`), but a delivery that
   sent its mail and then failed or lost its isolate before the inbox deleted its
   row runs again. Cloudflare's `send_email` binding takes no idempotency key, so
   that rare duplicate was accepted on 2026-10-28. Each send carries a delivery
@@ -1909,76 +1965,91 @@ hand-written alarm is the erasure ledger's, which deletes expired rows. These
 decisions shape the next changes:
 
 - The aggregate's `decide` and `evolve` are the state model. `decide` makes no
-  I/O. It reads its state, the command, `DecideContext` (`id`, `now` from the
-  Durable Object's clock, and since beta.85 `commandId`, `stream` and `version`,
-  `@alchemy.run/domain/src/Aggregate.ts:28-39`) and what middleware provides
-  (`CurrentActor`). Domain runs it inside `blockConcurrencyWhile` (`exclusive`
-  in `@alchemy.run/domain/src/Cloudflare/index.ts:146-150`, around `commit` at
-  `@alchemy.run/domain/src/DurableObjects.ts:1023`, as patched), so an outbound
+  I/O. It reads its state, the command, `DecideContext` (`id`, the instance
+  `keyOf` routed the command to, `now` from the Durable Object's clock, and
+  since beta.85 `commandId`, `stream` and `version`,
+  `@alchemy.run/domain/src/Aggregate.ts:40-51`) and what middleware provides
+  (`CurrentActor`). No branch reads `command.userId`; every one decides from
+  `id`, which is that field, so a field and a key that disagree cannot exist
+  (`ClientOnboarding.aggregate.ts:280`). Domain runs it inside the object's
+  exclusive section, `blockConcurrencyWhile` on Cloudflare (`exclusive` in
+  `@alchemy.run/cloudflare/src/Workers/ObjectHost.ts:79-83`, around `commit` in
+  `send`, `@alchemy.run/domain/src/DurableObjects.ts:2420-2424`), so an outbound
   call there would hold the object's input gate.
 - Persist intent through the outbox. A command that needs an external effect
   records an event, and a Policy reacts to it after the commit through an
   External System. Submit records `OnboardingSubmitted` and replies `finishing`.
-  The event, its outbox rows and a 10-second backstop commit in one storage
-  transaction (`@alchemy.run/domain/src/DurableObjects.ts:941-993`, `:457-471`,
-  as patched). `AccountWrite` schedules its recheck, calls `markOnboarded`, then
-  sends `CompleteOnboarding`. Its handler dies on failure (`Effect.orDie`),
-  which is how a policy asks for redelivery. It also dies when it has run for 50
-  seconds, as `CaseErasure`'s does, after logging
-  `Account write delivery timed out` or `Case erasure delivery timed out` at
-  ERROR with the user id beside Domain's `domain.seq` and `domain.event`
-  (`DeliveryDeadline` in `packages/onboarding/src/Client/DeliveryDeadline.ts`),
-  under the 60-second lease its inbox drain holds, because each object call it
-  makes retries in transit for about a minute (`TRANSIT_RETRY`,
-  `@alchemy.run/domain/src/DurableObjects.ts:246-250`). The lease covers a whole
-  drain, so rows that together run past it are still left to the drain's
-  ownership checks ("Keep busy queues scheduled" below). Delivery is at least
-  once, so every External System call must converge, as `MarkOnboarded` does by
-  setting the same value again. Each retry sends the account write key again, so
-  a write refused while a new key deploys completes on a later try.
-- Know the redelivery schedule. A normal request stages a 10-second backstop and
-  starts a kick immediately. When staging happens inside an alarm callback pass,
-  the new callback can inherit that pass's attempts, and the scheduler uses the
-  later of the requested time and its retry time
-  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:320-330`,
-  `:344`), which beta.86 moved there from `@alchemy.run/cloudflare`. beta.84 did
-  so for a scheduled command's outbox, whose first backstop came about 30
-  seconds after commit. Since beta.85 each backstop is staged with its rows as
-  progress (`@alchemy.run/domain/src/DurableObjects.ts:467-470`, as patched),
-  and a schedule whose progress passes the pass's cursor starts with no attempts
-  (`AlarmCallback.ts:313-323`), so that backstop is due 10 seconds after commit
-  too. The in-process host measures it: a reminder's backstop staged inside the
-  `RemindClient` pass is due 10 seconds after the commit with no attempts, and
-  30 seconds after it with one when the progress is removed
-  (`apps/backend/test/support/InProcessCloudflare.test.ts`, "a reminder's commit
-  in its alarm pass", measured on 2026-11-22). The same case shows the later-of
-  rule on a busy backstop: due at 12 seconds and finding the lease held until
-  17, it reschedules inside its own pass, which has claimed it once, so it runs
-  at its 30-second retry, 42 seconds after the start. The policy inbox has its
-  own callback and lease; do not treat its timing as the aggregate outbox's
-  timing. A failed callback backs off from 30 seconds, doubles for 8 attempts,
-  then retries hourly (`AlarmCallback.ts:39-46`). These are retry schedules, not
-  delivery deadlines.
-- Keep busy queues scheduled. Unpatched beta.87, as beta.84 to beta.86 did, can
-  delete a backstop while a drain holds its 60-second lease, then lose the only
-  wake if the drain fails (`packages/domain/src/DurableObjects.ts:352`, `:359`
-  in `repos/alchemy`). The registered `@alchemy.run/domain` patch repairs that
-  shared queue ("Patched dependencies"). A busy callback reschedules the same
-  drain at lease expiry; a scheduling failure fails the callback. A busy kick
-  schedules nothing, including after its originating alarm pass has ended; since
-  beta.85 the kick runs outside that pass (`outsideAlarmPass`,
-  `@alchemy.run/domain/src/Cloudflare/index.ts:152-153`, as patched). No test
-  pins `outsideAlarmPass` by itself. With it removed, the in-process alarm-pass
-  case and workerd's ended-pass case both pass, because a busy kick calls no
-  callback, inside a pass or out (measured on 2026-11-22; the planted workerd
-  bundle read `waitUntil:n=>e.waitUntil(n)`). Same-key callback versions keep
-  the replacement from being deleted by the finishing pass.
+  The event, its outbox rows and the drain's alarm job commit in one storage
+  transaction (`persist` and the queue's `stage`,
+  `@alchemy.run/domain/src/DurableObjects.ts:1741-1760`, `:727-736`).
+  `AccountWrite` schedules its recheck, calls `markOnboarded`, then sends
+  `CompleteOnboarding`. Its handler dies on failure (`Effect.orDie`), which is
+  how a policy asks for redelivery. It also dies when it has run for 50 seconds,
+  as `CaseErasure`'s does, after logging `Account write delivery timed out` or
+  `Case erasure delivery timed out` at ERROR with the user id beside Domain's
+  `domain.seq` and `domain.event` (`DeliveryDeadline` in
+  `packages/onboarding/src/Client/DeliveryDeadline.ts`), under the 60-second
+  lease its inbox drain holds (`LEASE_MS`, `DurableObjects.ts:531`), because
+  each object call it makes retries in transit for about a minute
+  (`TRANSIT_RETRY`, `alchemy/src/Workers/ObjectHost.ts:179-183`). A drain hands
+  on to a new run after 5 seconds, but checks that only between rows (`PASS_MS`,
+  `DurableObjects.ts:620-626`, `:701-702`), so one row can still hold the lease
+  for its whole run, and the 50 seconds keep it inside the lease (traced). Rows
+  that together run past the lease are left to the drain's ownership checks
+  ("Check ownership" below). Delivery is at least once, so every External System
+  call must converge, as `MarkOnboarded` does by setting the same value again.
+  Each retry sends the account write key again, so a write refused while a new
+  key deploys completes on a later try.
+- Know the redelivery schedule. Since beta.88 a queue drains only from its own
+  alarm callback, never in the background of the call that staged it: there is
+  no kick and no 10-second backstop (`DurableObjects.ts:628-649`). Staging
+  schedules the drain `after: 0`, with the staged rows as progress
+  (`DurableObjects.ts:735`), so a drain staged inside another alarm pass starts
+  with no attempts
+  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:335-358`).
+  Each hop is an alarm of its own: on the in-process host an alarm runs at least
+  1 ms after it is set (`DurableObjectAlarmStorage.ts:119` in the same folder),
+  so an outbox drains 1 ms and a policy inbox 2 ms after the commit (measured,
+  `apps/backend/test/support/InProcessCloudflare.test.ts`). On local workerd a
+  failed account write's first claim came 115 ms after the commit
+  (`apps/infra/test/local/redelivery.test.ts`, fast case, measured on
+  2026-12-08). A claim stores a recovery wake 2 seconds ahead before it runs; a
+  callback that fails is run again 2 seconds after it ends, doubling for 12
+  attempts, then hourly, and is never dropped (`defaultRetryPolicy`,
+  `AlarmCallback.ts:41-51`). A drain that finds the lease held reschedules
+  itself at the lease's expiry (`DurableObjects.ts:687-693`), and the scheduler
+  takes the later of the requested time and the pass's retry time
+  (`AlarmCallback.ts:373`). The in-process host measures each step on its
+  virtual clock: a failed write is retried at 2,002 ms and 6,002 ms after the
+  Submit ("fast: the drain's callback retries a failed write 2 s, then 4 s,
+  after each failure, and one Submit completes"), and a reminder whose commit
+  lands in its own alarm pass while another drain holds the outbox lease starts
+  its drain with no attempts, finds the lease busy and mails at the lease's
+  expiry ("a reminder's commit in its alarm pass, …", measured on 2026-12-08).
+  The policy inbox has its own callback and lease; do not treat its timing as
+  the aggregate outbox's timing. These are retry schedules, not delivery
+  deadlines. On beta.85 to beta.87 a commit also started a kick at once and
+  staged a 10-second backstop, and a failed callback backed off from 30 seconds
+  for 8 attempts; that history is why the deadlines below were first set.
+- Keep busy queues scheduled. Upstream beta.88 does it: a drain that finds the
+  lease held schedules itself at the lease's expiry, and a scheduling failure
+  fails the callback, which is then retried
+  (`packages/domain/src/DurableObjects.ts:589-595` in `repos/alchemy`). That was
+  the beta.84 to beta.87 patch's first purpose, so it is gone from the patch.
+  Upstream still acknowledges each row and deletes the lease without asking
+  whose lease it is (`:606`, `:609`), which the next bullet covers.
 - Check ownership before starting each row, acknowledging it or releasing the
-  lease. The patch prevents a stale drain from deleting a successor's row or
-  lease. It cannot cancel an already-started external call, so account writes
-  and mail must still tolerate repeats. Stored numeric leases remain readable
-  and writable. Structured leases are readable, but `WRITE_OWNER_LEASES` stays
-  false until the rollout condition in the patched-dependency section is met.
+  lease. The patch checks that the drain still holds the lease before it starts
+  a row, before it deletes one and before it releases the lease, and stops once
+  another drain has taken it (`isHeldBy`, `acknowledge` and `release`,
+  `@alchemy.run/domain/src/DurableObjects.ts:655-672`; the loop at `:696-706`).
+  A drain that lost its lease schedules nothing and leaves the rows to the drain
+  that took it; one whose lease was deleted rather than taken schedules a new
+  run at once (`:707-716`). It cannot cancel an already-started external call,
+  so account writes and mail must still tolerate repeats. Stored numeric leases
+  remain readable and writable. Structured leases are readable, but
+  `WRITE_OWNER_LEASES` stays false until the rollout condition in the
+  patched-dependency section is met.
 - Keep the account-write recheck as a second recovery path. `AccountWrite` first
   reads the current state ("Account write outcomes" below), then schedules
   `RecheckAccountWrite` at the event's commit time plus 2 minutes, before
@@ -1989,76 +2060,66 @@ decisions shape the next changes:
   (`packages/onboarding/test/AccountWrite.test.ts`, measured). The command
   records `AccountWriteRechecked`, under the pending attempt, only while
   `Finishing` holds a `Pending` attempt, and nothing after completion, a
-  resolution or an abandonment. The queue patch can now recover a slow failed
+  resolution or an abandonment. The queue's own retries recover a slow failed
   write before that recheck. The slow case of
   `apps/backend/test/support/InProcessCloudflare.test.ts` shows it on the
-  in-process host's virtual clock: a first write that outlives the 10-second
-  backstop, which finds the lease busy, is written again when the 60-second
-  lease expires, with no second Submit. Submit while `Finishing` with a pending
-  attempt stays the manual rescue: it records `SubmissionRepeated`, which stages
-  new work and a new backstop.
-- Scope reliability claims to their evidence. Two overlapping 12-second
-  failures, with the busy backstop moving its drain to the lease's expiry, and a
-  75-second takeover, whose stale holder neither acknowledges nor releases its
-  successor's row and lease, and stale owners, whose lease another drain takes
-  as they list or acknowledge a row, and foreign, structured and corrupt stored
-  leases, a refused reschedule, a failed lease release, and a backstop whose row
-  and lease release both fail, logging both in one Cause, are covered on the
-  in-process host (`apps/backend/test/support/InProcessCloudflare.test.ts`),
-  which runs the patched queue over Alchemy's alarm scheduler on a virtual clock
-  in Vitest, not on workerd. On local workerd, `redelivery.test.ts`'s fast case
-  is the smoke of the whole path: a failed account write redelivered by the real
-  alarm, with the callback backoff, until the workflow completes. Local workerd
-  tests also cover aggregate and emitting-view outboxes, and process replacement
-  after a committed delivery loses its answer. The latter completes before the
-  2-minute recheck from the retained inbox row and alarm when
-  `queue-faults.test.ts` runs alone on beta.85, and again on beta.86 with the
-  patch, where every `apps/infra/test/local` file passed run alone,
-  `redelivery.test.ts` 11 of 11, its overlap case included, and
-  `queue-faults.test.ts` 2 of 2 (measured on 2026-11-13). The full `test:local`
-  suite passed on beta.86 in the `local-tests` workflow at `6cf4f3d562` on
-  2026-11-13 (run 43399684642) and at `cab8c2d80d` on 2026-11-15 (run
-  43735808827), on GitHub's runners. Full `test:local` runs on one host failed
-  some of these cases on both releases, in different ways (measured on
-  2026-11-11). At the beta.84 base `e1a9f840ac` 7 of 50 files failed. There
-  `queue-faults.test.ts`'s lost-answer and ended-pass cases and the readers-hold
-  case (a workerd file then, on the in-process host since 2026-11-22) failed
-  with transport errors from their fixture Workers before their assertions ran.
-  At the beta.85 commit `ae3e2a9e82` 4 failed. There the same lost-answer case
-  and the readers-hold case reached their assertions and failed them: the lost
-  answer completed only after the 2-minute recheck
-  (`completedBeforeTheRecheck: false`), and the readers-hold case saw no hand-on
-  (`handedDeletion.runs` empty). Each passes at `ae3e2a9e82` when its file runs
-  alone. Why the full beta.85 run slips is not explained. In that run the
-  restarted workerd process took 55.4 seconds to start, against 7.4 seconds in
-  the base run; that the slow start delays the resumed drain is a guess. On
-  beta.86 the ended-pass case failed in one of seven logged full
-  `pnpm proof run local` runs of 2026-11-17 and 2026-11-18, which ran the files
-  one at a time where the runner now runs two (`localWorkers`), and passed alone
-  right after, seeing four committed transactions after the alarm pass where it
-  counted two (measured). The cause is known. The case watched every transaction
-  on the aggregate for a second after the pass, and the `ClientProgress` View's
-  catch-up run reads that instance with two transactions of its own, a `cursor`
-  and a `handoff` (`makeSource`, `packages/domain/src/Backfill.ts:680-707` in
-  `repos/alchemy`). Local workerd runs no deploy-time backfill, so the case's
-  own first command starts that run (`send` and `news`,
-  `@alchemy.run/domain/src/DurableObjects.ts:2259-2264`, `:2531-2538`). It
-  usually reaches the instance about half a second later, before the 2-second
-  reminder. When it is late, its reads land inside the watched second: 5.6
-  seconds late in the failing full run, in one of 10 runs of the original case
-  alone at a load of 8 to 10, and in 2 of 2 runs with the reminder moved to 300
-  ms (measured). The case now asserts what the patch promises: no transaction
-  after the pass fails, the alarm table gains no `domain:outbox` schedule after
-  it, and the transaction that ended the pass is the dispatcher's own delete of
-  the job's row (`apps/infra/test/local/queue-faults/worker.ts`). Each assertion
-  fails when the fixture plants its break, and the repaired case passes with the
-  300 ms reminder (measured on 2026-11-18). Since 2026-11-22 it stops once it
-  has read the queue after the pass, and no longer waits for the reminder's
-  delivery past the lease, which the in-process alarm-pass case above pins to
-  the second. These are local-host results, not production Cloudflare deployment
-  proof or an exactly-once guarantee. Existing rows already stuck without a
-  callback are not awakened by installing the patch; their recovery needs a
-  separate operation.
+  in-process host's virtual clock: a first write that outlives its claim's
+  2-second recovery wake runs once, and when it fails after 12 seconds it is
+  written again 2 seconds later, with no second Submit (measured on 2026-12-08).
+  Submit while `Finishing` with a pending attempt stays the manual rescue: it
+  records `SubmissionRepeated`, which stages new work.
+- Scope reliability claims to their evidence. The in-process host
+  (`apps/backend/test/support/InProcessCloudflare.test.ts`) runs the patched
+  queue over Alchemy's alarm scheduler on a virtual clock in Vitest, not on
+  workerd, and covers on beta.88: two overlapping 12-second failures that each
+  release their lease and are completed by the retries 2 and 4 seconds after
+  them ("overlap: …"); a write that outlives its 60-second lease, which no
+  second drain starts while it runs and which acknowledges its own row or
+  releases its own lease ("takeover: …"); a drain whose lease was taken, which
+  acknowledges no further row ("stale owner: …"); foreign, structured and
+  corrupt stored leases, a refused reschedule and a failed lease release
+  ("stored leases and storage faults: …"); and a retried drain whose row and
+  lease release both fail, which logs both in one Cause ("cleanup Cause: …"; all
+  measured on 2026-12-08, each red under a planted fault in the installed
+  `lib`). That the host, like workerd, runs one alarm of an object at a time,
+  which the takeover case rests on, is inferred for workerd. On local workerd,
+  `redelivery.test.ts`'s fast case is the smoke of the whole path: a failed
+  account write redelivered by the real alarm, with the callback backoff, until
+  the workflow completes, and `queue-faults.test.ts`'s lost-answer case
+  completes a delivery whose answer a process replacement lost from the retained
+  inbox row and alarm, by the callback's retry at least 2 seconds later and
+  before the 2-minute recheck (both measured on 2026-12-08). Its view-outbox
+  case holds a View's delivery until workerd resets the policy, and the row is
+  taken again at least 25 seconds after the fault, with no other command
+  (measured on 2026-12-08); the in-process `ack-failed` cases own queue
+  redelivery on its own, and this case shows only that a hung View delivery
+  arrives by either path (Alchemy's transit retry or Domain's queue retry). Its
+  ended-pass case retired with the kick beta.88 removed; the in-process case "a
+  reminder's commit in its alarm pass, …" holds its promise that a busy queue
+  keeps its rows and wake. One limit is open: a delivery whose handler hangs
+  outside `blockConcurrencyWhile` holds its object's alarm until the runtime
+  ends the handler, so nothing on that object runs meanwhile, its 2-second
+  recovery wake included (measured on local workerd, 157 seconds with no claim).
+  On Cloudflare, Durable Object alarm handlers have a 15-minute maximum
+  wall-time limit; when a hung handler hits it, the runtime terminates the
+  invocation and automatically retries the alarm (up to 6 retries with
+  exponential backoff from 2 seconds; Cloudflare Workers changelog 2024-02-23
+  and Durable Objects alarms docs, read through web search on 2026-12-08, not
+  measured on Cloudflare). `AccountWrite` and `CaseErasure` (50 seconds) and
+  `ReminderDelivery` (9 seconds) bound their own deliveries, and the other
+  policies call only Domain's objects, whose calls workerd's 30-second reset
+  bounds (inferred). A per-row deadline in the patched queue, below the
+  60-second lease, would close it generally; it is proposed, not built.
+  `domain-erasure.test.ts` shows on local workerd that a drain whose lease
+  another drain took neither acknowledges its row nor releases that lease, and
+  that a drain whose lease was deleted runs its row again. On beta.84 to beta.86
+  full `test:local` runs on one host failed some queue cases in ways their files
+  run alone did not (measured on 2026-11-11 and 2026-11-17), and the full suite
+  passed on beta.86 in the `local-tests` workflow at `6cf4f3d562` on 2026-11-13
+  (run 43399684642) and at `cab8c2d80d` on 2026-11-15 (run 43735808827). These
+  are local-host results, not production Cloudflare deployment proof or an
+  exactly-once guarantee. Existing rows already stuck without a callback are not
+  awakened by installing the patch; their recovery needs a separate operation.
 - Account write outcomes. `Finishing.accountWrite` is
   `Pending { attempt } | ResolutionRequired { attempt, reason, at } | Abandoned { attempt, reason, at }`
   (`packages/onboarding/src/Client/AccountWriteOutcome.ts`). A temporary fault
@@ -2069,8 +2130,8 @@ decisions shape the next changes:
   is acknowledged after the outcome is saved. A send that fails before its
   commit, or whose answer is lost after it, dies and is redelivered: the first
   saves on redelivery, and the second finds the saved resolution and writes no
-  more through the backstop and a rolled-back restart, proven on the in-process
-  host's virtual clock across a `HostProcess` restart, not on workerd
+  more through the queue's retry and a rolled-back restart, proven on the
+  in-process host's virtual clock across a `HostProcess` restart, not on workerd
   (`apps/backend/test/onboarding/account-resolution-faults.test.ts`; measured on
   local workerd until 2026-11-30, in a file of `apps/infra/test/local` that this
   replaced). `ResolutionRequired` and `Abandoned` stop rechecks, Submit and
@@ -2093,9 +2154,9 @@ decisions shape the next changes:
   because the recheck records nothing for a resolved attempt. `AccountWrite`
   first reads the current state with the aggregate client's `get`, because a
   delivery from an aggregate carries no state (`state: undefined`,
-  `@alchemy.run/domain/src/Kernel.ts:1002`) and a queue drain runs the rows it
+  `@alchemy.run/domain/src/Kernel.ts:1273`) and a queue drain runs the rows it
   listed after any later commit (`drain` in the patched
-  `@alchemy.run/domain/src/DurableObjects.ts:443-448`). A delivery whose attempt
+  `@alchemy.run/domain/src/DurableObjects.ts:696-706`). A delivery whose attempt
   is no longer pending, or that runs at or past its case's expiry, schedules and
   writes nothing (`AccountWrite.policy.ts:50-55`). That read cannot stop a call
   already running, nor a decision committed after it; the aggregate's attempt
@@ -2117,13 +2178,13 @@ decisions shape the next changes:
   `decide` rejects with `AccountResolutionDisabled` unless it is `record`, a
   missing one included. Since beta.85 a typed sender cannot leave the authority
   out, because `send` requires the context the command's middleware provides
-  (`@alchemy.run/domain/src/Aggregate.ts:299-311`), so only a request context
+  (`@alchemy.run/domain/src/Aggregate.ts:432-448`), so only a request context
   restored without it reaches that branch;
   `packages/onboarding/test/missing-authority.test.ts` drives it through the
   host's aggregate kit with such a context. The policy provides the Worker's
   value on its send, so a refused resolution fails the delivery and it is
   redelivered, never acknowledged. A command that can reject cannot be scheduled
-  (`@alchemy.run/domain/src/Aggregate.ts:346-350`), so each of the three is a
+  (`@alchemy.run/domain/src/Aggregate.ts:541-545`), so each of the three is a
   direct send carrying its sender's authority at that moment; no stored job can
   replay an older one. Absent or invalid, the adapter also keeps answering a
   not-onboardable account as a failed update, as before. Retained resolutions
@@ -2139,7 +2200,7 @@ decisions shape the next changes:
   checks the binding for both values and for each stage's row. The rollback
   floor is the first release that both reads the three events and gates their
   writers in `decide`; rolling back below it after one is stored fails decoding
-  (`Kernel.ts:306-311`), and earlier commits on this branch read them but do not
+  (`Kernel.ts:433-438`), and earlier commits on this branch read them but do not
   gate them. Rolling the binding back to absent keeps every reader and refuses
   every new resolution, retry and abandonment.
   `packages/onboarding/test/mixed-version.test.ts` decodes writer-enabled
@@ -2157,7 +2218,7 @@ decisions shape the next changes:
   is the full account; these are the rules. The first
   `AccountResolutionRequired` opens `AccountCase { openedAt, openedSeq }` on
   `Finishing`, and a retry or a later failure keeps it
-  (`ClientOnboarding.aggregate.ts:546`). A case is open while `Finishing`, an
+  (`ClientOnboarding.aggregate.ts:547`). A case is open while `Finishing`, an
   abandoned write included; a retry that completes keeps it on `Completed`.
   `AccountCaseRetention` reads the current state and, only for the event that
   opened the case, schedules `ReviewAccountCase` at 7 days (`review`) and 28
@@ -2170,7 +2231,7 @@ decisions shape the next changes:
   timer acts on a later case. Expiry turns an open case into
   `Expired { expiredAt, caseOpenedAt, erasedThrough, reminders }`, with no
   profile, and drops the anchor from a resolved `Completed`, which keeps its
-  profile as account data (`ClientOnboarding.aggregate.ts:647-669`).
+  profile as account data (`ClientOnboarding.aggregate.ts:648-670`).
   `toProgress(Expired)` is `not-started` with no `next`.
 - Erase through the expiry event. `CaseErasure` reacts to `AccountCaseExpired`.
   It reads the current state and erases only an `Expired` whose `erasedThrough`
@@ -2180,14 +2241,14 @@ decisions shape the next changes:
   client's erasure ledger (next bullet) and erases nothing until the row is
   stored. A ledger that fails or misses its 4-second deadline is
   `CaseStoreUnavailable`, logged as `Case erasure ledger unavailable`; that is
-  the error's only producer (`CaseStore.ts:131-148`). It then calls the patched
+  the error's only producer (`CaseStore.ts:132-149`). It then calls the patched
   `DomainErasure.eraseHistory` through that seq, cancelling every scheduled job
   in `Expired` and otherwise only the case's three timer ids, then purges every
   other policy's undelivered inbox rows through it, a list derived from
-  `Onboarding.definitions.policies` (`CaseStore.ts:58`), then erases the
+  `Onboarding.definitions.policies` (`CaseStore.ts:59`), then erases the
   `ClientProgress` View's input rows of that client through it with the patched
   `DomainErasure.eraseView`, for every view of `Onboarding.views`
-  (`CaseStore.ts:60`, `:101-120`). The View keeps its snapshot, which holds what
+  (`CaseStore.ts:61`, `:102-121`). The View keeps its snapshot, which holds what
   the aggregate keeps, as a tombstone: its checkpoint turns a late redelivery of
   an erased seq into a no-op. `Behind`, a stored version below the seq, logs
   `Account case erase skipped` and acknowledges. A View behind the seq logs
@@ -2196,14 +2257,14 @@ decisions shape the next changes:
   seq is staged before `CaseErasure`'s in the same queue, so a View behind it is
   transient. Any other failure dies for redelivery. For an expired case the
   policy then raises the `expired` alert and sends
-  `ConfirmCaseErased { through }`, whose `CaseErased` returns the workflow to
-  `NotStarted` with its reminder preference
-  (`ClientOnboarding.aggregate.ts:671-685`), so the client can start again. The
+  `ConfirmCaseErased { userId, through }`, whose `CaseErased` returns the
+  workflow to `NotStarted` with its reminder preference
+  (`ClientOnboarding.aggregate.ts:672-686`), so the client can start again. The
   erase keeps the version, so `CaseErased` is numbered after the expiry and
   after any event recorded while `Expired`, such as a stop
   (`packages/onboarding/test/CaseErasure.story.test.ts:209-231`). The auth
   account stays.
-- Delete an account on request. `DeleteAccount { target }`, with `Session`, is
+- Delete an account on request. `DeleteAccount { userId }`, with `Session`, is
   on `ClientOnboardingApi`. `ownWorkflow` runs first, so only the client
   themself deletes; anyone else gets `OnboardingForbidden`. In `Deleted` it
   records nothing, so a resend changes nothing. In any other state it requires a
@@ -2225,13 +2286,13 @@ decisions shape the next changes:
   `Deleted` whose `erasedThrough` is the event's seq
   (`CaseErasure.policy.ts:38-39`). `CaseStore.eraseDeletion` is a second
   operation because an External System's args are struct fields, never a union
-  (`repos/alchemy/packages/domain/src/ExternalSystem.ts:207-216`).
+  (`repos/alchemy/packages/domain/src/ExternalSystem.ts:209-218`).
   `CaseStoreLive` records a `Deletion` ledger row first, then erases the history
   through the seq with `cancelAllScheduledInState: "Deleted"`, so every job
   stored at the erase goes, and `unlistInState: "Deleted"`, then purges every
   other policy's undelivered rows through it and erases the View's input rows
   with the same `unlistInState`, which also unlists the View's key and closes
-  its open sockets (`CaseStore.ts:62-123`, `:131-141`). Only then does
+  its open sockets (`CaseStore.ts:63-126`, `:134-145`). Only then does
   `AccountStatus.deleteAuthUser` call the auth Worker's `DeleteAuthUser` with
   the account write key, for the aggregate's own id, never a payload field.
   Postgres goes last, because once the user row is gone nothing can sign in as
@@ -2255,45 +2316,59 @@ decisions shape the next changes:
   out while the auth user exists, as for a stop. `Deleted` is final for that
   user id. The user id itself outlives the erase: as the name of every object
   that held the workflow, in the `Deletion` ledger row for 37 days, in the six
-  policies' `seen:` markers for good, and in log lines such as
-  `Account deletion erase skipped` and `Account not deletable`
+  policies' `seen:` markers for good, because both Onboarding entries keep every
+  delivery mark (`retention`,
+  `apps/backend/src/onboarding/onboardingPlatform.ts`; pinned by
+  `apps/backend/test/onboarding/onboardingPlatform.test.ts`, and both deployable
+  entries' wiring pinned by `apps/infra/test/node/composeAuth.test.ts`), and in
+  log lines such as `Account deletion erase skipped` and `Account not deletable`
   (`docs/guides/personal-data.md` rows O8, O9 and L1; whether that is acceptable
   is the owner's open decision D6 there). The `ClientProgress` View keeps it
   too, as the name of its object and in its snapshot's checkpoint key
   `ClientOnboarding/<userId>`, which the erase keeps as the tombstone that turns
-  a late redelivery into a no-op (personal-data row O12). beta.85 added two
-  stores that name the id: the aggregate's backfill registration, `bf:id`, and
-  its row in `Onboarding.DomainDirectory`, which the patched host writes after
-  an instance's first accepted commit
-  (`@alchemy.run/domain/src/DurableObjects.ts:858-864`, `:995-1019`, as
-  patched). The View's key has the same two, registered on its first delivery.
-  The deletion erase drops both on the aggregate and on the View, and keeps the
-  id-free `registered` flag beside an id-free `bf:unlisted` mark (`:1122-1130`,
-  `:1435-1440`, `:2984-2994`, as patched). A listing still in flight when the
-  erase commits finds the mark before it stores `bf:id`, and takes back the row
-  it wrote. A later accepted command lists nothing (measured:
-  `apps/infra/test/local/domain-erasure.test.ts`, an overlapped and a failed
-  listing, and `account-deletion.test.ts`, local workerd), and when the row is
-  still there it deletes it again
-  (`@alchemy.run/domain/src/DurableObjects.ts:1004-1014`, as patched; inferred
-  from source). An owner's resent deletion or a `reapply` repeats the erase and
-  its walk. So `bf:id` never returns. The row can stay when the take-back fails,
-  when the directory stored the row but its answer kept failing in transit for
-  the minute the host retries, or when the erase falls inside a directory leaf's
-  split (inferred from source, not tested; "Patched dependencies"). Nothing
-  sends a command to a deleted workflow by itself, so it stays until the owner
-  resends the deletion (`pnpm client-maintenance delete`) or runs `reapply`
-  while the `Deletion` ledger row lasts. An erased case or an expired churn
-  keeps both, because that workflow lives on. A signed-in client's rejected
-  command or refused read that names another id stores that id nowhere
-  (`account-deletion.test.ts`, local workerd; "Patched dependencies"). After a
-  restore or a rollback, `reapply` repeats the deletion and calls
-  `DeleteAuthUser` again (`docs/guides/client-maintenance.md` section 7). The
-  www-app's `/account` screen sends it once the client types their own email
-  address, read through `AuthSession.signedInEmail` and compared trimmed and
-  case-insensitively in the browser only, under one `ClientCommandId` that a
-  retry after a lost reply reuses, then signs out through `AuthSession` and
-  shows the deleted notice on the signed-out home page
+  a late redelivery into a no-op (personal-data row O12). Its snapshot also
+  keeps, since beta.88, the last command id that reached it from the aggregate
+  (`emitted[stream].commandId`), and a `ClientCommandId` starts with the user id
+  (`StoredViewSnapshot`, `packages/domain/src/Platform.ts:850-888` in
+  `repos/alchemy`; inferred from source). Each policy object that accepted a
+  delivery keeps, beside each `seen:` marker, its retention index row
+  `aged:deliveries:<stamp>:seen:ClientOnboarding/<userId>:<seq>`, which beta.88
+  writes under any retention (personal-data row O9). Domain's backfill directory
+  lists the aggregate, the View's key and, since beta.88, each policy object,
+  under `ClientOnboarding/<userId>` for an unkeyed policy, and each of them
+  stores `bf:id` (`registryName` and the policy's `receive`,
+  `packages/domain/src/DurableObjects.ts:1129-1130`, `:2858-2862` in
+  `repos/alchemy`). Upstream lists an instance after its first accepted commit,
+  through a job stored in that commit, and retries a failed listing every 2
+  seconds; a rejected command stores nothing (measured on local workerd in
+  `apps/infra/test/local/domain-erasure.test.ts`, "a rejected command stores
+  nothing, so upstream lists only an instance that committed"). The deletion
+  erase deletes `bf:id` and sets the id-free `registered` flag and `bf:unlisted`
+  mark on the aggregate, the View's key and each of the six policy objects,
+  creating one for a policy that never received a delivery, then walks each
+  object's directory row out ("Patched dependencies"). A listing still in flight
+  when the erase commits, or one that fails, schedules a durable take-back job
+  in the transaction that sees the mark; the job's payload holds the user id
+  until a walk succeeds, and a failed walk is redelivered 2 seconds later,
+  doubling, then hourly, never dropped, each failure logged as
+  `Directory take-back failed; the job is delivered again, and reapply repeats the walk`
+  with the row's `source` and no id (measured on local workerd in
+  `domain-erasure.test.ts`, the take-back cases). A later delivery or event
+  stores no `bf:id` and lists nothing. So the directory keeps the id only while
+  a take-back is unconfirmed, and when the erase falls inside a directory leaf's
+  split, which copies its rows outside one transaction (a leaf splits only past
+  256 instances; inferred from source, not tested; personal-data row O11). An
+  owner's resent deletion or a `reapply` repeats the erase and its walks. An
+  erased case or an expired churn keeps the listings, because that workflow
+  lives on. A signed-in client's rejected command or refused read that names
+  another id stores that id nowhere (`account-deletion.test.ts`, local workerd;
+  "Patched dependencies"). After a restore or a rollback, `reapply` repeats the
+  deletion and calls `DeleteAuthUser` again (`docs/guides/client-maintenance.md`
+  section 7). The www-app's `/account` screen sends it once the client types
+  their own email address, read through `AuthSession.signedInEmail` and compared
+  trimmed and case-insensitively in the browser only, under one
+  `ClientCommandId` that a retry after a lost reply reuses, then signs out
+  through `AuthSession` and shows the deleted notice on the signed-out home page
   (`apps/www-app/src/pages/account/`). The typed address stops accidents; the
   freshness check is the control, so the address is never sent. Without a loaded
   address the form stays closed and offers a retry. On
@@ -2315,7 +2390,7 @@ decisions shape the next changes:
   (`better-auth/dist/plugins/magic-link/index.mjs:157-166` at 1.7.10); the page
   says so on the delete form and clears the query from the address. The resend
   is decided afresh because a rejected command stores no receipt
-  (`@alchemy.run/domain/src/DurableObjects.ts:958-959`, as patched;
+  (`@alchemy.run/domain/src/DurableObjects.ts:1633`;
   `ClientOnboardingApi.test.ts`, "deletes on a resend under the id a stale
   session's deletion was refused under"). A retry rarely gets the stored reply:
   `DeleteAuthUser` usually runs right after the commit and removes the user's
@@ -2336,7 +2411,7 @@ decisions shape the next changes:
   owner's, below.
 - Let the owner delete an account on a request that arrives outside the app,
   such as an emailed one from a client locked out of their session.
-  `DeleteClientAccount { target, requestId }` is the only request on
+  `DeleteClientAccount { userId, requestId }` is the only request on
   `ClientMaintenanceDeletionApi`, on its own path,
   `/maintenance/client-account-deletion`, under the same `MaintenanceCommandId`
   middleware as `ClientMaintenanceApi`, and is sent with
@@ -2347,14 +2422,14 @@ decisions shape the next changes:
   `CaseErasure` erase and auth delete follow, and `Deleted` records nothing. It
   is a second command, not `DeleteAccount` with a second authorisation, because
   a command's middleware is fixed on the command and every Api serving it must
-  provide it (`@alchemy.run/domain/src/Command.ts:34-38`, `:262-266`;
-  `Api.ts:454-460`), so `DeleteAccount` on the maintenance Api would need a
+  provide it (`@alchemy.run/domain/src/Command.ts:32-36`, `:350-354`;
+  `Api.ts:528-534`), so `DeleteAccount` on the maintenance Api would need a
   `Session`, and `ownWorkflow` admits only the client. Instead it declares
   `MaintenanceDeletionGate`, and `decide` rejects with
   `MaintenanceDeletionRefused` unless the sender provides
   `MaintenanceDeletionAuthority`, which only the receiver's deletion Api does
   (`ClientOnboarding.aggregate.ts:231-233`). Being able to reject keeps it off
-  every schedule (`@alchemy.run/domain/src/Aggregate.ts:346-350`). The receiver
+  every schedule (`@alchemy.run/domain/src/Aggregate.ts:541-545`). The receiver
   admits it, after the capability check, whether or not `ACCOUNT_RESOLUTION` is
   `record`
   (`apps/backend/src/onboarding/maintenance/clientMaintenanceReceiver.ts:289-293`),
@@ -2370,7 +2445,7 @@ decisions shape the next changes:
   erase returns the first receipt. The erase deletes receipts through its seq,
   so a resend after it is decided again and answers `already-deleted` with the
   same `requestedAt` (traced from the patched
-  `@alchemy.run/domain/src/DurableObjects.ts:1107-1115`, not measured).
+  `@alchemy.run/domain/src/DurableObjects.ts:2531-2544`, not measured).
 - Know the target before deleting it. The receiver serves a JSON preview,
   `/maintenance/client-account-deletion/preview`
   (`packages/onboarding/src/ClientMaintenanceDeletionPreview.ts`), under the
@@ -2430,36 +2505,39 @@ decisions shape the next changes:
   sections 5 and 6 are the full account.
 - Keep an aggregate's seqs monotonic across a restore. A point-in-time restore
   rewinds the aggregate's version, while every policy keeps its
-  `seen:<source>:<seq>` markers and the ledger keeps its rows. Every policy
-  `from: ClientOnboarding`, `AccountWrite` and `Reminders` included, drops a new
-  event at a reused seq as already seen (the inbox's `seen:` check,
-  `@alchemy.run/domain/src/DurableObjects.ts:1569-1580`, as patched), and the
+  `seen:<source>:<seq>` markers, which both Onboarding entries never prune
+  (`onboardingPlatform.ts`; beta.88's default would prune them after 7 days,
+  `retentionWindows`, `@alchemy.run/domain/src/DurableObjects.ts:372-376`), and
+  the ledger keeps its rows. Every policy `from: ClientOnboarding`,
+  `AccountWrite` and `Reminders` included, drops a new event at a reused seq as
+  already seen (the inbox's `seen:` check,
+  `@alchemy.run/domain/src/DurableObjects.ts:3361-3376`), and the
   `ClientProgress` View drops it below its checkpoint. So after a restore a
   Submit never reaches the account write, and a step schedules no reminders,
   until the version passes what the policies saw. On a stage that has erased a
   case, deleted an account or expired a churned workflow, the restore also
   brings erased data back, and a restored deletion keeps its workflow. Rolling
   `record` back does not end that, because `ExpireAccountCase` has no gate
-  (`ClientOnboarding.aggregate.ts:430-436`), so a case `record` opened still
+  (`ClientOnboarding.aggregate.ts:431-437`), so a case `record` opened still
   expires and is erased. Therefore, on every stage, before any restore of a
   client's onboarding aggregate, the owner has the maintenance ingress deployed
   and a usable key, and runs `pnpm client-maintenance reapply` for that client
   as soon as the restore completes (`docs/guides/client-maintenance.md` section
   7). The ingress is a separate opt-in from `ACCOUNT_RESOLUTION=record`, and
   nothing pauses a restored workflow in between. The owner restores only the
-  `Onboarding.ClientOnboardingAggregate` object, never the client's
-  `CaseErasureLedger`, a policy object or the `ClientProgress` View, which
-  `reapply` seeds from the aggregate: a ledger restored to before an erase has
-  lost its row (`CaseStore.ts:132-141`), and `reapply` then lists no row for
-  that erase and leaves its erased data. `CaseReapply.reapply`
-  (`CaseStore.ts:538-586`) reads the ledger and raises the version to the
-  highest of the patched host's `seenThrough`, which reads every policy of the
-  aggregate's model `from` the aggregate and the checkpoint of every View keyed
-  by it (`@alchemy.run/domain/src/DurableObjects.ts:3092-3128`, as patched), and
-  every row (`advanceVersion`, which never lowers it). It then resets the View's
-  key to the aggregate's current state and version with the patched
-  `DomainErasure.seedView`, which raises the View's own version, so an open
-  watch receives the restored state (`advance` in `CaseStore.ts:252-273`).
+  object `Onboarding.ClientOnboardingAggregate/<userId>` of the class
+  `Onboarding.Domain`, never the client's `CaseErasureLedger`, a policy object
+  or the `ClientProgress` View, which `reapply` seeds from the aggregate: a
+  ledger restored to before an erase has lost its row (`CaseStore.ts:134-145`),
+  and `reapply` then lists no row for that erase and leaves its erased data.
+  `CaseReapply.reapply` (`CaseStore.ts:554-602`) reads the ledger and raises the
+  version to the highest of the patched host's `seenThrough`, which reads every
+  policy of the aggregate's model `from` the aggregate and the checkpoint of
+  every View keyed by it (`@alchemy.run/domain/src/DurableObjects.ts:5181-5217`,
+  as patched), and every row (`advanceVersion`, which never lowers it). It then
+  resets the View's key to the aggregate's current state and version with the
+  patched `DomainErasure.seedView`, which raises the View's own version, so an
+  open watch receives the restored state (`advance` in `CaseStore.ts:256-276`).
   Without the seed, the View drops the next event, and a re-expiry stalls the
   client's queue (measured on local workerd with the seed removed, the
   churn-restore case of `apps/infra/test/local/account-deletion.test.ts`). It
@@ -2485,7 +2563,7 @@ decisions shape the next changes:
   only `reapply` sends them
   (`packages/onboarding/src/Client/ExpireRestoredCase.command.ts`,
   `ExpireRestoredWorkflow.command.ts`, `DeleteRestoredAccount.command.ts`,
-  `ClientOnboarding.aggregate.ts:437-456`). A `DeleteAuthUser` that fails, or
+  `ClientOnboarding.aggregate.ts:438-457`). A `DeleteAuthUser` that fails, or
   whose account write key is missing or refused, fails the run with a 503, and
   running it again is safe; a user who is not a `client` is reported as
   `not-deletable`. `reapply` needs the maintenance key only, not
@@ -2566,10 +2644,11 @@ decisions shape the next changes:
   `ACCOUNT_CASE_TIMINGS`, JSON in whole seconds with review before final notice
   before expiry, and uses the constants when it is unbound
   (`onboarding/recording/CaseTimings.ts`). Bind it only through
-  `caseTimingsBinding`, packed as `REMINDER_OFFSETS` is. `composeTestStack`
-  binds 20, 40 and 60 seconds (`apps/infra/test/composeTestStack.ts:27`). Short
-  timings reach the timers, the alerts and the `AccountWrite` skip, not the
-  maintenance guard in `decide`, which reads the 30-day constant.
+  `caseTimingsBinding`, which binds its JSON text as `REMINDER_OFFSETS`'s does.
+  `composeTestStack` binds 20, 40 and 60 seconds
+  (`apps/infra/test/composeTestStack.ts:37`). Short timings reach the timers,
+  the alerts and the `AccountWrite` skip, not the maintenance guard in `decide`,
+  which reads the 30-day constant.
 - Retention ships dormant and has a floor. A case opens only on
   `AccountResolutionRequired`, whose writer `decide` refuses without
   `ACCOUNT_RESOLUTION=record`, and every `stageSettings` row is `retry`, so the
@@ -2577,15 +2656,15 @@ decisions shape the next changes:
   Workers, the www-app and `tools/client-maintenance`, built from one head.
   Binding `record` stays the later explicit change above. The rollback floor is
   that release's head. Domain decodes the stored state with the running schema
-  on every command (`@alchemy.run/domain/src/Kernel.ts:1101`) and the events it
-  delivers by tag (`Kernel.ts:306-311`), and does not replay history at the pin,
+  on every command (`@alchemy.run/domain/src/Kernel.ts:1636`) and the events it
+  delivers by tag (`Kernel.ts:433-438`), and does not replay history at the pin,
   so an older Worker fails on a stored `Expired` or a retention event. A
   rollback below it through Alchemy also deletes every ledger row: a Durable
   Object class the previous deploy hosted and the current one does not is
   exported as `{ state: "deleted" }`
-  (`repos/alchemy/packages/cloudflare/src/Workers/WorkerProvider.ts:3601-3611`,
-  `:3714-3717`, `:3742-3744`, `:5965-5967`), and Alchemy's own comment says
-  deleting destroys the namespace's data (`:3636-3640`; not measured). Retire
+  (`repos/alchemy/packages/cloudflare/src/Workers/WorkerProvider.ts:3606-3616`,
+  `:3720-3723`, `:3748-3750`, `:6291-6293`), and Alchemy's own comment says
+  deleting destroys the namespace's data (`:3641-3645`; not measured). Retire
   `CaseErasureLedger` only once no case has been erased for 37 days. The
   retention values are engineering defaults chosen with the owner, not legal
   deadlines.
@@ -2593,8 +2672,8 @@ decisions shape the next changes:
   `OnboardingStarted`, `ProfileSaved`, `TermsAccepted` and `OnboardingResumed`
   starts one: its `seq` (`generationOf` in
   `packages/onboarding/src/Client/Generation.ts`; Domain numbers events from 1,
-  `@alchemy.run/domain/src/Aggregate.ts:50-51`). `evolve` reads it from the
-  envelope (`Aggregate.ts:157-162`) into `NeedsProfile`, `NeedsTerms` and
+  `@alchemy.run/domain/src/Aggregate.ts:62-63`). `evolve` reads it from the
+  envelope (`Aggregate.ts:222-227`) into `NeedsProfile`, `NeedsTerms` and
   `ReadyToSubmit`. The `Reminders` policy
   (`packages/onboarding/src/Client/Reminders.policy.ts`), separate from
   `AccountWrite` so one failing cannot hold the other, reacts to the same four
@@ -2616,10 +2695,10 @@ decisions shape the next changes:
   `ReminderMail` External System with the user id, the stage and the delivery
   key. It is separate from `Reminders` because a policy's inbox drains in order
   and stops at a failed row (`drain` in
-  `@alchemy.run/domain/src/DurableObjects.ts:443-448`, as patched), so a mail
-  outage would hold the scheduling of the next generation's timers.
-  `ReminderMailLive` (`apps/backend/src/onboarding/ReminderMail.ts`) fetches the
-  address with `GetContact`, renders the stage's English copy
+  `@alchemy.run/domain/src/DurableObjects.ts:696-706`), so a mail outage would
+  hold the scheduling of the next generation's timers. `ReminderMailLive`
+  (`apps/backend/src/onboarding/ReminderMail.ts`) fetches the address with
+  `GetContact`, renders the stage's English copy
   (`apps/backend/src/onboarding/ReminderEmails.ts`), sends it through `Mailer`,
   and logs `Reminder sent` with `deliveryKey`, `stage` and `messageId`. The copy
   is a draft for review. The templates live beside the adapter, not in
@@ -2633,14 +2712,19 @@ decisions shape the next changes:
   key and the failure's tag, never the address. `ReminderDelivery` first reads
   the current state, as `AccountWrite` does, and sends nothing for a reminder
   that is no longer due, such as one a drain listed before an erase deleted its
-  row. The mail attempt has an 8-second deadline (`ReminderMail.ts:86`), within
+  row. The mail attempt has an 8-second deadline (`ReminderMail.ts:87`), within
   which `MailerCloudflare` bounds the send itself at 5 seconds, and the policy
   bounds the whole delivery, the state read included, at 9 seconds
-  (`ReminderDelivery.policy.ts:40-43`), under the 10-second backstop, so a
-  failed first attempt has ended when the backstop redelivers it. The state read
-  and `GetContact` have no bound of their own, so a delivery that does not
-  finish ends at the first of the three bounds to fire, and that bound decides
-  the lines: the send's 5 seconds logs `Mail send timed out` and then
+  (`ReminderDelivery.policy.ts:40-43`). The 9 and 8 seconds were set under
+  beta.87's 10-second backstop, so a failed first attempt had ended when the
+  backstop redelivered it. beta.88 has no backstop: a failure is redelivered 2
+  seconds after the attempt ends, and the claim's 2-second recovery wake starts
+  no second run while the first holds the object's alarm (measured on the
+  in-process host; inferred for workerd). The bounds were kept on 2026-12-08
+  because each still bounds one attempt and nothing they guard breaks (traced).
+  The state read and `GetContact` have no bound of their own, so a delivery that
+  does not finish ends at the first of the three bounds to fire, and that bound
+  decides the lines: the send's 5 seconds logs `Mail send timed out` and then
   `Reminder not sent` with `error=MailUnavailable`, the attempt's 8 seconds logs
   only `Reminder not sent` with `error=TimeoutError`, and the delivery's 9
   seconds logs `Reminder delivery timed out` at ERROR with `userId`, `stage` and
@@ -2649,13 +2733,14 @@ decisions shape the next changes:
   "Reminder mail", lists which fires first). The 9-second line is measured on
   `Domain.InMemory` (`ReminderDelivery.story.test.ts`, "ends a delivery whose
   mail has not finished after 9 seconds"). The reminder case in
-  `apps/backend/test/support/InProcessCloudflare.test.ts` measures the backstop
-  on the in-process host's virtual clock in Vitest, not on workerd: a delivery
-  that fails when the reminder falls due, 2 seconds after the start, is sent
-  once by the backstop exactly 10 seconds later, under the same delivery key.
-- Let a client stop reminders. `StopReminders { target }`, with `Session`,
+  `apps/backend/test/support/InProcessCloudflare.test.ts` measures the
+  redelivery on the in-process host's virtual clock in Vitest, not on workerd: a
+  delivery that fails when the reminder falls due, 2,002 ms after the start, is
+  sent once by the callback's retry 2 seconds later, under the same delivery key
+  (measured on 2026-12-08).
+- Let a client stop reminders. `StopReminders { userId }`, with `Session`,
   records `RemindersStopped` once, in any state but `Completed` and `Deleted`
-  (`ClientOnboarding.aggregate.ts:352-356`). Every state but `Completed` and
+  (`ClientOnboarding.aggregate.ts:353-357`). Every state but `Completed` and
   `Deleted` carries `reminders: "active" | "stopped"`, `NotStarted`,
   `Finishing`, `Expired` and `Churned`'s `resume` included, and every step
   carries it forward, so a stop before the start, before a churn or before an
@@ -2684,12 +2769,17 @@ decisions shape the next changes:
   (`onboarding/recording/ReminderOffsets.ts`), which reads `REMINDER_OFFSETS`,
   JSON in whole seconds with an optional `expireAfterChurn`, and fails init on a
   missing or invalid value. `composeTestStack` binds 60 seconds. Bind it only
-  through `reminderOffsetsBinding` in that module, which packs it with
-  `packEnvValue`, so the init read gives back the text as bound. Alchemy's init
-  Config interceptor reads a value through `RuntimeContext.get`, which parses a
-  raw JSON value into an object (`alchemy/src/RuntimeContext.ts:191-207`), and
-  since beta.85 serialises a parsed value back to text before the `Config`
-  schema reads it (`alchemy src/Platform.ts:579-594`). Only test files under
+  through `reminderOffsetsBinding` in that module, which binds the JSON text
+  itself as a plain-text binding. Since beta.88 a Worker's `Config` hands a
+  bound string to the schema unchanged and unwraps only Alchemy's Redacted
+  marker (`runtimeConfigProvider`, `alchemy/src/Runtime.ts:57-75`, installed
+  over the Worker's environment at `alchemy/src/Workers/Worker.ts:142-148`), so
+  beta.87's `packEnvValue`, which quoted the JSON, is gone; quoted, the read
+  fails `Expected object` (measured:
+  `apps/backend/test/onboarding/recording/ReminderOffsets.test.ts` and
+  `CaseTimings.test.ts`, red on the quoted binding). Those tests build the
+  provider by hand as the Worker does; the real path runs on local workerd in
+  `apps/infra/test/local/onboarding-entry.test.ts`. Only test files under
   `apps/infra/test` bind it, `composeTestStack`
   (`apps/infra/test/composeTestStack.ts`), the local entry test and
   `local/churn-expiry.test.ts` among them, so no stage can receive short
@@ -2710,7 +2800,7 @@ decisions shape the next changes:
   also reacts to `Churned`. It reads the current state, because a delivery
   carries none, and for a `Churned` one schedules
   `ExpireWorkflow { generation }` at its `churnedAt`, the `Churned` event's
-  commit time (`@alchemy.run/domain/src/Kernel.ts:982-988`, `:1103`), plus
+  commit time (`@alchemy.run/domain/src/Kernel.ts:1253-1260`, `:1638`), plus
   `ReminderOffsets.expireAfterChurn`, name `expire:<generation>` of
   `resume.generation` (`churnExpiry` in
   `packages/onboarding/src/Client/churnExpiry.ts`, called from
@@ -2748,26 +2838,26 @@ decisions shape the next changes:
   armed from an activity, which only a test stack with `expireAfterChurn` bound
   could hold, names the same `expire:<generation>`, so the `Churned` delivery
   replaces it with the later churn-anchored time
-  (`@alchemy.run/domain/src/Aggregate.ts:313-327`; the host keys the timer by
-  name, `@alchemy.run/domain/src/DurableObjects.ts:1180-1192`, as patched); one
-  that fires first decides exactly as before, and the delivery's arming then
-  arms the name again, and its second fire records nothing, because
-  `WorkflowExpired` already made the state `NotStarted`. After a restore,
-  `reapply` erases a held `Churn` row again and expires a restored workflow
-  again with `ExpireRestoredWorkflow`. It also arms the expiry of a workflow
-  that is `Churned` when it runs, through the same `churnExpiry`, and logs
-  `Workflow expiry armed`: a churn alarm that fires before `reapply` commits at
-  a reused seq, and `Reminders` drops that `Churned` delivery as seen. The job
-  has the same name and time as the one `Reminders` arms, and each `reapply` run
-  arms it under a fresh arming id, so a repeat replaces the pending job at the
-  same time and it fires once; once that expiry has run, the state is
-  `NotStarted` and `reapply` arms nothing. Each run that arms logs the line
-  (`apps/backend/src/onboarding/CaseStore.ts:518-536`; `CaseStore.test.ts`,
-  "arms the expiry of a workflow that churned unseen by Reminders, from its
-  churn, once"). `ExpireWorkflow.story.test.ts`, `Reminders.story.test.ts`,
-  `Reminders.test.ts` (a `Churned` delivery that runs after a resume or a later
-  churn) and `apps/infra/test/local/churn-expiry.test.ts` (local workerd,
-  profile gone from the aggregate's storage) cover it.
+  (`@alchemy.run/domain/src/Aggregate.ts:450-462`; the host keys the timer by
+  name, `@alchemy.run/domain/src/DurableObjects.ts:2603-2637`); one that fires
+  first decides exactly as before, and the delivery's arming then arms the name
+  again, and its second fire records nothing, because `WorkflowExpired` already
+  made the state `NotStarted`. After a restore, `reapply` erases a held `Churn`
+  row again and expires a restored workflow again with `ExpireRestoredWorkflow`.
+  It also arms the expiry of a workflow that is `Churned` when it runs, through
+  the same `churnExpiry`, and logs `Workflow expiry armed`: a churn alarm that
+  fires before `reapply` commits at a reused seq, and `Reminders` drops that
+  `Churned` delivery as seen. The job has the same name and time as the one
+  `Reminders` arms, and each `reapply` run arms it under a fresh arming id, so a
+  repeat replaces the pending job at the same time and it fires once; once that
+  expiry has run, the state is `NotStarted` and `reapply` arms nothing. Each run
+  that arms logs the line (`apps/backend/src/onboarding/CaseStore.ts:534-552`;
+  `CaseStore.test.ts`, "arms the expiry of a workflow that churned unseen by
+  Reminders, from its churn, once"). `ExpireWorkflow.story.test.ts`,
+  `Reminders.story.test.ts`, `Reminders.test.ts` (a `Churned` delivery that runs
+  after a resume or a later churn) and
+  `apps/infra/test/local/churn-expiry.test.ts` (local workerd, profile gone from
+  the aggregate's storage) cover it.
 - Make repeats explicit in `decide`. A repeat that changes nothing decides no
   events, such as `AcceptTerms` in `ReadyToSubmit`, `StartOnboarding` after the
   start, `Submit` in `Completed`, or a reminder for a stale generation. `Submit`
@@ -2778,9 +2868,9 @@ decisions shape the next changes:
   update is pending. It is not a list of remaining steps.
 - Take no cross-request primitives for concurrency. Domain's host serializes the
   commands of one object with `blockConcurrencyWhile`
-  (`@alchemy.run/domain/src/Cloudflare/index.ts:146-150`, as patched); our code
-  adds no semaphore, queue or lock. No command makes an outbound call, so the
-  commands of one workflow run one at a time.
+  (`@alchemy.run/cloudflare/src/Workers/ObjectHost.ts:79-83`); our code adds no
+  semaphore, queue or lock. No command makes an outbound call, so the commands
+  of one workflow run one at a time.
 - Bound what a client may send. A new display name is at most 64 Unicode code
   points: `SaveProfile` takes `ProfileInput`
   (`packages/onboarding/src/ProfileInput.ts`), and the www-app's profile form
@@ -2802,29 +2892,36 @@ decisions shape the next changes:
   (`effect/src/http/HttpServerRequest.ts:601-603`, `:661-686`), but it is unset
   by default (`effect/src/http/HttpIncomingMessage.ts:142-145`) and the
   Onboarding Worker sets none. A `POST` without `application/x-ndjson`, the type
-  `Domain.protocolHttp` sends (`@alchemy.run/domain/src/Api.ts:1279-1282`,
+  `Domain.protocolHttp` sends (`@alchemy.run/domain/src/Api.ts:1636-1639`,
   `effect/src/rpc/RpcSerialization.ts:192`), gets an empty 415. One whose body
   passes 2048 bytes gets 413, read no further than the chunk that passes it, and
   one with an empty or missing body gets 400: Effect 4.1 reads a missing body as
   an empty stream, so the two answer alike
   (`effect/src/http/HttpServerRequest.ts:596-598`, `:986-995`;
   `RequestBounds.test.ts`). A `GET`, so every live read, passes through. The
-  largest `SaveProfile` the client sends measured 729 bytes on beta.85, with 64
-  control characters escaped to six bytes each and the profile nested under
-  `input` (`RequestBounds.test.ts`; 719 at beta.84). The www-app reads 413 and
-  415 as `RpcClientError`, so as `OnboardingUnavailable`: a step shows "We could
-  not confirm that step" and keeps its intent and id (`Unconfirmed`). The
-  gateway's raw forward stays unbounded.
+  largest `SaveProfile` the client sends measured 754 bytes on beta.88, with 64
+  control characters escaped to six bytes each, the profile and `userId` under
+  `input`, and the client's `"consistency":"eventual"`, which adds 25 bytes
+  (`RequestBounds.test.ts`, measured on 2026-12-08; 729 on beta.85 to beta.87,
+  719 at beta.84). The www-app reads 413 and 415 as `RpcClientError`, so as
+  `OnboardingUnavailable`: a step shows "We could not confirm that step" and
+  keeps its intent and id (`Unconfirmed`). The gateway's raw forward stays
+  unbounded.
 - A client names a `commandId` only in its own namespace. The aggregate returns
-  the stored receipt for a known `commandId` before it runs `decide` (`commit`
-  in `@alchemy.run/domain/src/DurableObjects.ts:941-944`, as patched), so an
-  unchecked id would return another user's reply without `ownWorkflow`. A
-  scheduled command fires through the same check, under its arming's command id,
-  not its name (`:1050-1058`). Before beta.86 the name was that id, so a
+  the stored receipt for a known `commandId` before it runs `decide`
+  (`commitOnce` in `@alchemy.run/domain/src/DurableObjects.ts:1613-1618`), so an
+  unchecked id would return another user's reply without `ownWorkflow`. Since
+  beta.88 a receipt stores a SHA-256 fingerprint of the command when the caller
+  names the id, and a resend under it with another input fails `CommandIdReused`
+  before `decide` (`StoredReceipt` and `reusedBy`,
+  `@alchemy.run/domain/src/Platform.ts:323-364`); the same input still returns
+  the first receipt, and a rejection is decided again. A scheduled command fires
+  through the same check, under its arming's command id, not its name
+  (`DurableObjects.ts:2447-2462`). Before beta.86 the name was that id, so a
   client's resend under `remind:…`, `churn:…` or `recheck:…` would have
   swallowed the timer. Now an arming id is a policy run's
   `<source>:<seq>:<policy>:<n>` or, outside a policy, a fresh UUID
-  (`commandIdFor`, `@alchemy.run/domain/src/Aggregate.ts:680-693`). A
+  (`commandIdFor`, `@alchemy.run/domain/src/Aggregate.ts:915-928`). A
   `ClientCommandId` (`packages/onboarding/src/ClientCommandId.ts`) is the
   sender's `userId`, a colon and a lowercase UUID v4, minted only by
   `makeClientCommandId`, so it is neither. `SessionLive`
@@ -2832,93 +2929,106 @@ decisions shape the next changes:
   `ClientCommandIdRefused` any `commandId` that is not a `ClientCommandId`, or
   that a `client` other than the actor owns, or that any non-`client` actor
   sends. A payload without one passes, and Domain mints a fresh id
-  (`@alchemy.run/domain/src/Aggregate.ts:680-693`). Reads carry no `commandId`;
+  (`@alchemy.run/domain/src/Aggregate.ts:915-928`). Reads carry no `commandId`;
   their payload schema drops one (`ClientOnboardingApi.test.ts`, "reads ignore a
   commandId").
 - `Session` checks the id because only `Session` knows the actor. Since beta.85
   a Domain Api has no Api-level middleware (`ApiClass`,
-  `@alchemy.run/domain/src/Api.ts:367-439`); each command and read declares its
-  own (`Command.ts:262-266`). Effect's RPC server wraps each middleware around
-  the previous ones in insertion order (`effect/src/rpc/RpcServer.ts:622-629`),
-  so a later entry in a command's `middleware: [...]` runs first, against
-  `Middleware.ts:5-7`, which says the first runs first (inferred from the same
-  source). The maintenance commands therefore declare `MaintenanceCommandId`
-  last, after their gate, so it refuses a foreign id before the gate runs, as
+  `@alchemy.run/domain/src/Api.ts:441-513`); each command and read declares its
+  own (`Command.ts:350-354`). Since beta.88 a command's `middleware: [...]` runs
+  in the order written: Domain adds the list to the RPC in reverse, and Effect's
+  RPC server runs the last one added first (`apply`,
+  `@alchemy.run/domain/src/Middleware.ts:37-46`;
+  `effect/src/rpc/RpcServer.ts:622-629`). On beta.85 to beta.87 a later entry
+  ran first. The maintenance commands therefore declare `MaintenanceCommandId`
+  first, before their gate, so it refuses a foreign id before the gate runs, as
   the beta.84 Api-level middleware did
-  (`packages/onboarding/src/Client/ResolveAccountResolution.command.ts`,
-  `DeleteClientAccount.command.ts`);
-  `packages/onboarding/test/ClientMaintenanceApi.test.ts` pins that order. Every
-  command and read on a Domain Api a client reaches declares `Session`.
+  (`packages/onboarding/src/Client/ResolveAccountResolution.command.ts:32`,
+  `DeleteClientAccount.command.ts:19`);
+  `packages/onboarding/test/ClientMaintenanceApi.test.ts` pins that order, and
+  failed with the beta.87 order on beta.88 (measured). Every command and read on
+  a Domain Api a client reaches declares `Session`.
   `packages/onboarding/test/ClientOnboardingApi.test.ts` enforces it: it lists
   every request of `ClientOnboardingApi.group` and fails for any without
   `Session`. Scheduled commands are not on the Api, so they stay outside it.
   This keeps Alchemy's optimistic-update pattern open to clients, resending
   their own `commandId`
-  (`packages/domain/skills/alchemy-domain/references/frontend.md:149` in
-  `repos/alchemy`). Its offline queue (`:150`) is not built.
+  (`packages/domain/skills/alchemy-domain/references/frontend.md:160` in
+  `repos/alchemy`). Its offline queue (`:161`) is not built.
 - Address every hand-written Durable Object namespace through
   `jurisdiction("eu")` before calling `getByName`. Objects never move after
   creation, and a name in the `eu` jurisdiction addresses a different object
   than the same name in the unrestricted namespace
-  (`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:83-93`), so adding it
+  (`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:86-100`), so adding it
   later orphans every existing object. `CaseErasureLedger` is the one such
   namespace today (`ledger/CaseErasureLedger.ts:64`), EU from its first deploy.
   Keep stateful pieces in the EU, near the Frankfurt database. Set no location
   hint beside it; Cloudflare does not document how the two combine.
 - Domain's objects select `eu` too. Both deployable Onboarding entries build
-  their platform with
-  `DomainCloudflare.layerDurableObjects({ jurisdiction: "eu" })`
-  (`apps/backend/src/onboarding/worker.ts:62`), the upstream factory since
-  beta.85, in `@alchemy.run/domain` since beta.86
-  (`packages/domain/src/Cloudflare/index.ts:505-544` in `repos/alchemy`), which
+  their platform from `onboardingPlatform`,
+  `DomainCloudflare.layerDurableObjects({ jurisdiction: "eu", retention })`
+  (`apps/backend/src/onboarding/onboardingPlatform.ts:13-20`), the upstream
+  factory since beta.85, in `@alchemy.run/domain` since beta.86
+  (`packages/domain/src/Cloudflare/index.ts:689` in `repos/alchemy`), which
   beta.84 had only through Pourover's backport of alchemy-run/alchemy#2601, and
-  `layerErasure` erases through that same platform. Local workerd ignores the
-  option. The deployed placement gate
+  `layerErasure` erases through that same platform. On beta.88 the jurisdiction
+  places the model's one class and its migration Workflow,
+  `AlchemyDomainMigrationEu`, whose runs carry object ids
+  (`workflowJurisdictionOf`,
+  `@alchemy.run/domain/src/Cloudflare/Version.ts:42-51`). Local workerd ignores
+  the option. The deployed placement gate
   (`apps/infra/test/domain-placement.test.ts`) passed on 2026-11-06, at commit
-  `7d112d939f`, under the beta.84 patch. The beta.85 upgrade changed the patch's
-  hash and the class names, and the beta.86 upgrade moved the patch to
-  `@alchemy.run/domain` with a new hash
-  (`docs/guides/domain-jurisdiction-patch.md` section 2). The gate passed again
-  on 2026-11-13, at `8ca6b4b91b`, under the beta.86 patch `45136cf2…` (run
-  alone, 1 of 1). Pull request #105 then rewrote the gate's test and helpers
-  without changing the patch, and the gate has not run since. The beta.87
-  upgrade re-created the patch with the same hunks, only shifted in `Watch.ts`,
-  under a new hash, `c18af836…`, so the gate is due again. Dropping one hunk
-  group, every other hunk byte for byte, gave `4a45363c…`, and the gate stays
-  due. Rerun it whenever that hash changes. It observes the classes its fixture
-  model's host builds (`apps/infra/test/domain-placement/NativeObservation.ts`),
-  the `CounterTotal` View's `Counters.CounterTotalView` among them
-  (`apps/infra/test/local/domain-jurisdiction/model.ts:178`, `:201`;
-  `apps/infra/test/domain-placement.test.ts:155`), but not the run classes or
-  the `DomainDirectory`, which it does not list. The retention drill at the same
-  commit read `jurisdiction: "eu"` on Cloudflare inside nine of the Onboarding
-  Worker's eleven classes, in the drill's own entry of the Onboarding Worker,
-  which selects `eu` through the same call as the deployable entries
-  (`apps/infra/test/account-case-retention/worker.ts:380`): the aggregate,
-  `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`. So
-  the `DomainDirectory` and the View's run class are not measured in the EU;
-  they are declared through the same placed path as the rest (`placed`,
-  `@alchemy.run/domain/src/Cloudflare/index.ts:265`, `:284-291`; inferred from
-  source). An object never moves, so a stage that ran the unrestricted entry
-  starts on new, empty objects and orphans the old ones. Run the stage cutover
-  gate in `docs/guides/domain-jurisdiction-patch.md` section 7 first. After EU
-  writes, a rollback keeps the EU namespace; serving the unrestricted objects
-  again is not a recovery. Local fixtures under `apps/infra/test/local/**` that
-  host the onboarding model keep the no-option call. Three pass `eu` to cover
-  that factory path on local workerd: `domain-jurisdiction/eu/worker.ts` and
+  `7d112d939f`, under the beta.84 patch, and again on 2026-11-13, at
+  `8ca6b4b91b`, under the beta.86 patch `45136cf2…` (run alone, 1 of 1). Pull
+  request #105 then rewrote the gate's test and helpers without changing the
+  patch, and the gate has not run since: not on beta.87's patch `c18af836…`, and
+  not on beta.88's `56630788…`, whose layout it was moved to without a deploy
+  (compiled, not run). Rerun it whenever that hash changes. On beta.88 it
+  observes, inside the model's one class, each object its fixture model's host
+  builds by the block label in the object's name, the `CounterTotal` View's
+  `Counters.CounterTotalView` among them
+  (`apps/infra/test/domain-placement/NativeObservation.ts`;
+  `apps/infra/test/local/domain-jurisdiction/model.ts:179`, `:203`;
+  `apps/infra/test/domain-placement.test.ts:155`), but not the `DomainDirectory`
+  or the migration Workflow, which it does not list. On local workerd every
+  observed object's name is its label and key
+  (`apps/infra/test/local/domain-placement-smoke.test.ts`, measured on
+  2026-12-08). The retention drill read `jurisdiction: "eu"` on Cloudflare
+  inside nine per-block classes of the Onboarding Worker's layout at the time on
+  2026-11-06, at `7d112d939f`, in the drill's own entry of the Onboarding Worker
+  (`apps/infra/test/account-case-retention/worker.ts:384`): the aggregate,
+  `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`.
+  That entry still selects `eu` without `onboardingPlatform`'s retention, and it
+  has not run on beta.88. So nothing has measured beta.88's one class or its
+  migration Workflow in the EU on Cloudflare; both are declared through the same
+  placed path (`placed`, `@alchemy.run/domain/src/Cloudflare/index.ts:431`;
+  `DomainClass.ts:171-188`; inferred from source). An object never moves, so a
+  stage that ran the unrestricted entry starts on new, empty objects and orphans
+  the old ones. Run the stage cutover gate in
+  `docs/guides/domain-jurisdiction-patch.md` section 7 first. After EU writes, a
+  rollback keeps the EU namespace; serving the unrestricted objects again is not
+  a recovery. Local fixtures under `apps/infra/test/local/**` that host the
+  onboarding model keep the no-option call. Three pass `eu` to cover that
+  factory path on local workerd: `domain-jurisdiction/eu/worker.ts` and
   `domain-jurisdiction/faulty/worker.ts` for the selection and its narrow
   fallback, and `domain-erasure/eu/worker.ts` for erasure through it
-  (`docs/guides/domain-jurisdiction-patch.md` section 3).
-- A client acts only on its own workflow. It names its own `userId` as `target`
-  or `key`. `ownWorkflow` (`packages/onboarding/src/Client/ownWorkflow.ts`) runs
-  first in every client `decide` branch and in `ClientProgressLive`, the
-  `ClientProgress` View's `validate`, and refuses with `OnboardingForbidden`
-  unless `CurrentActor` is a `client` with that `userId`. Only `Session`
-  provides `CurrentActor`, so no payload field can set it. Domain judges a
-  View's `events` read only on the entries it emits, and this View emits none,
-  so the patch judges the key's current state before any history ("Patched
-  dependencies"); a foreign `events` read fails `OnboardingForbidden` on both
-  transports (`packages/onboarding/test/ClientProgress.test.ts`,
+  (`docs/guides/domain-jurisdiction-patch.md` section 3). The in-process host
+  hosts on `onboardingPlatform` itself, so every host test runs the shipped
+  setting (`layerPlatform`,
+  `apps/backend/test/support/InProcessCloudflare.ts:1035`).
+- A client acts only on its own workflow. It names its own `userId` in a
+  command's input, which `keyOf` routes by, or as a read's `key`. `ownWorkflow`
+  (`packages/onboarding/src/Client/ownWorkflow.ts`) runs first in every client
+  `decide` branch and in `ClientProgressLive`, the `ClientProgress` View's
+  `validate`, and refuses with `OnboardingForbidden` unless `CurrentActor` is a
+  `client` with that `userId`. Only `Session` provides `CurrentActor`, so no
+  payload field can set it. Domain judges a View's `events` read on the entries
+  it emits and, since beta.88, judges the key's current state when the read
+  sends no entry, as with this View, which emits none (`withCaughtUp`,
+  `@alchemy.run/domain/src/Api.ts:661-701`; `markCaughtUp`, `Watch.ts:152-170`),
+  so the beta.87 patch's read-validation hunks retired ("Patched dependencies");
+  a foreign `events` read fails `OnboardingForbidden` on both transports
+  (`packages/onboarding/test/ClientProgress.test.ts`,
   `apps/infra/test/local/case-erasure-ledger.test.ts`). The deployed test checks
   foreign reads and commands.
 - Mirror the workflow in one View, the `ClientProgress` View
@@ -2932,8 +3042,8 @@ decisions shape the next changes:
   written reads as `null`. Keep three rules. Never make it lazy and never give
   it a `version`: either makes the View fill a key from the aggregate's stored
   log before it answers (`selfFilled`,
-  `@alchemy.run/domain/src/Model.ts:489-499`; `filled` and `computed`,
-  `@alchemy.run/domain/src/DurableObjects.ts:1398-1411`, `:2362-2372`), and
+  `@alchemy.run/domain/src/Model.ts:878-889`; `filled` and `computed`,
+  `@alchemy.run/domain/src/DurableObjects.ts:3140-3150`, `:4605-4615`), and
   after an erase that log starts mid-history, so the fold is wrong or throws
   (inferred from source). The aggregate never replays history, so a change to
   `evolve` takes effect from the next event on both sides.
@@ -2983,31 +3093,30 @@ Object and its Worker, with or without gradual deployments
 - **The beta.85 upgrade changed the Domain wire, so it deploys whole.** Domain
   beta.85 nests a command's fields under `input`,
   `{ target, commandId?, input }` (`@alchemy.run/domain/src/Command.ts:47-52`,
-  `:249-253`), sends each `watch` frame as `{ state, cursor }`
-  (`ReadRpcs.ts:27-28`), ends an `events` read's history with a `CaughtUp` frame
-  (`Read.ts:26-34`) and adds `correlationId` to every envelope
-  (`Aggregate.ts:45-61`). It ships no reader for the old forms, so no expand
-  step was possible. A client built before the upgrade, such as a www-app tab
-  opened before the deploy or an older `tools/client-maintenance` build, sends a
-  flat payload, which the new server refuses with a payload defect,
-  `Missing key at ["input"]` (measured on 2026-11-11 with the old bodies against
-  `ClientOnboardingApi.test.ts`'s server), and decodes a new frame as raw state
-  and fails (inferred). A beta.84 server refuses a new client the same way
-  (inferred). So the Workers, the www-app and `tools/client-maintenance` deploy
-  from one head, and an open tab must reload before its next command. Events,
-  state and receipts encode as before (`Kernel.ts:104-112`), and every committed
-  fixture decodes unchanged (`packages/onboarding/test/mixed-version.test.ts`).
-  Stored scheduling and backfill data did change. A scheduled job gains a
-  `token`, held beside it under `scheduled:<commandId>`, and each aggregate
-  gains `registered`, `bf:id` and a row in its model's `DomainDirectory` (as
-  patched, only with an accepted command, "Patched dependencies"; the beta.86
-  forms are `@alchemy.run/domain/src/DurableObjects.ts:1032-1064` and
-  `:870-876`). beta.85 reads every older form: a job stored without a token runs
-  (`:1053-1054` at beta.86), and an envelope without `correlationId` takes its
-  `commandId` (`Kernel.ts:135`). No older Domain is a supported reader of the
-  new forms, because the beta.85 head was the rollback floor (next bullet), and
-  the beta.86 head now is. Nothing is deployed today (`tmp/ARCHITECTURE_PLAN.md`
-  row 12), so no stage holds an older tab yet.
+  `:249-253` at beta.87), sends each `watch` frame as `{ state, cursor }`
+  (`@alchemy.run/domain/src/ReadRpcs.ts:27-28` at beta.87), ends an `events`
+  read's history with a `CaughtUp` frame (`Read.ts:53-61`) and adds
+  `correlationId` to every envelope (`Aggregate.ts:57-73`). It ships no reader
+  for the old forms, so no expand step was possible. A client built before the
+  upgrade, such as a www-app tab opened before the deploy or an older
+  `tools/client-maintenance` build, sends a flat payload, which the new server
+  refuses with a payload defect, `Missing key at ["input"]` (measured on
+  2026-11-11 with the old bodies against `ClientOnboardingApi.test.ts`'s
+  server), and decodes a new frame as raw state and fails (inferred). A beta.84
+  server refuses a new client the same way (inferred). So the Workers, the
+  www-app and `tools/client-maintenance` deploy from one head, and an open tab
+  must reload before its next command. Events, state and receipts encode as
+  before (`Kernel.ts:147-155`), and every committed fixture decodes unchanged
+  (`packages/onboarding/test/mixed-version.test.ts`). Stored scheduling and
+  backfill data did change. A scheduled job gains a `token`, held beside it
+  under `scheduled:<commandId>`, and each aggregate gains `registered`, `bf:id`
+  and a row in its model's `DomainDirectory` (as patched, only with an accepted
+  command, "Patched dependencies"). beta.85 reads every older form: a job stored
+  without a token runs, and an envelope without `correlationId` takes its
+  `commandId` (`Kernel.ts:178`). No older Domain is a supported reader of the
+  new forms, because the beta.85 head was the rollback floor (next bullet); the
+  beta.88 head now is ("The beta.88 upgrade" below). Nothing is deployed today
+  (`tmp/ARCHITECTURE_PLAN.md` row 12), so no stage holds an older tab yet.
 - **The first beta.85 deploy renames the Domain classes.** A Worker deployed
   before Domain versions existed is migrated on its next deploy: each class it
   hosts moves to its `<Model>.<Block><Kind>` name, such as
@@ -3016,26 +3125,26 @@ Object and its Worker, with or without gradual deployments
   also tagged the Worker `alchemy:domain:v0` and refused an older Alchemy's
   deploy (`refuseDowngrade`). beta.86 dropped both: `@alchemy.run/domain`'s
   Cloudflare host declares each class with `renamedFrom` its bare name on every
-  deploy (`DOMAIN_VERSION`, `packages/domain/src/Cloudflare/Version.ts:10` in
-  `repos/alchemy`; `renamedFrom`,
-  `@alchemy.run/domain/src/Cloudflare/index.ts:239-244`, `:284-291`; traced from
-  source, not deployed), and `rg refuseDowngrade` finds nothing in
-  `packages/cloudflare/src` or `packages/domain/src`.
-  `Onboarding.DomainDirectory` starts empty. A beta.84 deploy after either would
-  declare the old names, and Alchemy deletes a class the previous deploy hosted
-  and the current one does not, with its data ("Retention ships dormant" above;
-  inferred, not measured). So the beta.85 head was the rollback floor of every
-  Worker that hosts a Domain model, the Onboarding Worker included, and the
-  beta.86 head now is (next bullet).
+  deploy (`DOMAIN_VERSION`, 0 then; `renamedFrom`,
+  `@alchemy.run/domain/src/Cloudflare/index.ts:187-192`; traced from source, not
+  deployed), and `rg refuseDowngrade` finds nothing in `packages/cloudflare/src`
+  or `packages/domain/src`. `Onboarding.DomainDirectory` starts empty. A beta.84
+  deploy after either would declare the old names, and Alchemy deletes a class
+  the previous deploy hosted and the current one does not, with its data
+  ("Retention ships dormant" above; inferred, not measured). So the beta.85 head
+  was the rollback floor of every Worker that hosts a Domain model, the
+  Onboarding Worker included, then the beta.86 head (next bullet), and now the
+  beta.88 head, whose deploy moves every object out of these per-block classes
+  ("The beta.88 upgrade" below).
 - **The beta.86 upgrade removes the aggregate read, so it deploys whole too.**
   beta.86 serves no aggregate read on an Api (alchemy-run/alchemy#3078;
-  `@alchemy.run/domain/src/Api.ts:1258-1261` picks only commands, views, streams
+  `@alchemy.run/domain/src/Api.ts:1615-1618` picks only commands, views, streams
   and queries), so `ClientOnboarding.get`, `.watch` and `.events` are gone from
   `ClientOnboardingApi`, and the page reads the `ClientProgress` View instead. A
   www-app tab from before it names reads the new server does not serve: a
   one-off read gets the RPC server's `Unknown request tag` defect
   (`effect/src/rpc/RpcServer.ts:1054-1057`), and a watch's upgrade gets 400
-  `Unknown live read` (`@alchemy.run/domain/src/Api.ts:846`; both inferred, not
+  `Unknown live read` (`@alchemy.run/domain/src/Api.ts:1132`; both inferred, not
   measured). A new client finds no View on an older server. So the Workers and
   the www-app deploy from one head again, and an open tab must reload.
   `tools/client-maintenance` sends no aggregate read: both maintenance Apis
@@ -3050,27 +3159,27 @@ Object and its Worker, with or without gradual deployments
   `Onboarding.ClientProgressViewRun`, the `Onboarding.DomainBackfill` Workflow
   and its `Onboarding.DomainBackfillRun` resource ("Backend entrypoint naming").
   A scheduled job now carries its `name`, its token sits under
-  `scheduled:<name>`, and `armed:<name>` keeps its latest arming
-  (`@alchemy.run/domain/src/DurableObjects.ts:1032-1050`, `:1180-1192`, as
-  patched). beta.86 reads a job stored before names, whose command id stands in
-  (`:1047`, `:1050`). A beta.85 host reads a beta.86 job's token under its
-  arming's command id, which is not the name, so it would skip every job armed
-  on beta.86 (`scheduled:${job.meta.commandId}` in the beta.85 host; inferred
-  from source). Rolling below the beta.86 head would also delete the View's
-  classes and their data, harmless for a derived view, but leave the View keys'
-  rows in `Onboarding.DomainDirectory`, and rolling forward again would run a
-  real backfill over them ("Patched dependencies", the listing gaps). So the
-  beta.86 head is the rollback floor of the Onboarding Worker. The View's state
-  is `ClientOnboardingState`, so `mixed-version.test.ts`'s fixtures already
-  cover what a tab and the View's snapshot decode, and "a new state case reaches
-  an open tab as itself" holds unchanged, now through the View.
+  `scheduled:<name>`, and `armed:<name>` keeps its latest arming (still so on
+  beta.88, `@alchemy.run/domain/src/DurableObjects.ts:2429-2462`, `:2603-2637`).
+  beta.86 reads a job stored before names, whose command id stands in (`:2445`,
+  `:2448`). A beta.85 host reads a beta.86 job's token under its arming's
+  command id, which is not the name, so it would skip every job armed on beta.86
+  (`scheduled:${job.meta.commandId}` in the beta.85 host; inferred from source).
+  Rolling below the beta.86 head would also delete the View's classes and their
+  data, harmless for a derived view, but leave the View keys' rows in
+  `Onboarding.DomainDirectory`, and rolling forward again would run a real
+  backfill over them. So the beta.86 head became the rollback floor of the
+  Onboarding Worker, until beta.88's. The View's state is
+  `ClientOnboardingState`, so `mixed-version.test.ts`'s fixtures already cover
+  what a tab and the View's snapshot decode, and "a new state case reaches an
+  open tab as itself" holds unchanged, now through the View.
 - **The beta.87 upgrade tightens an empty command input and stores nothing
   new.** Domain beta.87 types a command or query that declares no input fields
   as an empty JSON object (alchemy-run/alchemy#3291): its RPC payload's `input`
   is `Schema.Record(Schema.String, Schema.Never)` where it was
   `Schema.Struct({})` (`inputSchema`,
-  `@alchemy.run/domain/src/internal.ts:19-22`, called at `Command.ts:253` and
-  `Query.ts:326`). The old schema accepted any value but `null`, a string, an
+  `@alchemy.run/domain/src/internal.ts:65-68`, called at `Command.ts:336` and
+  `Query.ts:342`). The old schema accepted any value but `null`, a string, an
   array or an object with keys included; the new one refuses all of them and
   accepts `{}` (measured with a probe on 2026-12-01). Every Pourover sender
   sends `input: {}` to `StartOnboarding`, `AcceptTerms`, `Submit`,
@@ -3086,26 +3195,85 @@ Object and its Worker, with or without gradual deployments
   is not decoded through this schema (traced from the two call sites). beta.87
   leaves `DurableObjects.ts`, `Cloudflare/index.ts`, `Kernel.ts` and `Api.ts` of
   `@alchemy.run/domain` as beta.86 had them, so no stored form or class name
-  changes and the beta.86 head stays the rollback floor of the Onboarding
+  changes and the beta.86 head stayed the rollback floor of the Onboarding
   Worker. The Workers, the www-app and `tools/client-maintenance` still deploy
   from one head, as every release does.
+- **The beta.88 upgrade moves the instance id into the command's input, lays the
+  model out in one class, and deploys whole.** On the wire a command's payload
+  is `{ commandId?, input, consistency? }` with no `target`: the input names the
+  instance and the aggregate's `keyOf` reads it, so every Onboarding command
+  gained `userId: UserId` in its input
+  (`@alchemy.run/domain/src/Command.ts:71-76`, `:333-338`; `keyOf`,
+  `packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:280`). A
+  command's success adds `commits` and an optional `sig`, and its error union
+  adds `ConsistencyTimeout` and `CommandIdReused` (`Command.ts:340-348`). A
+  View's `snapshot` and `watch` frames add a required, nullable `position`
+  (`@alchemy.run/domain/src/ReadRpcs.ts:31-33`). The OpenAPI documents changed
+  with them (`packages/onboarding/openapi/`; `pnpm openapi`). Middleware runs in
+  the order written, so the maintenance commands now list `MaintenanceCommandId`
+  first (`Session` checks the id, above). The middleware errors' encoded `Exit`s
+  are unchanged (`packages/onboarding/test/middleware-wire.test.ts` passed
+  without an edit, measured). A tab or CLI built before the upgrade sends
+  `target` and an input without the id, which the new payload decode refuses,
+  and a beta.87 server refuses a new client's payload the same way; a beta.87
+  tab would ignore the new `position`, and a beta.88 tab refuses a frame without
+  it (all inferred from the schemas, not measured). So the Workers, the www-app
+  and `tools/client-maintenance` deploy from one head again, and an open tab
+  must reload. In storage, a receipt is now
+  `{ _tag: "Accepted", stored: { version, count, reply, fingerprint? } }`, its
+  events read back from the log, and beta.88 still reads the older
+  `{ _tag: "Accepted", receipt }` form
+  (`@alchemy.run/domain/src/Platform.ts:323-352`; `receiptVersion` in the patch
+  and `EmulatedRestore.receiptVersion` read both). Every receipt and policy
+  delivery mark gains a retention index row, `aged:<kind>:<stamp>:<key>`, and
+  `armed:<name>` gains `executed` (`DurableObjects.ts:326-332`). Stored events
+  and state decode unchanged: no state, event or reply schema of the model
+  changed, and every older fixture's state, event and reply still decodes
+  (`mixed-version.test.ts`, measured). A scheduled job stored before beta.88
+  does not: its encoded command has no `userId`, and the kernel decodes it with
+  the running command's codec (`@alchemy.run/domain/src/Kernel.ts:1635`), so the
+  job dies and is redelivered, on the callback backoff and then hourly, forever.
+  `mixed-version.test.ts` pins that every stored job of the four older fixture
+  sets is refused with `Missing key at ["userId"]`, and that the new
+  `fixtures/keyed-commands` set, one job of each of the six schedulable
+  commands, decodes. No compatibility reader was built, because nothing is
+  deployed, so no stage holds such a job (default taken on 2026-12-08, owner may
+  overrule). The reader it would need is two lines: give each schedulable
+  command's `userId` a decode-only default, such as
+  `Schema.withDecodingDefaultKey` with a placeholder `UserId`. A fired job
+  routes by the id stored beside it, `commit(job.id, …)`, never through `keyOf`,
+  and no `decide` reads `command.userId`, so the placeholder would never be read
+  (traced; not built or run). Its risk is later code that reads `command.userId`
+  on a scheduled command or re-encodes a decoded job. Since beta.88 Domain keeps
+  a model's objects in one class ("Backend entrypoint naming"). A deploy over
+  the per-block classes moves each object into `Onboarding.Domain` through the
+  `AlchemyDomainMigrationEu` Workflow, which finds them through the model's
+  directory and through Cloudflare's listing, then deletes the old classes
+  (`Cloudflare/Version.ts:3-12`, `Cloudflare/Migration.ts`; traced from source,
+  not deployed; nothing is deployed, so no stage has per-block classes to move).
+  A rollback below the beta.88 head would declare classes whose data that deploy
+  deleted, and would refuse every job stored on beta.88, so the beta.88 head is
+  the rollback floor of the Onboarding Worker (inferred). The Domain patch was
+  re-created for beta.88 ("Patched dependencies"), and both Onboarding entries
+  now keep every receipt and delivery mark, which beta.88 would otherwise prune
+  after 30 and 7 days ("Keep an aggregate's seqs monotonic across a restore").
 - **Domain events are append-only.** Never rename, remove or retag an event, and
   change an event's schema only additively, with a new optional field or a new
   event beside the old ones. Domain decodes each stored or delivered event by
   its tag with the running code's schema, and an unknown tag dies with a
-  `DefinitionError` (`@alchemy.run/domain/src/Kernel.ts:306-311`). An older
+  `DefinitionError` (`@alchemy.run/domain/src/Kernel.ts:433-438`). An older
   schema strips a new optional key, because Domain decodes with Schema's default
-  `onExcessProperty: "ignore"` (`Kernel.ts:104-112`;
+  `onExcessProperty: "ignore"` (`Kernel.ts:147-155`;
   `effect/src/SchemaAST.ts:491`). An older version still cannot decode a new
   event, so a new event follows "Readers deploy before writers" too. The
   account-write recheck is the reference: it added `AccountWriteRechecked` and
   changed no existing event. Scheduled commands follow the same rule. A stored
   job names its command, and a command the running aggregate does not declare
-  dies (`Kernel.ts:1092-1099`), so keep a command while jobs for it may still
+  dies (`Kernel.ts:1627-1634`), so keep a command while jobs for it may still
   fire.
 - **A new state value ships with a mixed-version decode test.** Domain decodes
   the stored state with the running code's schema on every command
-  (`Kernel.ts:1101`). Clients decode with the schemas they were built with. A
+  (`Kernel.ts:1636`). Clients decode with the schemas they were built with. A
   command's reply is `Progress` (`ProgressState` in
   `packages/onboarding/src/Progress.ts:10`), but a watching tab decodes the raw
   `ClientOnboardingState` from the `ClientProgress` View and maps it with
@@ -3138,7 +3306,7 @@ Object and its Worker, with or without gradual deployments
   had. The `pre-reminder-mail` fixtures pin that. Contract that default under
   the same condition as generation's, and keep all three fixture sets until
   then. A Worker rolled back past it strips the field, because Domain ignores
-  excess keys (`Kernel.ts:104-112`), so a client's stop is lost and reminders
+  excess keys (`Kernel.ts:147-155`), so a client's stop is lost and reminders
   resume (inferred). Retention added `Expired`, an optional `case` on
   `Finishing` and `Completed`, and a `reminders` preference on `Finishing` and
   `Expired`. The `pre-account-case-retention` fixtures, encoded before it,
@@ -3150,7 +3318,7 @@ Object and its Worker, with or without gradual deployments
   adds the `Deleted` state, the `AccountDeletionRequested` and `WorkflowExpired`
   events, the `Deleted` inspect diagnostic and the `Deletion` and `Churn`
   erasure ledger rows, and writes none of them. Domain collects an aggregate's
-  events only from its commands (`@alchemy.run/domain/src/Aggregate.ts:745`), so
+  events only from its commands (`@alchemy.run/domain/src/Aggregate.ts:987`), so
   the aggregate declares `DeleteAccount` and `ExpireWorkflow` too, but no Api
   served `DeleteAccount`, no policy scheduled `ExpireWorkflow`, and
   `CaseStoreLive` recorded only case rows. Its `CaseErasure` subscribed to both
@@ -3164,17 +3332,17 @@ Object and its Worker, with or without gradual deployments
   `DeleteAccount` records nothing in `Deleted`
   (`ClientOnboarding.aggregate.ts:235-236`). The held row also holds the
   client's later `CaseErasure` rows (`drain` in
-  `@alchemy.run/domain/src/DurableObjects.ts:443-448`, as patched). After a
-  deletion no later row exists, because no timer records in `Deleted`. After a
-  workflow expiry a later row needs a new case that `record` opens and that
-  expires 30 days later, or a `reapply`, and it too is erased after the roll
-  forward. Until then that client stays `Expired` and cannot start again, and
-  the case's erase waits past its 30 days. That needs `record` bound, which no
-  stage binds. `apps/backend/test/onboarding/readers-hold.test.ts` measures the
-  hold, the waiting case and the hand-on to a stand-in writer on the in-process
-  host, with that release's hold pinned in its world. The writer is a second
-  composition that the host runs over the readers' storage after a restart at
-  rest, as a deploy replaces workerd's process (`HostProcess` in
+  `@alchemy.run/domain/src/DurableObjects.ts:696-706`). After a deletion no
+  later row exists, because no timer records in `Deleted`. After a workflow
+  expiry a later row needs a new case that `record` opens and that expires 30
+  days later, or a `reapply`, and it too is erased after the roll forward. Until
+  then that client stays `Expired` and cannot start again, and the case's erase
+  waits past its 30 days. That needs `record` bound, which no stage binds.
+  `apps/backend/test/onboarding/readers-hold.test.ts` measures the hold, the
+  waiting case and the hand-on to a stand-in writer on the in-process host, with
+  that release's hold pinned in its world. The writer is a second composition
+  that the host runs over the readers' storage after a restart at rest, as a
+  deploy replaces workerd's process (`HostProcess` in
   `apps/backend/test/support/InProcessCloudflare.ts`); no workerd case runs the
   swap. The next release is the deletion writer: `ClientOnboardingApi` serves
   `DeleteAccount`, `CaseErasure` erases `AccountDeletionRequested` and still
@@ -3231,12 +3399,12 @@ Object and its Worker, with or without gradual deployments
   for the deletion writers, as it is for their decode. A rollback to it, or to
   the auth release after it, keeps a pending `AccountDeletionRequested`
   delivery: Domain fixed its target when the event committed (`fanOut`,
-  `repos/alchemy/packages/domain/src/Kernel.ts:770-789`, `:1000-1013`), and the
+  `repos/alchemy/packages/domain/src/Kernel.ts:984-1003`, `:1271-1284`), and the
   readers' `CaseErasure` dies on it (the bullet above), so the row stays in the
   client's inbox, retried on the callback backoff and then hourly. A failed
-  backstop or retry normally logs `Durable Object alarm callback failed` with
-  its cause on the `Onboarding.CaseErasurePolicy` object
-  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:538`).
+  retry normally logs `Durable Object alarm callback failed` with its cause on
+  the `Onboarding.CaseErasurePolicy` object
+  (`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:568`).
   That line names no client, and an attempt that workerd ends first, by a reset,
   a limit or a deploy, logs nothing. Rolling forward completes it with no owner
   action, whether or not `eraseHistory` committed before the rollback:
@@ -3245,7 +3413,7 @@ Object and its Worker, with or without gradual deployments
   (`apps/backend/src/auth/Session.ts:367-369`). Traced from source; the hold and
   the hand-on are measured with a stand-in writer on the in-process host
   (`apps/backend/test/onboarding/readers-hold.test.ts`). A release below the
-  readers cannot decode the stored `Deleted` state (`Kernel.ts:1101`). A restore
+  readers cannot decode the stored `Deleted` state (`Kernel.ts:1636`). A restore
   can still leave a deletion half done; after one, run `reapply` for the client.
   It erases a `Deleted` workflow's rows again, records a `Deletion` row for one
   whose history is still stored without a row, and calls `DeleteAuthUser`
@@ -3266,7 +3434,7 @@ Object and its Worker, with or without gradual deployments
   `Unknown request tag` defect, so the delivery dies and the policy redelivers
   the reminder after the switch (inferred). `RemindersStopped` and
   `StopReminders` live on the Onboarding Worker alone. An older version cannot
-  decode `RemindersStopped` (`Kernel.ts:306-311`), so a gradual deployment that
+  decode `RemindersStopped` (`Kernel.ts:433-438`), so a gradual deployment that
   runs both versions would need the expand step first (inferred).
 - **`DeleteAuthUser` ships on the auth Worker before any caller.** The callee
   deploys first, as "Readers deploy before writers" orders. An Onboarding Worker
@@ -3350,300 +3518,184 @@ which would otherwise send every git call to the pushing repository.
 
 ## Patched dependencies
 
-`pnpm-workspace.yaml` lists two patches under `patchedDependencies`, created
-with `pnpm patch` and `pnpm patch-commit`: the Domain patch, below, and the
-Drizzle patch, the last bullet of this section.
+`pnpm-workspace.yaml` lists four patches under `patchedDependencies`, created
+with `pnpm patch` and `pnpm patch-commit`: the Domain patch, below, the Drizzle
+patch, the workerd start patch and the RPC stub patch, the last three bullets of
+this section.
 
-- `patches/@alchemy.run__domain@2.0.0-beta.87.patch` patches the Domain host,
-  which beta.86 moved from `@alchemy.run/cloudflare/src/Domain/index.ts` into
+- `patches/@alchemy.run__domain@2.0.0-beta.88.patch` patches the Domain host,
   `@alchemy.run/domain/src/DurableObjects.ts`, shared by the Cloudflare, Rivet
-  and Effect Cluster adapters, and the Domain package's `Api.ts`, `Watch.ts` and
-  `Cloudflare/index.ts`. `@alchemy.run/cloudflare` is no longer patched. It
-  holds four hunk groups, each with its own guard in `tools/vendored-repos/test`
-  and its own retirement condition: the queue, the registration, erasure
-  (history, inbox and View) and read validation. A citation
-  `@alchemy.run/domain/src/<file>:N` reads the installed, patched package;
-  `packages/domain/src/<file>:N` in `repos/alchemy` reads upstream.
-- The queue hunks keep the shared Domain queue's drain callback scheduled when
-  its lease is busy (`drain`,
-  `@alchemy.run/domain/src/DurableObjects.ts:430-452`). They also check lease
-  ownership before starting each row, before acknowledging it and before
-  releasing the lease (`ensureHeld`, `acknowledge` and `release`,
-  `DurableObjects.ts:410-428`). No check stops a row already started, so a row
-  can run twice. beta.87 still returns from a busy lease without a wake and
-  deletes the lease blindly (`packages/domain/src/DurableObjects.ts:352`, `:359`
-  in `repos/alchemy`). It does give the backstop its rows as progress (`:380`),
-  and its Cloudflare adapter runs a kick outside the alarm pass that staged it
-  (`waitUntil` in `packages/domain/src/Cloudflare/index.ts:140-141`); the patch
-  keeps both. The overlap regression, the overlap case in
-  `apps/backend/test/support/InProcessCloudflare.test.ts`, must recover after
-  two slow failures without another Submit, with the busy backstop's drain moved
-  to the lease's expiry. It runs on the in-process host's virtual clock in
-  Vitest, not on workerd. The unpatched beta.84 was measured on workerd leaving
-  two policy-inbox rows with no callback. The takeover case in the same file
-  shows that a holder outliving the 60-second lease neither acknowledges nor
-  releases its successor's row and lease, on success or failure, and its stale
-  owner case that a drain whose lease another drain takes, as it lists its rows
-  or after it acknowledges one, starts and acknowledges no further row. Its
-  stored leases case shows a foreign numeric or structured lease waited out, a
-  corrupt one stopping the queue with its wake, a refused reschedule keeping its
-  retry and a failed lease release keeping the lease until it expires, and its
-  cleanup Cause case that a backstop whose row and lease release both fail logs
-  both failures in one Cause, through a test Logger, and completes after the
-  lease expires. Those cases plant the successor's lease, a stored lease and
-  each storage failure through the host's fault API (`HostQueues` in
+  and Effect Cluster adapters, and `Cloudflare/index.ts`, for one re-export,
+  each in `src` and in `lib` JavaScript and declarations. beta.88 rewrote the
+  host, so the patch was ported by hand, not reapplied. It holds two hunk
+  groups, each with its own guard in `tools/vendored-repos/test` and its own
+  retirement condition: queue lease ownership, and erasure and restore, which
+  also unlists an erased object from its model's backfill directory. Its SHA-256
+  is `56630788…` (`docs/guides/domain-jurisdiction-patch.md` section 2 holds
+  every hash). A citation `@alchemy.run/domain/src/<file>:N` reads the
+  installed, patched package; `packages/domain/src/<file>:N` in `repos/alchemy`
+  reads upstream.
+- The queue hunks check lease ownership. Upstream beta.88 drains a queue only
+  from its alarm callback, reschedules a drain that finds the lease busy at the
+  lease's expiry and hands on after a 5-second pass (`queue`,
+  `packages/domain/src/DurableObjects.ts:571-640` in `repos/alchemy`), which the
+  beta.84 to beta.87 patch did itself, so the wake and kick hunks are gone. It
+  still deletes a processed row and the lease without asking whose lease it is
+  (`:606`, `:609` there). The patch checks that the drain holds the lease before
+  it starts a row, before it acknowledges one and before it releases the lease
+  (`isHeldBy`, `acknowledge` and `release`,
+  `@alchemy.run/domain/src/DurableObjects.ts:655-672`), and starts a new run at
+  once when the lease was deleted rather than taken (`:707-716`). No check stops
+  a row already started, so a row can run twice. `domain-erasure.test.ts` on
+  local workerd shows a drain whose lease another drain took neither
+  acknowledging its row nor releasing that lease, and a drain whose lease was
+  deleted running its row again; each went red with its check reverted in the
+  installed `lib` (measured on 2026-12-08). The in-process host's slow, overlap,
+  takeover, stale owner, stored leases and cleanup Cause cases
+  (`apps/backend/test/support/InProcessCloudflare.test.ts`) run the patched
+  queue on its virtual clock, not on workerd, and the plants that remove a check
+  turn them red ("Scope reliability claims" under "Durable onboarding
+  workflows"). Those cases plant the successor's lease, a stored lease and each
+  storage failure through the host's fault API (`HostQueues` in
   `apps/backend/test/support/InProcessCloudflare.ts`).
-  `apps/infra/test/local/redelivery.test.ts` keeps the fast case as the workerd
-  smoke of the whole path, and covers an aggregate and a View outbox delivery
-  that hangs until workerd resets the policy, and a policy crash between a
-  commit and its kick. Its fixture injects the faults workerd cannot cause on
-  demand by overriding one native storage method on the policy instance, once,
-  from inside the account adapter.
-  `tools/vendored-repos/test/queue-wake-patch.test.ts` flags upstream changes,
-  reading only the vendored `queue` function; retire the queue hunks only after
-  the unpatched upgrade passes every queue case in `redelivery.test.ts` and
-  `queue-faults.test.ts`, and the slow, overlap, takeover, stale owner, stored
-  leases, cleanup Cause and alarm-pass reminder cases in
-  `InProcessCloudflare.test.ts`. `WRITE_OWNER_LEASES` remains false during the
-  reader phase (`@alchemy.run/domain/src/DurableObjects.ts:351`). The patch
-  reads numeric and structured leases while writing numbers. Enabling structured
-  owner leases needs a separate deployment and evidence that every host has
-  compatible readers and no pre-patch invocation can still delete a successor's
-  lease. A lease interval passing does not prove that an old external call
-  ended. The supported generation-drain procedure is still a release gate. The
-  patch cannot wake objects already stranded without an alarm; their
-  owner-operated rearm procedure is separate work. On beta.85 every case in
-  `redelivery.test.ts` and `queue-faults.test.ts` passed when its file ran alone
-  (measured on 2026-11-11). On beta.86 with this patch and
-  `DomainCloudflare.providers()` in every local stack, both pass alone,
-  `redelivery.test.ts` 11 of 11, its overlap case included, and
-  `queue-faults.test.ts` 2 of 2 (measured on 2026-11-13). On beta.87 with the
-  re-created patch, both pass alone, `redelivery.test.ts` 4 of 4, its other
-  cases now on the in-process host, and `queue-faults.test.ts` 2 of 2 (measured
-  on 2026-12-01). A full `test:local` run failed some of them on beta.84, with
-  fixture transport errors, and on beta.85, with missed timings that are not
-  explained. On beta.86 it failed the `queue-faults.test.ts` ended-pass case,
-  because the case counted the View catch-up's transactions on the same object;
-  the case no longer counts them ("Scope reliability claims" under "Durable
-  onboarding workflows").
+  `tools/vendored-repos/test/queue-wake-patch.test.ts`, which keeps its name,
+  fails when the vendored `queue` stops deleting a processed row right after
+  `process` or stops deleting its lease in an unconditional `ensuring`. Retire
+  the queue hunks only after the unpatched upgrade passes those cases and the
+  queue cases of `apps/infra/test/local/redelivery.test.ts` and
+  `queue-faults.test.ts`. `WRITE_OWNER_LEASES` remains false during the reader
+  phase (`@alchemy.run/domain/src/DurableObjects.ts:550`). The patch reads
+  numeric and structured leases while writing numbers. Enabling structured owner
+  leases needs a separate deployment and evidence that every host has compatible
+  readers and no pre-patch invocation can still delete a successor's lease. A
+  lease interval passing does not prove that an old external call ended. The
+  supported generation-drain procedure is still a release gate. The patch cannot
+  wake objects already stranded without an alarm; their owner-operated rearm
+  procedure is separate work.
 - Durable Object jurisdictions are upstream since beta.85, so the patch carries
   none: `DomainCloudflare.layerDurableObjects(options?)`
-  (`packages/domain/src/Cloudflare/index.ts:505-544`),
+  (`packages/domain/src/Cloudflare/index.ts:689`),
   `Cloudflare.Workflows.layerDurableObjectEngine(options?)`
-  (`packages/cloudflare/src/Workflows/DurableObjectEngine.ts:84-91`), one
-  memoized Layer per set of options
-  (`packages/domain/src/Cloudflare/index.ts:518-520`), and the local-workerd
-  fallback for its known unsupported-jurisdiction error only
-  (`packages/cloudflare/src/Workers/DurableObject.ts:247-257`), all in
-  `repos/alchemy`. The beta.84 patch's `DomainCloudflare.DurableObjects` bridge
-  is gone too. `apps/infra/test/local/domain-jurisdiction.test.ts` checks the
-  factory paths on local workerd, which cannot show placement. Both deployable
-  Onboarding entries select `eu` through it ("Durable onboarding workflows").
+  (`packages/cloudflare/src/Workflows/DurableObjectEngine.ts:86`), one memoized
+  Layer per set of options (`packages/domain/src/Cloudflare/index.ts:704-706`),
+  and the local-workerd fallback for its known unsupported-jurisdiction error
+  only (`packages/cloudflare/src/Workers/DurableObject.ts:249-259`), all in
+  `repos/alchemy`. `apps/infra/test/local/domain-jurisdiction.test.ts` checks
+  the factory paths on local workerd, which cannot show placement. Both
+  deployable Onboarding entries select `eu` through it ("Durable onboarding
+  workflows").
 - The erasure hunks add Domain erasure, Pourover's own and not a backport:
-  `DomainErasure` (`@alchemy.run/domain/src/DurableObjects.ts:2881-2977`), from
-  `layerErasure` (`DurableObjects.ts:3031`) over the platform `makePlatform`
-  built, which `DomainCloudflare.layerDurableObjects` uses, with
-  `eraseHistory(ref, request)`, `purgeInbox(policy, ref, through)` and
-  `eraseView(view, ref, request)`, and four restore calls, `seenThrough`,
-  `advanceVersion`, `lastEventThrough` and `seedView`.
-  `@alchemy.run/domain/Cloudflare` re-exports them with their types, so callers
-  import them from there. `eraseHistory` (`DurableObjects.ts:1092-1145`) deletes
-  one aggregate's events, receipts and undelivered outbox rows through a seq in
-  one storage transaction, keeps its state and version, answers `Behind` when
-  the version is below that seq, and cancels only the scheduled commands it
-  names, or every job when the stored state has the request's tag. beta.86 keys
-  a scheduled job by name, which Pourover's `schedule` calls set from their
-  `commandId` option, so the names are the ids they were. A cancel
-  (`cancelScheduled`, `DurableObjects.ts:1071-1091`) counts each pending job
-  through the instance's callback API, cancels it with `timers.cancel`, which
-  joins the erase's transaction (read from source, not tested), and deletes its
-  `scheduled:<name>` token and `armed:<name>` arming. So a job already claimed
-  records nothing, and a later arming under that name arms it again; the token
-  is deleted rather than set to `cancelled`, as upstream's `unschedule` does, so
-  no key is left. A job stored before tokens has neither key, so a cancel of
-  every job misses it and it still runs (inferred from source; nothing is
-  deployed, so no stage holds one). When the stored state has the tag
-  `unlistInState` names, it also deletes the instance's backfill registration,
-  `bf:id`, and its row in the model's `DomainDirectory`, and sets the id-free
-  `registered` flag and `bf:unlisted` mark (`DurableObjects.ts:1122-1130`), so
-  neither a later send nor a listing the erase overlapped lists it again (next
-  bullet); `CaseStoreLive` passes it for a deletion only. `purgeInbox`
-  (`DurableObjects.ts:1582-1596`) deletes one source's undelivered rows from an
-  unkeyed policy's inbox and keeps its `seen` markers. `eraseView`
-  (`DurableObjects.ts:3147-3172`, on the View object's `eraseInputs`,
-  `:1420-1454`) deletes a View key's input rows from one aggregate's stream
-  through a seq in one transaction, keeps its snapshot as a tombstone, answers
-  `Behind` while the key has not applied that seq, and, in the state
-  `unlistInState` names, unlists the key as above and closes its open sockets.
-  It dies for a View that reads anything but that aggregate, is keyed otherwise
-  or emits events. `seenThrough(ref)` (`DurableObjects.ts:3092-3128`) answers
-  the highest seq any policy of the aggregate's model reading that aggregate has
-  accepted, from their `seen` markers, and any View keyed by it has applied,
-  from its checkpoint, and dies when one of them is keyed otherwise.
-  `advanceVersion(ref, to)` (`DurableObjects.ts:1146-1168`) raises the version
-  in one transaction, never lowers it, keeps the state and keeps a live view or
-  projection live, so the next event is `to + 1`. `seedView(view, ref)`
-  (`DurableObjects.ts:3173-3196`, on the View object's `seed`, `:1461-1488`)
-  sets a View key's state to the instance's current state and its checkpoint to
-  the instance's version, raises the key's version so open sockets take the
-  push, and reads the instance again while the key is ahead, up to 5 times; it
-  dies for a View whose state schema is not the aggregate's own.
-  `lastEventThrough(ref, through)` (`DurableObjects.ts:896`) reads the stored
-  event with the highest seq at or below `through`, or `None`. Each call reaches
-  the one hosted model that declares the aggregate, policy or View it names, and
-  dies when two do. `CaseStoreLive` calls `eraseHistory`, `purgeInbox` and
-  `eraseView`, and `CaseReapply` all seven
+  `DomainErasure` (`@alchemy.run/domain/src/DurableObjects.ts:5039`), from
+  `layerErasure` (`:5110`) over the platform `makePlatform` built, which
+  `DomainCloudflare.layerDurableObjects` uses, with the same seven calls,
+  signatures and answers as on beta.87: `eraseHistory`, `purgeInbox`,
+  `eraseView`, `seenThrough`, `advanceVersion`, `lastEventThrough` and
+  `seedView`. `@alchemy.run/domain/Cloudflare` re-exports them. Each hosted
+  model's aggregates, policies, views and directory walk are kept in a record
+  under a symbol key of the platform (`HostedNamespaces`, `:4074-4097`), so they
+  reach the routes of the model's one class.
+  `docs/guides/domain-jurisdiction-patch.md` section 5 describes each call with
+  its lines; in short: `eraseHistory` deletes one aggregate's events, receipts,
+  their `aged:` retention index rows and undelivered outbox rows through a seq
+  in one storage transaction, through upstream's `whenFree`, keeps its state and
+  version, answers `Behind` below the seq, and cancels the scheduled commands it
+  names, or every one in the state `cancelAllScheduledInState` names, deleting
+  each one's `scheduled:` token, `armed:` arming and index rows. A receipt is
+  read in either stored form. In the state `unlistInState` names, it deletes
+  `bf:id` and sets the id-free `registered` flag and `bf:unlisted` mark in that
+  transaction, then walks the instance's directory row out and, for each unkeyed
+  policy of the model that reads the aggregate, marks the policy object and
+  walks its row out, because beta.88 lists each policy object under its source
+  stream. A listing in flight when the erase commits, or one that fails,
+  schedules a durable `domain:takeback` job in the transaction that sees the
+  mark; its payload holds the row's source and id until a walk succeeds, and a
+  failed walk is redelivered 2 seconds later, doubling, then hourly, never
+  dropped, each failure logged with the row's `source` and no id. Every other
+  write of `bf:id` goes through `keepId`, which writes nothing once the mark is
+  set. `purgeInbox` deletes an unkeyed policy's undelivered rows for one source
+  and keeps its `seen` markers; `eraseView` deletes a View key's input rows
+  through a seq, keeps its snapshot as a tombstone and, in the unlisting state,
+  unlists the key and closes its sockets; `seenThrough`, `advanceVersion`,
+  `lastEventThrough` and `seedView` serve `reapply`, `seedView` now setting the
+  snapshot's `last` position too. `CaseStoreLive` calls `eraseHistory`,
+  `purgeInbox` and `eraseView`, and `CaseReapply` all seven
   (`apps/backend/src/onboarding/CaseStore.ts`).
   `apps/infra/test/local/domain-erasure.test.ts` covers it on local workerd,
   under both the EU and the unrestricted factory, 300 events past the 128-key
   delete limit included; local workerd enforces neither that limit nor
-  jurisdictions. It passes on beta.86 with this patch, 21 of 21 run alone on
-  2026-11-12, the unlisting and the four View cases included, and on beta.87
-  with the re-created patch, 21 of 21 run alone on 2026-12-01.
-  `tools/vendored-repos/test/domain-erasure-patch.test.ts` fails when the
-  vendored Domain host (`DurableObjects.ts` and every file under `Cloudflare/`),
-  its platform contract or its backfill (`Backfill.ts`) matches any of `erase`,
-  `purge`, `forget`, `compact`, `redact`, `prune`, `truncate`, `restore`,
-  `rewind`, `advanceVersion`, `seenThrough`, `lastEventThrough`, `unlist`,
-  `unregister`, `seed` in the host and `seedView` in the contract, at a word
-  start, in any case (`domain-erasure-patch.test.ts:75-97`); retire the erasure
-  hunks only once such an upstream API passes every case in
-  `domain-erasure.test.ts`, both `case-erasure-ledger.test.ts` files
+  jurisdictions. Its 21 beta.87 cases keep a counterpart each, twelve are new,
+  and it passed 33 of 33 in each of five runs alone with the workerd start patch
+  (measured on 2026-12-08). Its cases read which named object holds a text from
+  each object's SQLite file (`apps/infra/test/local/objectsHolding.ts`).
+  `tools/vendored-repos/test/domain-erasure-patch.test.ts` counts the words an
+  upstream erasure API would use (`erase`, `rewrite`, `purge`, `forget`,
+  `compact`, `redact`, `prune`, `truncate`, `restore`, `rewind`,
+  `advanceVersion`, `seenThrough`, `lastEventThrough`, `unlist`, `unregister`,
+  `seed` and `seedView`) in each of the vendored host's files, the platform
+  contract and the backfill, and fails when a count differs from its reviewed
+  list, which says why beta.88's `Domain.Rewrite`, `Domain.Compaction`,
+  retention pruning, `seed` and the D1 key store's restore are none of them. It
+  also pins the backfill formats and registration lines the unlisting restates,
+  the order the View erase relies on (each View's row staged before every
+  policy's, rows drained in key order), the upstream lines that write each key
+  the erase reads, every writer of the backfill id, and a reviewed list of every
+  storage key the host and the backfill spell, each marked erased, kept,
+  id-free, backfill-only, unused or not a key; seven self-tests run the checks
+  on planted copies. A key built with none of the spellings it scans passes it,
+  and its likeliest miss is a key inside an object literal that a `put` later
+  takes by name (`docs/guides/domain-jurisdiction-patch.md` section 6). Retire
+  the erasure hunks only once an upstream API with all seven calls passes every
+  case in `domain-erasure.test.ts`, both `case-erasure-ledger.test.ts` files
   (`apps/infra/test/local` and `apps/backend/test/onboarding`) and
-  `account-deletion.test.ts`. The guard file also fails when the vendored
-  backfill stops listing, forwarding or registering an instance as the unlisting
-  restates it (`domain-erasure-patch.test.ts:33-47`), and when upstream stops
-  staging a View's outbox row before every policy's row or stops draining rows
-  in order (`:49-73`). The View erase relies on that order: a policy row that
-  drained first would let `eraseHistory` delete the View's undelivered row,
-  `eraseView` would answer `Behind` on every redelivery, and a deletion would
-  never reach `DeleteAuthUser`. It also fails when the vendored host stops
-  writing a key the erase reads on the line it anchors, named by the erase call
-  that reads it (`storageKeyWrites`, `:109-128`): `event:`, `receipt:`, `armed:`
-  and `scheduled:`, the queue's `outbox:` and `inbox:`, `seen:` and a View key's
-  `in:`. Those lines lie outside every hunk, so a rename still applies the patch
-  and the erase would find nothing and report success. And it fails when any
-  line of the host's files, `Platform.ts` or `Backfill.ts` writes the backfill
-  id beyond the six reviewed writers (`reviewedIdWriters`, `:150-157`), a line
-  that also reads the id included, whether it names the key as `ID_KEY` or as
-  `bf:id` in any quotes, because a writer that does not check `bf:unlisted`
-  brings a deleted user's id back. Five self-tests run the checks on in-memory
-  copies of those files, with `armed:` renamed, with an extra writer, with a
-  writer on a line that also reads the id, with a writer in `Backfill.ts` whose
-  key is a template literal and with a writer in `Cloudflare/index.ts`, and
-  expect each to fail. `packages/onboarding/test/Onboarding.model.test.ts` holds
-  the other side: every View of the model mirrors `ClientOnboarding` alone,
-  keyed by it, with `events` declared and empty and its state; every policy is
-  unkeyed; and no projection reads the aggregate. `CaseStore` erases every View
-  and purges every policy, and the patched calls die for any other shape, so a
-  keyed policy or an emitting View would make every erase die and redeliver
-  forever. That test fails in `pnpm check` instead.
-- The registration hunk lists an aggregate instance in its model's backfill
-  directory only for an accepted decision, and never inside its exclusive
-  section. Upstream beta.87's `send` and scheduled-job callback list it before
-  deciding (`packages/domain/src/DurableObjects.ts:857`, `:885` in
-  `repos/alchemy`), so a signed-in client's command naming any id, which
-  `ownWorkflow` refuses, stores `registered`, `bf:id` and a `DomainDirectory`
-  row for that id (measured on local workerd on beta.85 before the hunk,
-  `account-deletion.test.ts`; beta.86 lists the same way, read from source). On
-  beta.84 a rejected command stored nothing. The hunk has `commit` say whether
-  it committed a new accepted decision
-  (`@alchemy.run/domain/src/DurableObjects.ts:941-993`), and `send` and the job
-  callback then list the instance after the exclusive section and before the
-  outbox kick (`listAfterCommit`, `DurableObjects.ts:1001-1019`, called at
-  `:1024` and `:1061`). The directory is another Durable Object, and its call
-  retries in transit for about a minute (`DurableObjects.ts:246-267`), while
-  Cloudflare resets an object whose `blockConcurrencyWhile` runs past 30
-  seconds; upstream never calls another object inside the section either. The
-  reply waits for the listing, as upstream's did, but no other event on the
-  instance waits. A failed listing is logged at ERROR, as `listing failed`, and
-  changes neither the commit nor its reply. `registered` stays unset, so the
-  instance's next accepted command or fired job lists it. A rejected command, a
-  resend answered from its receipt, a cancelled job and a read store nothing
-  (`apps/infra/test/local/account-deletion.test.ts`, measured on beta.86 on
-  2026-11-13). An instance an erase unlisted is never listed again. The erase
-  marks it `bf:unlisted` in its transaction. A listing checks the mark in a
-  short exclusive section after the directory answers, before it stores `bf:id`,
-  and takes back the row it wrote when the mark is set. An accepted commit on a
-  marked instance only deletes the row again, so a failed take-back is retried.
-  All of that is storage on the instance; the directory calls stay outside the
-  section (`DurableObjects.ts:1007-1014`, `:1122-1130`). An overlapped listing
-  and a failed one are measured (`domain-erasure.test.ts`, local workerd: red at
-  `7ea3f72c62`, green with the mark, green again on beta.86). A View key is
-  listed by upstream's `ensureRegistered` on its first delivery
-  (`DurableObjects.ts:870-876`, `:1492`), which registers and then stores
-  `bf:id` outside the exclusive section, so an unlisting View erase that lands
-  between the two leaves `bf:id` stored again; no later delivery lists it again,
-  because `registered` stays set (inferred; a deletion makes no later View
-  delivery in practice). Four gaps remain for aggregates, all inferred from
-  source. An instance whose only accepted commit failed to list stays unlisted
-  until its next accepted commit, where upstream failed that command instead. An
-  instance first committed before beta.85 is listed by its first accepted
-  command or job after the upgrade, and one that receives neither stays
-  unlisted, as on upstream, where a rejected command would also list it. A
-  workflow deleted before this patch carries no mark, so an owner's resent
-  deletion would list its id again; `reapply` would not (traced, not measured;
-  no stage ran the deletion code before the upgrade with data kept). After an
-  unlisting erase, the directory can keep a deleted user's id until the
-  instance's next accepted command or a `reapply` that erases it again, when the
-  take-back walk fails, or when a listing's directory call stored the row but
-  kept failing in transit until the host gave up; nothing sends such a command
-  by itself, and the `listing failed` line names the aggregate
-  (`ClientOnboarding`), not the instance. And a directory leaf that splits
-  copies its rows to its children before it deletes them, outside one
-  transaction, so an unlisting between the two is undone by the copy
-  (`repos/alchemy/packages/domain/src/Backfill.ts:1584-1593`; a leaf splits only
-  past 256 instances). The first two matter only when a deploy runs a backfill
-  over the directory, which only a deploy that adds a view or projection to the
-  model does. The Onboarding model now declares `ClientProgress`, and each
-  stage's first Onboarding deploy carries it, so its backfill finds no instance
-  (nothing is deployed; inferred). Close both gaps before any deploy that adds a
-  view or projection to a model whose aggregates already have instances, and
-  before re-adding `ClientProgress` after a rollback below it. A stack kept with
-  `NO_DESTROY` from before the View runs a real backfill on its next deploy. The
-  last two keep personal data after a deletion, so the owner's deletion record
-  lists them (`docs/guides/personal-data.md` row O11).
-  `tools/vendored-repos/test/domain-registration-patch.test.ts` fails when the
-  vendored host stops listing before deciding; retire the hunk only once the
-  rejected-command case in `account-deletion.test.ts` and the overlapped and
-  failed listings in `domain-erasure.test.ts` pass without it.
-- The read-validation hunks judge the key's current state before any history in
-  a View's or Stream's `events` read. Upstream judges an `events` read only on
-  the entries it emits (`packages/domain/src/Api.ts:736`, `:671` in
-  `repos/alchemy`), and `CaughtUp` is never judged, so a View with `events: []`,
-  such as `ClientProgress`, let any signed-in client follow another client's
-  key. The patched `Api.ts` checks the decoded snapshot state for a View and the
-  latest entry for a Stream before streaming
-  (`@alchemy.run/domain/src/Api.ts:662`, `:727-735`), and the patched
-  `markCaughtUp` puts the key's current state first in a live read's history, as
-  a judged item that sends nothing (`@alchemy.run/domain/src/Watch.ts:136-155`).
-  A `validate` that allows past entries but refuses the current state now
-  refuses the read at once. `ClientProgress.test.ts` and
-  `apps/infra/test/local/case-erasure-ledger.test.ts` show a foreign `events`
-  read refused over RPC and over the WebSocket (red without the hunks,
-  measured). `tools/vendored-repos/test/domain-read-validation-patch.test.ts`
-  runs a small model with a non-emitting View and a Stream on `Domain.InMemory`,
-  so `tools/vendored-repos` has `@alchemy.run/domain` as a devDependency, and
-  fails when the vendored `events` handlers or `markCaughtUp` change; retire the
-  hunks once upstream judges the key before history and that test's refusal case
-  passes without them.
+  `account-deletion.test.ts`.
+  `packages/onboarding/test/Onboarding.model.test.ts` holds the other side:
+  every View of the model mirrors `ClientOnboarding` alone, keyed by it, with
+  `events` declared and empty and its state; every policy is unkeyed; and no
+  projection reads the aggregate. `CaseStore` erases every View and purges every
+  policy, and the patched calls die for any other shape, so a keyed policy or an
+  emitting View would make every erase die and redeliver forever. That test
+  fails in `pnpm check` instead.
+- The registration hunk retired with beta.88. beta.87 listed an instance before
+  deciding, so a command `decide` rejected stored the commanded id; the hunk
+  listed only after an accepted commit. beta.88 does that upstream: it stores
+  the listing in the commit's own transaction and a job that retries a failed
+  listing every 2 seconds, and returns a rejection before any transaction
+  (`listAfterCommit` and `commitOnce`,
+  `packages/domain/src/DurableObjects.ts:1078-1083`, `:1361-1363` in
+  `repos/alchemy`). `domain-erasure.test.ts`, "a rejected command stores
+  nothing, so upstream lists only an instance that committed", passes on the
+  unpatched registration code (measured on 2026-12-08). Its guard,
+  `domain-registration-patch.test.ts`, was deleted. The `bf:unlisted` mark moved
+  into the erasure hunks. The beta.87 gaps "an instance whose only accepted
+  commit failed to list stays unlisted" and "a take-back that fails is never
+  retried" are closed by upstream's retry and the take-back job.
+- The read-validation hunks retired with beta.88. beta.87 judged an `events`
+  read only on the entries it sent, so a View that emits none let any reader
+  follow any key. beta.88 judges the key's current state when the history sends
+  nothing, on the RPC and the live path (`withCaughtUp`,
+  `packages/domain/src/Api.ts:661-701`, and `markCaughtUp`,
+  `packages/domain/src/Watch.ts:152-170`, in `repos/alchemy`).
+  `tools/vendored-repos/test/domain-read-validation-patch.test.ts` runs a small
+  model with a non-emitting View and a Stream on `Domain.InMemory`, unpatched,
+  and goes red with upstream's judgement of an empty history removed from the
+  installed `lib/Api.js` (measured on 2026-12-08); it covers the RPC path, and
+  `ClientProgress.test.ts` and
+  `apps/infra/test/local/case-erasure-ledger.test.ts` refuse a foreign `events`
+  read on both transports. For a key with a history, upstream judges each sent
+  entry's own state rather than the current state first, which Pourover's
+  key-only `validate` does not notice.
 - Every snippet guard refuses an anchor that occurs more than once in the
   vendored source (`ambiguousAnchors` in
   `tools/vendored-repos/test/support/ambiguousAnchors.ts`), because a presence
   or order check on a duplicated anchor can read a copy that is not the code it
   guards.
-- The Domain patch changes `DurableObjects`, `Api`, `Watch` and
-  `Cloudflare/index`, the last for the re-export, each in `src` and `lib`
-  JavaScript, with `lib` declarations where the declared types change
-  (`DurableObjects` and `Cloudflare/index`). The `lib` files are tsrs's emit of
-  the patched `src`, which reproduces the published `lib` from the unpatched
-  `src` byte for byte, apart from the trailing `sourceMappingURL` line (measured
-  on 2026-11-12 for each file, and again on beta.87 on 2026-12-01). The emit of
-  the four patched modules equals the patch's `lib` files (measured on
-  2026-12-02). `docs/guides/domain-jurisdiction-patch.md` gives the build
-  (section 2), the erasure, registration and read-validation hunks and the
-  beta.86 layout they follow (section 5), each retirement condition (section 6)
-  and the patch hash (section 2).
+- The `lib` files are tsrs's emit of the patched `src`, which reproduces the
+  published `lib` of both modules from the unpatched `src` byte for byte, apart
+  from the trailing `sourceMappingURL` line, declarations included (measured on
+  2026-12-08 with tsrs `7.1.0-beta.tsrs2`; upstream built with
+  `7.1.0-beta.tsrs3`). `docs/guides/domain-jurisdiction-patch.md` gives the
+  build (section 2), the hunks (section 5) and each retirement condition
+  (section 6).
 - The hunk groups retire separately. The Domain patch is keyed by the exact
   version, and pnpm refuses to install an unused patch, so every
   `@alchemy.run/domain` bump must re-create or delete it.
@@ -3651,14 +3703,13 @@ Drizzle patch, the last bullet of this section.
   devDependency, because `apps/infra/src/providers.ts` merges
   `DomainCloudflare.providers()` into every stage's providers.
 - The `@alchemy.run/domain` manifest still blocks `./internal`
-  (`packages/domain/package.json`), and nothing needs it: the host now lives in
-  the Domain package and imports its neighbours by relative path. The
-  `domain-internal-patch.test.ts` and jurisdiction guards retired with beta.85.
-- The vendored-version check above is unaffected: neither patch changes a
-  version, and `@alchemy.run/domain` is compared against `repos/alchemy` like
-  every other pin. The retirement tests read `repos/alchemy`, so they rely on
-  that check to keep the vendored copy at the installed version.
-- `patches/@alchemy.run__drizzle@2.0.0-beta.87.patch` lets every stack that
+  (`packages/domain/package.json`), and nothing needs it: the host lives in the
+  Domain package and imports its neighbours by relative path.
+- The vendored-version check above is unaffected: no patch changes a version,
+  and `@alchemy.run/domain` is compared against `repos/alchemy` like every other
+  pin. The retirement tests read `repos/alchemy`, so they rely on that check to
+  keep the vendored copy at the installed version.
+- `patches/@alchemy.run__drizzle@2.0.0-beta.88.patch` lets every stack that
   declares `Drizzle.Schema` over existing migrations plan. Since beta.85,
   `detectDrift` copies `out` into an absolute temporary folder and upgrades the
   copy with `drizzle-kit up` (`makeTempDirectoryScoped` and `upgradeFolder`,
@@ -3684,7 +3735,62 @@ Drizzle patch, the last bullet of this section.
   either holds, and only once
   `pnpm --filter @pourover/infra run plan --stage prod`, with `MAIL_FROM` set,
   computes a plan without it. Like the Domain patch, it is keyed by the exact
-  version, so every `@alchemy.run/drizzle` bump must re-create or delete it.
+  version, so every `@alchemy.run/drizzle` bump must re-create or delete it. The
+  beta.88 patch is byte for byte the beta.87 one, because beta.88's published
+  `Schema.ts` and `Schema.js` carry the same lines at the hunk (SHA-256
+  `4cc7c732…`, measured on 2026-12-08).
+- `patches/@alchemy.run__cloudflare-runtime@2.0.0-beta.88.patch` makes a local
+  workerd start that dies after a compatibility notice start again. Since
+  beta.88 Alchemy's default compatibility date is `2026-11-17` while it still
+  adds `new_module_registry` to every Worker, so every workerd prints a notice
+  that the flag became the default. Alchemy's `classifyWorkerdError` takes that
+  first `service <name>:` line for a fatal configuration error, and `serve`
+  retries only a `SystemError`, so a workerd that then dies with `SQLITE_BUSY`,
+  which two Workers of one stack starting together over the shared Workflows
+  storage can cause, is never started again; the dev server still reports it
+  ready and every request to it fails
+  (`packages/cloudflare-runtime/src/core/workerd/Workerd.ts:263-267`, `:647-657`
+  in `repos/alchemy`). The one-line hunk skips the notice line, in `src` and in
+  the published `dist`, whose line is written by hand. It never reaches a
+  deployed Worker: no module of the package is in any bundle the `prod` stack
+  builds (measured on 2026-12-08). With it, `domain-erasure.test.ts` passed five
+  runs in a row, three after a retried `SQLITE_BUSY` death, and
+  `domain-jurisdiction.test.ts` five (measured on 2026-12-08); without it, local
+  workerd files whose stack starts two or more Workers that host a Domain model
+  fail often. `tools/vendored-repos/test/workerd-notice-patch.test.ts` ties the
+  patch to the vendored version, fails when the hunk no longer applies as
+  reviewed, and fails when upstream stops causing the failure; retire the patch
+  then, and only after both files pass five runs in a row without it
+  (`docs/guides/workerd-start-patch.md`). Taken as a patch on 2026-12-08; the
+  owner may prefer to wait for upstream, where the classifier is still to be
+  reported.
+- `patches/@alchemy.run__cloudflare@2.0.0-beta.88.patch` makes Alchemy's Durable
+  Object stub take a new stub after any failed call when it has `renew`, not
+  only after a placeholder reset (`makeRpcStub`,
+  `packages/cloudflare/src/Workers/Rpc.ts:83-90` in `repos/alchemy`).
+  Cloudflare's "Error handling" page for Durable Objects says many exceptions
+  leave a stub broken, failing every later call at once, and to create a new
+  stub for any later request. Domain's `unwrapDefects` retries a call between
+  objects on the same stub for about a minute (`TRANSIT_RETRY`,
+  `packages/alchemy/src/Workers/ObjectHost.ts:179-200` in `repos/alchemy`), so
+  after workerd reset a policy all 35 retries failed at once and the delivery
+  landed only after the caller's alarm callback retried, about 95 seconds after
+  the fault: `apps/infra/test/local/redelivery.test.ts`, "aggregate outbox",
+  failed (measured on 2026-12-08). The patch changes `src`, which Worker bundles
+  take, and `lib`, which Node takes; the `lib` lines are written by hand and
+  equal tsrs's emit of the patched `src`. It runs in every deployed Worker, on
+  failure paths only. A renewed stub names the same name or id in the same,
+  already placed, namespace, and the repeat it allows earlier, a call whose
+  answer was lost after it committed, the caller's redelivery already made on a
+  new stub (`docs/guides/rpc-stub-patch.md` section 4).
+  `tools/vendored-repos/test/rpc-stub-renew-patch.test.ts` fails when the
+  replaced condition, the placeholder retry, the three `renew` callers or
+  `unwrapDefects`'s retry change, or when the patch's version differs from the
+  vendored one. Retire it when upstream renews after any failed call or
+  `unwrapDefects` takes a new stub per try, and keep it deleted only when the
+  aggregate-outbox case passes five runs in a row without it. Like the others,
+  it is keyed by the exact version, so every `@alchemy.run/cloudflare` bump
+  re-creates or deletes it.
 
 ## Effect design skill and anti-slop rules
 
@@ -3792,8 +3898,8 @@ or report a test result.
     `apps/infra/test/auth.test.ts` and `apps/infra/test/onboarding.test.ts`.
   - **Waits in workerd, browser and deployed tests.** The skill bans real sleeps
     and polling as synchronisation (`references/TESTING.md:112-114`, `:249`). A
-    case that checks only timing, such as a backstop, a lease, a retry schedule
-    or a case timer, runs on the in-process host's virtual clock
+    case that checks only timing, such as a lease, a retry schedule or a case
+    timer, runs on the in-process host's virtual clock
     (`apps/backend/test/support/InProcessCloudflare.ts`) or a `TestClock`, not
     on local workerd. A local workerd case is for what only workerd shows, one
     case per mechanism: an isolate reset, a real crash or process restart, a
@@ -3801,7 +3907,7 @@ or report a test result.
     deployed suite may poll and retry on real time, because Alchemy's alarm
     scheduler, the browser and Cloudflare's edge run in another process, which a
     `TestClock` does not drive (inferred); "Test cleanup and isolation" keeps
-    those waits. Only ten files under `apps/infra/test` may call `Effect.sleep`
+    those waits. Only nine files under `apps/infra/test` may call `Effect.sleep`
     or `Effect.delay`, each for the wait named beside it:
     - `apps/infra/test/auth.test.ts`: KV's one write a second to one key;
     - `apps/infra/test/auth-hyperdrive-rotation.test.ts`: a 2-second poll for
@@ -3819,10 +3925,8 @@ or report a test result.
       BackofficeGateway;
     - `apps/infra/test/local/backoffice/keys/worker.ts`: stalled and slow key
       fetches, whose pending timer keeps workerd's request open;
-    - `apps/infra/test/local/queue-faults/worker.ts`: one second of watching the
-      queue after an alarm pass;
     - `apps/infra/test/local/redelivery/worker.ts`: account writes held for a
-      scripted time, so the real backstop and lease meet them.
+      scripted time, so the real alarm retries and lease meet them.
 
     A poll that advances only the in-process host's virtual clock or a
     `TestClock`, such as the fast driver's `until`
@@ -3854,7 +3958,7 @@ or report a test result.
     under a `test/` folder, every file under `src/testing/` and any
     `src/vitestSetup.ts`, which no web app has today, with a message that names
     the in-process host, and `apps/infra/.oxlintrc.json` turns it off only for
-    the ten files above, by name.
+    the nine files above, by name.
     `tools/oxlint/test/pourover/effect-services-lint.test.ts` refuses a sleep in
     an unlisted local workerd test or fixture, an unlisted browser fixture and a
     test directly under `apps/infra/test`, and passes it in two listed files. So
@@ -4346,7 +4450,7 @@ is missing.
   never cached and never part of `check`, and receive every variable
   (`passThroughEnv: ["*"]`), because Alchemy reads credentials and settings
   through `Config`, such as `CLOUDFLARE_ACCOUNT_ID`
-  (`@alchemy.run/cloudflare/src/Auth/AuthProvider.ts:481`, through
+  (`@alchemy.run/cloudflare/src/Auth/AuthProvider.ts:477`, through
   `alchemy src/Auth/Env.ts:18-21`). `dev` is persistent. Run `deploy` and
   `destroy` through pnpm with `run`, such as
   `pnpm --filter @pourover/infra run deploy`, so Alchemy's plan approval reads
@@ -4614,7 +4718,19 @@ is missing.
   a reference to it is neither reported nor rewritten. Its `meta.docs` lists
   what it does not see, such as an `extends` clause.
 - Every suppression (`oxlint-disable*`, `@ts-expect-error`,
-  `@effect-diagnostics*`) needs a ` -- reason`.
+  `@effect-diagnostics*`) needs a ` -- reason`. Since beta.88 Domain types every
+  External System operation as requiring Alchemy's `RuntimeContext`, which the
+  host provides (`Shape`, `@alchemy.run/domain/src/ExternalSystem.ts:230-239`),
+  so `AccountStatus` and `CaseStore` carry
+  `@effect-expect-leaking RuntimeContext` in their doc comment, the
+  `leaking-requirements` rule's own opt-out, with the reason beside it
+  (`packages/onboarding/src/AccountStatus.external.ts:35-40`,
+  `packages/onboarding/src/Client/CaseStore.external.ts:71-75`). The budget
+  below does not count that tag. `CaseReapply.reapply` keeps the requirement
+  visible, and the receiver runs it inside the Worker's request, which provides
+  it; tests run an operation through
+  `apps/backend/test/support/inWorkerEvent.ts`, whose `RuntimeContext` dies on
+  any read.
 - The count of each kind may only fall. `tools/suppressions/budget.json` holds
   one number per kind for each workspace, and `pnpm suppressions` prints them.
   It reads each comment of every source file git does not ignore, outside
@@ -4633,13 +4749,24 @@ is missing.
   such as the client id, at ERROR when it fails and WARN when it acknowledges.
   Reviews of the beta.86 migration found two such drops: a View erase that died
   without the client id, now `View erase behind`
-  (`apps/backend/src/onboarding/CaseStore.ts:101-120`), and a watch defect whose
+  (`apps/backend/src/onboarding/CaseStore.ts:102-121`), and a watch defect whose
   Cause the page dropped, now logged by the page's watch
-  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). A test
-  that captures the logs and asserts the line is the check (`CaseStore.test.ts`,
-  "dies when the progress view has not applied the erase yet";
-  `watchClientProgress.test.ts`, "logs a frame the page cannot decode, then
-  shows the watch as unavailable"). One shape has a lint rule:
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.ts:38-44`). On the
+  Onboarding Worker such a line carries each reason's tag or class, static block
+  context and validated code locations, never its value: `OnboardingLogCauses`
+  replaces every reason of a logged cause before any logger sees it, cutting
+  each native `Error`'s exact `${name}: ${message}` header by length and keeping
+  only V8 frames and Effect `Cause.StackTrace` frames that match a strict
+  location grammar (dropping any non-V8, mutated or data-bearing stack), and
+  `LogDomainObjectFailures` logs each Domain object call's cause inside its
+  Durable Object before Alchemy's `reportDefects` stringifies it across the RPC
+  boundary (`apps/backend/src/onboarding/OnboardingTelemetry.ts:134-163`,
+  `:297-423`; `apps/backend/src/onboarding/onboardingPlatform.ts:13-20`;
+  `docs/guides/personal-data.md` section 2). Name what the line concerns in its
+  annotations, which stay. A test that captures the logs and asserts the line is
+  the check (`CaseStore.test.ts`, "dies when the progress view has not applied
+  the erase yet"; `watchClientProgress.test.ts`, "logs a frame the page cannot
+  decode, then shows the watch as unavailable"). One shape has a lint rule:
   `pourover-effect-deadlines/log-before-timeout-die`
   (`tools/oxlint/pourover/effect-deadlines.ts`) rejects an `Effect.timeout` that
   reaches `Effect.orDie` in one `.pipe(…)` or `Effect.fn` argument list, or in a
@@ -4771,7 +4898,10 @@ is missing.
   a model with a View merges `DomainCloudflare.providers()`, or its deploy fails
   with `Provider not found for Cloudflare.Domain.Backfill`;
   `apps/infra/test/node/composeAuth.test.ts`, in `pnpm check`, checks the
-  stages' providers.
+  stages' providers. On beta.88 a local stack that starts two or more Workers
+  hosting a Domain model passes reliably only with the workerd start patch
+  ("Patched dependencies"); without it, a start that dies with `SQLITE_BUSY` is
+  never retried and every case of that Worker fails.
 - Built artifacts. `apps/infra/test/build/BuiltWorkers.ts` compiles the
   `Pourover` stack in memory for each deploy stage with every switch on, both
   backoffice variables and a `clientMaintenance` row, takes every
@@ -4831,7 +4961,7 @@ is missing.
   load nothing. `import { type X } from` alone still counts: under
   `verbatimModuleSyntax` both bundlers keep it as a side-effect import (measured
   in `apps/www-app` and `apps/backend`). Comments and strings are not code, so a
-  citation such as `` `alchemy/src/Phase.ts:33` `` is no import. A script the
+  citation such as `` `alchemy/src/Phase.ts:35` `` is no import. A script the
   parser cannot parse fails the build with `SourceUnparsed`, which names the
   file and the parser's error. A module that only re-exports emits no code, so
   its source map does not name it, and a package that reaches a bundle only
@@ -5041,7 +5171,7 @@ Keep Vitest file isolation enabled.
 Allocate mutable fixtures per test or Effect scope. Treat `it.layer` services as
 shared state. Since beta.85 a `Domain.InMemory` platform keeps each model's
 storage when the model is built again on it, as a redeploy
-(`@alchemy.run/domain/src/InMemory.ts:364-371`), so make a platform per test.
+(`@alchemy.run/domain/src/InMemory.ts:561-568`), so make a platform per test.
 Run Effects through `@effect/vitest` and await scoped cleanup of fibers,
 processes, sockets, subscriptions and temporary files. Do not detach work beyond
 its owning test. Cleanup failures fail checks.
@@ -5052,9 +5182,13 @@ The one exception is the infra check set's network guard
 (`apps/infra/test/support/vitestSetup.ts`): it replaces Node's `net`, `dns` and
 `dgram` functions once per test process and never restores them, so it does not
 rely on Vitest's file isolation; every file such a process runs comes from the
-`test` script that set its marker. Restore spies when their lifetime ends. Keep
-fake-timer and process-mutation files isolated. Clearing mock history is not
-restoration.
+`test` script that set its marker. The in-process host sets
+`globalThis.__ALCHEMY_RUNTIME__`, which every Worker bundle folds to `true`, for
+its own lifetime and restores it in an `acquireRelease` finalizer, because
+beta.88's Domain otherwise declares the older per-block classes and dies on the
+first (`apps/backend/test/support/InProcessCloudflare.ts`). Restore spies when
+their lifetime ends. Keep fake-timer and process-mutation files isolated.
+Clearing mock history is not restoration.
 
 Dispose DOM nodes, listeners, observers and mounted runtimes through their
 owner. Matcher setup is not disposal. `afterAll`, `vi.resetModules` and a fresh

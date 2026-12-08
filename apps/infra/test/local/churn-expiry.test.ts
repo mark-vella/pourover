@@ -152,7 +152,7 @@ test(
     const client = yield* clientFor(url, userId);
 
     yield* client
-      .SaveProfile(target, { profile })
+      .SaveProfile({ userId: target, profile })
       .pipe(
         Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
       );
@@ -166,7 +166,7 @@ test(
       Effect.timeout("60 seconds"),
     );
 
-    const restarted = yield* client.StartOnboarding(target);
+    const restarted = yield* client.StartOnboarding({ userId: target });
     const { beforeRestart, afterRestart } = yield* untilAfterRestart(url, userId);
     const state = yield* storedState(afterRestart);
 

@@ -116,7 +116,7 @@ const touch = Effect.fnUntraced(function* (url: string, userId: string) {
   const intruder = yield* clientFor(url, "u-led-intruder");
 
   yield* intruder
-    .StopReminders(UserId.make(userId))
+    .StopReminders({ userId: UserId.make(userId) })
     .pipe(untilReady, Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
   const observed = yield* getJson(`${url}/observed/${userId}`, Observed);
@@ -149,9 +149,20 @@ const firstObserved = (url: string, userId: string, found: (row: (typeof Observe
 const viewAt = Effect.fnUntraced(function* (url: string, userId: string, version: number) {
   const client = yield* clientFor(url, userId);
 
-  return yield* client.ClientProgress.get(UserId.make(userId), {
-    atLeast: { stream: `ClientOnboarding/${userId}`, version },
-  }).pipe(untilReady, Effect.retry({ while: Predicate.isTagged("ConsistencyTimeout"), times: 7 }));
+  const stream = `ClientOnboarding/${userId}`;
+
+  // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
+  // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+    untilReady,
+    Effect.repeat({
+      schedule: Schedule.spaced("250 millis"),
+      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+    }),
+    Effect.timeout("60 seconds"),
+  );
+
+  return state;
 });
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
@@ -160,10 +171,10 @@ const openCase = Effect.fnUntraced(function* (url: string, userId: string) {
   const client = yield* clientFor(url, userId);
   const target = UserId.make(userId);
 
-  yield* client.StopReminders(target).pipe(untilReady);
-  yield* client.SaveProfile(target, { profile });
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.StopReminders({ userId: target }).pipe(untilReady);
+  yield* client.SaveProfile({ userId: target, profile });
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 });
 
 const ledgerOf = (url: string, userId: string) => getJson(`${url}/ledger/${userId}`, Entries);
@@ -268,7 +279,7 @@ test(
     const userId = "u-led-watched";
     const client = yield* clientFor(url, userId);
 
-    yield* client.StartOnboarding(UserId.make(userId)).pipe(untilReady);
+    yield* client.StartOnboarding({ userId: UserId.make(userId) }).pipe(untilReady);
 
     const foreign = yield* firstLiveEvent(url, userId, handshakeAs("u-led-intruder"));
     const anonymous = yield* firstLiveEvent(url, userId, NodeWS.layerWebSocketConstructor);
@@ -349,9 +360,9 @@ test(
     yield* untilWatched(watched, "not-started");
     const first = yield* reapply(url, userId);
     const client = yield* clientFor(url, userId);
-    yield* client.SaveProfile(target, { profile });
-    yield* client.AcceptTerms(target);
-    yield* client.Submit(target);
+    yield* client.SaveProfile({ userId: target, profile });
+    yield* client.AcceptTerms({ userId: target });
+    yield* client.Submit({ userId: target });
     // The review timer fires 3 seconds after the case opens, so the timers are read from the first observation that holds
     // them, never from a later read.
     const submitted = yield* firstObserved(url, userId, ({ scheduled }) => scheduled.includes("case-expire:13"));

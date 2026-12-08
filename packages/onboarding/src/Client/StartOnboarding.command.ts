@@ -17,7 +17,7 @@ export class OnboardingStarted extends Domain.Event(
 export class StartOnboarding extends Domain.Command(
   "StartOnboarding",
   {
-    target: UserId,
+    input: { userId: UserId },
     middleware: [Session],
     events: [OnboardingStarted, OnboardingResumed],
     rejects: [OnboardingForbidden],
