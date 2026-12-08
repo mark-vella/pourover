@@ -2935,7 +2935,7 @@ decisions shape the next changes:
   `jurisdiction("eu")` before calling `getByName`. Objects never move after
   creation, and a name in the `eu` jurisdiction addresses a different object
   than the same name in the unrestricted namespace
-  (`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:85-95`), so adding it
+  (`@alchemy.run/cloudflare/src/Workers/DurableObject.ts:86-100`), so adding it
   later orphans every existing object. `CaseErasureLedger` is the one such
   namespace today (`ledger/CaseErasureLedger.ts:64`), EU from its first deploy.
   Keep stateful pieces in the EU, near the Frankfurt database. Set no location
