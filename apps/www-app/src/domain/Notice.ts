@@ -1,4 +1,4 @@
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 /** What the signed-out home page tells a visitor the app just sent there. */
 export const Notice = UiSchema.TaggedEnum({

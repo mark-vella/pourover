@@ -38,10 +38,6 @@ catalogs:
     "@alchemy.run/planetscale": 2.0.0-beta.88
     "@alchemy.run/sql": 2.0.0-beta.88
     "@effect/platform-browser": 4.2.1
-    # Effect UI is not on npm: these are pkg.pr.new snapshots of the archived Effect-TS/ui
-    # at its last commit, 9a74c8278e18 (repos/effect-ui), with @effect/ui-kit and @effect/ui-devtools in the
-    # development catalog. Move all three to effect/ui with the first Effect release that ships it.
-    "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
     "@effect/platform-node": 4.2.1
     "@effect/sql-pg": 4.2.1
     "@effect/sql-sqlite-do": 4.2.1
@@ -63,9 +59,8 @@ catalogs:
     "@axe-core/playwright": 4.14.0
     "@effect/vitest": 4.2.1
     "@effect/tsgo": 0.74.2
-    # Effect UI's devtools and their peer, the kit; see @effect/ui in the runtime catalog.
-    "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82
-    "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82
+    # effect/ui's devtools ship apart from effect, from repos/effect's packages/ui/devtools; move with effect.
+    "@effect/ui-devtools": 4.2.1
     "@oxlint/plugins": 1.94.0
     "@playwright/test": 1.64.1
     "@tailwindcss/vite": 4.3.3

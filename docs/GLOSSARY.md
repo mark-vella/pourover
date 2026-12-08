@@ -5,8 +5,9 @@ entry says what the word means here, with its limit where it has one, and then
 where to read more. A word with more than one meaning here lists each, numbered.
 Words from general programming, such as layer, schema or middleware, are left
 out, and so are words other projects define: Effect UI's, such as Model,
-Message, Command and Subscription, in `EFFECT_UI.md`, and Cloudflare's, such as
-Durable Object and KV, in Cloudflare's docs.
+Message, Command and Subscription, in Effect UI's guide (`repos/effect/LLMS.md`,
+"Building user interfaces with `effect/ui`"), and Cloudflare's, such as Durable
+Object and KV, in Cloudflare's docs.
 
 [The index of the docs](README.md) lists every file under `docs/`.
 `tools/citations/test/docs.test.ts` fails when an entry on its list is missing
@@ -84,7 +85,7 @@ decodes each stored event by its tag with the running code's schema
 (`AGENTS.md`, "Contract evolution", "Domain events are append-only"). Stored
 events of one client are deleted: an erase removes them through a seq. A
 component's events, such as the onboarding page's `DeletedAccount`
-(`apps/www-app/src/pages/onboarding/message.ts:34`), are a different thing: what
+(`apps/www-app/src/pages/onboarding/message.ts:33`), are a different thing: what
 a child tells its parent.
 
 ### seq
@@ -155,7 +156,7 @@ keeps it, and `reapply` sets it to the aggregate's version (`AGENTS.md`,
 2. **Effect UI.** A `<Component>.story.test.ts` beside a web app's code that
    drives a component's `update` with Messages and checks its Model and the
    Commands it asks for, without running them
-   (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:49-54`), such as
+   (`repos/effect/ai-docs/src/90_ui/10_testing/10_story.ts:1-6`), such as
    `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`.
 
 ### receipt
@@ -379,23 +380,23 @@ after it, as `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
 
 An Effect UI unit of a web app with its own Model, Messages, events, `update`
 and `view`, declared with `Html.component`, such as the onboarding page
-(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:25-56`). A parent writes a
-child into its view; a child it writes inside `h.keepAlive` keeps its Model,
-Commands and Subscriptions while it is not shown
-(`repos/effect-ui/LLMS.md:63-110`).
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:24-55`). A parent writes a
+child into its view; a child it binds in `children` on its definition keeps its
+Model, Commands and Subscriptions while it is not shown
+(`repos/effect/ai-docs/src/90_ui/02_composition/50_bound-children.ts:16-27`).
 
 ### Scene
 
 An Effect UI `<Component>.scene.test.ts` beside a web app's code that drives a
 component's rendered view as a user does and, like a Story, does not run its
-Commands (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:49-54`), such as
-`apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`.
+Commands (`repos/effect/ai-docs/src/90_ui/10_testing/30_scene.ts:11-16`), such
+as `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`.
 
 ### Play
 
 An Effect UI test that mounts a component tree on `TestHost` and runs its
 Commands, Subscriptions and Router against the Layers the test provides
-(`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:340-348`), such as
+(`repos/effect/ai-docs/src/90_ui/10_testing/60_play.ts:1-20`), such as
 `apps/www-app/src/App.play.test.ts`, which runs the whole app over the real
 onboarding model on `Domain.InMemory`.
 
@@ -569,7 +570,7 @@ with its data (the last two inferred from source)
 4. **A Subscription gate.** The condition under which a component writes a
    Subscription: its stream starts when the Subscription appears and ends when
    it goes, such as the onboarding watch's route gate
-   (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`).
+   (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:51-53`).
 
 ### key
 

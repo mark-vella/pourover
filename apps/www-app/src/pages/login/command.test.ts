@@ -8,8 +8,8 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import * as Tracer from "effect/Tracer";
+import * as MessageLog from "effect/ui/MessageLog";
 
-import * as MessageLog from "@effect/ui/MessageLog";
 import { describe, expect, it } from "@effect/vitest";
 
 import { redactPassword } from "../../domain/Password.ts";
@@ -252,7 +252,7 @@ describe("login commands", () => {
       }));
 
       // What the message log, and so DevTools, records of each Command. Effect UI's own span of a run records its
-      // path and mode, not its args (`@effect/ui/src/internal/commandRun.ts:207-216`).
+      // path and mode, not its args (`effect/src/ui/internal/commandRun.ts:216-227`).
       const logged = Array.map(
         [MessageLog.encodeCommand(signIn), MessageLog.encodeCommand(signUp)],
         ({ name, args }) => ({

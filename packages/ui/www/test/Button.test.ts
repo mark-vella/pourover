@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
+import * as UiSchema from "effect/ui/UiSchema";
 
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as UiSchema from "@effect/ui/UiSchema";
 import { describe, expect, it } from "@effect/vitest";
 
 import { Button } from "../src/Button.ts";

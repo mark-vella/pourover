@@ -12,7 +12,7 @@ export const betterAuthWorkers: ReadonlyArray<string> = ["Auth"];
 
 // Packages that only develop or test an app, refused in every bundle whichever manifest section lists them. None
 // belongs in what a deploy ships. `DevToolsVite.plugin` adds the DevTools client only under `vite dev`
-// (`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`), so `@effect/ui-devtools` in a bundle means
+// (`repos/effect/packages/ui/devtools/src/node/DevToolsVite.ts:335-337`), so `@effect/ui-devtools` in a bundle means
 // the app's own code imports it.
 const devToolPackages: ReadonlyArray<string> = [
   "@effect/ui-devtools",

@@ -12,8 +12,8 @@ import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
+import * as MessageLog from "effect/ui/MessageLog";
 
-import * as MessageLog from "@effect/ui/MessageLog";
 import { describe, expect, it } from "@effect/vitest";
 
 import { AuthenticationUnavailable } from "@pourover/api/Me";
@@ -344,7 +344,7 @@ describe("account commands", () => {
       }));
 
       // What the message log, and so DevTools, records of the Command. Effect UI's own span of a run records its
-      // path and mode, not its args (`@effect/ui/src/internal/commandRun.ts:207-216`).
+      // path and mode, not its args (`effect/src/ui/internal/commandRun.ts:216-227`).
       const encoded = MessageLog.encodeCommand(changing);
       const logged = { name: encoded.name, args: encoded.args };
       const recorded = yield* encodeJson([exported, logged]);
