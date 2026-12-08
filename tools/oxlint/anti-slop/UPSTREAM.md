@@ -128,6 +128,9 @@ went. At this version the schema names 155 rules and five are off: the three
 above, `unstable-api-usage`, and `prefer-schema-over-json`, which upstream
 deprecates for `global-json` and `global-json-in-effect`, both on here.
 
+`@effect/tsgo@0.74.2`, adopted on 2026-12-08 with Effect 4.2.1, Oxlint 1.94.0 and
+tsrs `7.1.0-beta.tsrs2`, adds and removes no rule: the schema still names 155.
+
 Each of the 25 rules turned on on 2026-11-15 raised these findings in one
 `pnpm lint` run with it set to `error` that day: `prefer-effect-array` 798,
 `prefer-effect-string` 435, `missed-pipeable-opportunity` 217,
