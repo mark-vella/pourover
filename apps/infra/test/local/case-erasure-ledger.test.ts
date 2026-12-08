@@ -149,9 +149,20 @@ const firstObserved = (url: string, userId: string, found: (row: (typeof Observe
 const viewAt = Effect.fnUntraced(function* (url: string, userId: string, version: number) {
   const client = yield* clientFor(url, userId);
 
-  return yield* client.ClientProgress.get(UserId.make(userId), {
-    atLeast: { stream: `ClientOnboarding/${userId}`, version },
-  }).pipe(untilReady, Effect.retry({ while: Predicate.isTagged("ConsistencyTimeout"), times: 7 }));
+  const stream = `ClientOnboarding/${userId}`;
+
+  // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
+  // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+    untilReady,
+    Effect.repeat({
+      schedule: Schedule.spaced("250 millis"),
+      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+    }),
+    Effect.timeout("60 seconds"),
+  );
+
+  return state;
 });
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;

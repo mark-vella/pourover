@@ -203,9 +203,19 @@ const untilAuthDeletions = (gateway: string, userId: string, deletions: number) 
 const viewAt = Effect.fnUntraced(function* (gateway: string, userId: string, version: number) {
   const client = yield* clientAs(gateway, userId);
 
-  return yield* client.ClientProgress.get(UserId.make(userId), {
-    atLeast: { stream: `ClientOnboarding/${userId}`, version },
-  }).pipe(Effect.retry({ while: Predicate.isTagged("ConsistencyTimeout"), times: 5 }));
+  const stream = `ClientOnboarding/${userId}`;
+
+  // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
+  // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("250 millis"),
+      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+    }),
+    Effect.timeout("60 seconds"),
+  );
+
+  return state;
 });
 
 const Named = Schema.Array(Schema.Struct({ route: Schema.String, file: Schema.String }));
