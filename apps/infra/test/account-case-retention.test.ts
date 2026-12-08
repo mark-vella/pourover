@@ -155,7 +155,7 @@ const placementOf = (entries: ReadonlyArray<DrillEntry>) => {
   });
 };
 
-/** A delivery runs no earlier than its timer and, short of a failed delivery, before the first 10-second backstop. */
+/** A delivery runs no earlier than its timer and, short of a failed delivery, within a small scheduling margin. */
 const ALERT_SLACK = Duration.seconds(10);
 
 const alertFloor = new Map([

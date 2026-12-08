@@ -97,5 +97,27 @@ cases fail (measured).
 
 Retire the patch when the third case fails, and only after
 `domain-erasure.test.ts` and `domain-jurisdiction.test.ts` pass five runs in a
-row each without it. Report the classifier upstream: the text is in the U3.2 fix
-round 2 report.
+row each without it.
+
+## 5. Upstream report
+
+Text prepared for the owner to file upstream against Alchemy:
+
+> **Local workerd: a start that dies after a "compatibility flag became the
+> default" notice is classified as a config error and never retried.** Since
+> `2.0.0-beta.88`, the default compatibility date is `2026-11-17`, and Alchemy
+> still adds `new_module_registry` to every bundled Worker and
+> `enable_request_signal` to its internal `plugin:entry` service. Workerd
+> therefore prints
+> `service user-worker: The compatibility flag new_module_registry became the default as of 2026-11-17 so does not need to be specified anymore.`
+> (and the same for `plugin:entry`) on every start. That notice is non-fatal,
+> but `classifyWorkerdError` in
+> `packages/cloudflare-runtime/src/core/workerd/Workerd.ts` treats the first
+> `service <name>:` line on stderr as a fatal `ConfigError`, and `serve` retries
+> only `SystemError`. When several Workers of one local stack start together
+> over the shared Workflows storage folder (`<storage>/workflows`), one workerd
+> can die within half a second with `SQLITE_BUSY`; the notice wins
+> classification, the retry never runs, the dev server still reports the Worker
+> ready, and every request fails. Fix: skip lines matching
+> `/ became the default as of .+ so does not need to be specified anymore\.$/`
+> when finding `serviceLine` in `classifyWorkerdError`.

@@ -333,7 +333,7 @@ test(
     const resent = yield* onboarding.saveProfile({ userId, profile, commandId: savedId });
 
     // Another profile under the same id is refused by beta.88's fingerprint, which the Service treats as a bug in the
-    // app, so it dies, and nothing is recorded: the frames below show no Grace.
+    // app, so it dies, and nothing is recorded: the frames below show no extra SaveProfile frame.
     const reused = yield* onboarding
       .saveProfile({ userId, profile: { displayName: "Grace", countryCode: "GB" }, commandId: savedId })
       .pipe(Effect.sandbox, Effect.flip);

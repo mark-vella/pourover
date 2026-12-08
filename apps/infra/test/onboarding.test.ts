@@ -1006,7 +1006,7 @@ test(
       { own, resent },
       { own: firstReply, resent: firstReply },
       "A resend under the owner's own command id did not return the first reply. The aggregate stores a receipt per " +
-        "commandId (@alchemy.run/domain/src/DurableObjects.ts:941-944), and Session must let a ClientCommandId the " +
+        "commandId (@alchemy.run/domain/src/DurableObjects.ts:1614-1618), and Session must let a ClientCommandId the " +
         "actor owns through (apps/backend/src/onboarding/Session.ts).",
     );
     const reusedRefusal = yield* refusedWith(Domain.CommandIdReused.make({ commandId: ownersId }));
