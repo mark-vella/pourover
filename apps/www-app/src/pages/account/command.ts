@@ -2,10 +2,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-import * as Command from "@effect/ui/Command";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
+import * as Command from "effect/ui/Command";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
 import { ClientCommandId, makeClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { UserId } from "@pourover/onboarding/UserId";

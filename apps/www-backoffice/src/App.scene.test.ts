@@ -3,14 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { BackofficeUnauthorized, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";

@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 type Attributed<R> = { readonly attr: (name: string, value: string | undefined) => R };
 

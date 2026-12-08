@@ -2,14 +2,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Subscription from "effect/ui/Subscription";
+import * as Locator from "effect/ui/testing/Locator";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Subscription from "@effect/ui/Subscription";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { ErasedThrough } from "@pourover/onboarding/Client/AccountCase";
@@ -491,9 +491,9 @@ describe("onboarding view", () => {
 
       s.given(UiStruct.evolve(loaded(needsTerms), { route: LoggedInRoute.Account() }))
         .pipe(notWatching)
-        .subscription("@effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Onboarding() }))
+        .subscription("effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Onboarding() }))
         .pipe(watching)
-        .subscription("@effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Account() }))
+        .subscription("effect/ui/Router", Message.ChangedRoute({ route: LoggedInRoute.Account() }))
         .pipe(notWatching);
     }),
   );

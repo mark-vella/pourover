@@ -1,10 +1,12 @@
 # www-backoffice agent notes
 
-This is an Effect UI app. Read [`EFFECT_UI.md`](../../EFFECT_UI.md) at the
-repository root, Effect UI's own guide at the pinned snapshot, before writing
-any code here. Its departures from `EFFECT_UI.md` below, all but the DevTools
-port, bind every `www-*` app; the www-app's `AGENTS.md` adds its own on top of
-them and does not bind this app.
+This is an Effect UI app, built on the `effect/ui` modules of `effect`. Read
+Effect UI's own guide before writing any code here: the section "Building user
+interfaces with `effect/ui`" of
+[`repos/effect/LLMS.md`](../../repos/effect/LLMS.md) and the topic guides it
+links, the basics first. Its departures from that guide below, all but the
+DevTools port, bind every `www-*` app; the www-app's `AGENTS.md` adds its own on
+top of them and does not bind this app.
 
 ## This app
 
@@ -29,13 +31,22 @@ them and does not bind this app.
   at 390 and 1440 px, with a video for an interaction (root `AGENTS.md`, "Pull
   requests").
 
-## Where Pourover departs from `EFFECT_UI.md`
+## Where Pourover departs from Effect UI's guide
 
 - **Namespace imports by subpath.** Import Effect UI modules as namespaces of
-  their own subpath, `import * as Html from "@effect/ui/html/Html"`, never from
-  a barrel. The root lint rules want namespace imports of `@effect/*`, and the
-  app's `allowed-packages` list names each browser module, so a test harness
-  under `@effect/ui/testing` cannot reach browser code.
+  their own subpath, `import * as Html from "effect/ui/html/Html"`, never from a
+  barrel such as `effect/ui` or `effect/ui/html`, which the guide's examples
+  use. The root lint rules want namespace imports of `effect`, and the app's
+  `allowed-packages` denies the barrels, the kit, the Node-only server modules
+  and, outside tests, the test harness under `effect/ui/testing` and
+  `effect/ui/html/testing`.
+- **The folder layout predates the guide's.** The guide lays an app out in
+  slices with no top-level `services/`, and one file per route under `pages/`
+  ("Organizing an Effect UI app",
+  `repos/effect/ai-docs/src/90_ui/02_composition/70_project-structure.ts`).
+  Pourover's apps keep the layout of the snapshot guide they were written
+  against: root `AGENTS.md`, "Effect UI web apps", and this file's "One
+  component" say where things live. Moving to slices is its own change.
 - **No `#alias` imports.** The guide's `#domain/*` subpath imports read as
   package names to `pourover-import-boundaries/allowed-packages`, which refuses
   them. Import app modules by relative path.

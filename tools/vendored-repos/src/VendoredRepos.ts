@@ -81,21 +81,14 @@ export const vendoredPackages: ReadonlyArray<VendoredPackage> = [
     name: "@effect/sql-sqlite-do",
   },
   { repo: "effect", packageJson: "packages/vitest/package.json", pinnedIn: "development", name: "@effect/vitest" },
-  { repo: "drizzle-orm", packageJson: "drizzle-orm/package.json", pinnedIn: "runtime", name: "drizzle-orm" },
-  { repo: "drizzle-orm", packageJson: "drizzle-kit/package.json", pinnedIn: "development", name: "drizzle-kit" },
-  { repo: "effect-ui", packageJson: "packages/ui/package.json", pinnedIn: "runtime", name: "@effect/ui" },
   {
-    repo: "effect-ui",
-    packageJson: "packages/ui-kit/package.json",
-    pinnedIn: "development",
-    name: "@effect/ui-kit",
-  },
-  {
-    repo: "effect-ui",
-    packageJson: "packages/ui-devtools/package.json",
+    repo: "effect",
+    packageJson: "packages/ui/devtools/package.json",
     pinnedIn: "development",
     name: "@effect/ui-devtools",
   },
+  { repo: "drizzle-orm", packageJson: "drizzle-orm/package.json", pinnedIn: "runtime", name: "drizzle-orm" },
+  { repo: "drizzle-orm", packageJson: "drizzle-kit/package.json", pinnedIn: "development", name: "drizzle-kit" },
 ];
 
 const PinRecord = Schema.Record(Schema.String, Schema.String);
@@ -141,40 +134,19 @@ export type Drift = {
 
 const snapshotCommit = /-([0-9a-f]{7,40})$/u;
 
-const pkgPrNewSnapshot = /^https:\/\/pkg\.pr\.new\/[^/]+\/[^/]+\/(.+)@([0-9a-f]{7,40})$/u;
-
-// A pkg.pr.new snapshot is published from the repository's own package.json, which reads 0.0.0.
-const pkgPrNewVersion = "0.0.0";
-
 type Expected = {
-  readonly name: string;
   readonly version: string;
   readonly commit: Option.Option<string>;
 };
 
-// What a pin says the vendored package.json holds: a release version, `<version>-<sha>`, or
-// `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`.
-const expectedOf = (name: string, pin: string): Expected => {
-  const pkgPrNew = Function.pipe(
-    String.match(pkgPrNewSnapshot)(pin),
-    Option.flatMap((match) => Option.all([Array.get(match, 1), Array.get(match, 2)])),
-  );
-
-  if (Option.isSome(pkgPrNew)) {
-    const [published, commit] = pkgPrNew.value;
-
-    return { name: published, version: pkgPrNewVersion, commit: Option.some(commit) };
-  }
-
-  return {
-    name,
-    version: String.replace(snapshotCommit, "")(pin),
-    commit: Function.pipe(
-      String.match(snapshotCommit)(pin),
-      Option.flatMap((match) => Array.get(match, 1)),
-    ),
-  };
-};
+// What a pin says the vendored package.json holds: a release version or `<version>-<sha>`.
+const expectedOf = (pin: string): Expected => ({
+  version: String.replace(snapshotCommit, "")(pin),
+  commit: Function.pipe(
+    String.match(snapshotCommit)(pin),
+    Option.flatMap((match) => Array.get(match, 1)),
+  ),
+});
 
 const overrideTarget = (selector: string) => {
   const start = Option.match(String.lastIndexOf(">")(selector), { onNone: () => 0, onSome: (index) => index + 1 });
@@ -264,7 +236,7 @@ const subtreeSplit = Effect.fn("VendoredRepos.subtreeSplit")(function* (root: st
     return yield* SubtreeHistoryMissing.make({
       repo,
       root,
-      message: `No git-subtree-split trailer for repos/${repo} in the git history of ${root}. A commit snapshot pin, <version>-<sha> or https://pkg.pr.new/<owner>/<repo>/<name>@<sha>, is checked against the latest subtree squash commit, so a shallow clone that ends before that commit cannot pass.`,
+      message: `No git-subtree-split trailer for repos/${repo} in the git history of ${root}. A commit snapshot pin, <version>-<sha>, is checked against the latest subtree squash commit, so a shallow clone that ends before that commit cannot pass.`,
     });
   }
 
@@ -297,10 +269,9 @@ export const findDrift = Effect.fn("VendoredRepos.findDrift")(function* (
           return Option.some<Drift>({ name: entry.name, pinned, vendored: label });
         }
 
-        const expected = expectedOf(entry.name, pinned);
+        const expected = expectedOf(pinned);
 
-        const sameRelease =
-          vendored.name === entry.name && expected.name === entry.name && expected.version === vendored.version;
+        const sameRelease = vendored.name === entry.name && expected.version === vendored.version;
 
         if (Option.isNone(expected.commit)) {
           return sameRelease ? Option.none<Drift>() : Option.some<Drift>({ name: entry.name, pinned, vendored: label });

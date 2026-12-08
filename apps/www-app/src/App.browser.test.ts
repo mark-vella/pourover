@@ -12,9 +12,9 @@ import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as String from "effect/String";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import * as BrowserHost from "@effect/ui/html/BrowserHost";
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
@@ -307,6 +307,31 @@ describe("the progress watch", () => {
         onboarding: String.includes("Tell us about you")(app.textContent),
         path: window.location.pathname,
       }).toStrictEqual({ home: true, onboarding: false, path: "/" });
+    }).pipe(Effect.scoped, within(services(signedIn))),
+  );
+
+  it.live("a display name typed but not saved is still in its field after the client visits the account page", () =>
+    Effect.gen(function* () {
+      const client = yield* ClientOnboardingApi.Client;
+      yield* client.StartOnboarding(sam);
+
+      const app = yield* openAt("/onboarding");
+      yield* shows(app, "Tell us about you");
+
+      const typed = yield* Effect.fromNullishOr(app.querySelector<HTMLInputElement>("#display-name"));
+
+      yield* Effect.sync(() => {
+        typed.value = "Sam Draft";
+        typed.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      yield* click(app, "a", "Account");
+      yield* shows(app, "Signed in as sam@example.com");
+      yield* click(app, "a", "Pourover");
+      yield* shows(app, "Tell us about you");
+
+      const shown = yield* Effect.fromNullishOr(app.querySelector<HTMLInputElement>("#display-name"));
+
+      expect(shown.value).toBe("Sam Draft");
     }).pipe(Effect.scoped, within(services(signedIn))),
   );
 

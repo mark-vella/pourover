@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
-import * as BrowserRouter from "@effect/ui/html/BrowserRouter";
+import * as BrowserRouter from "effect/ui/html/BrowserRouter";
 
 import { ApplicationRoute, readableHref } from "./routes.ts";
 

@@ -4,9 +4,9 @@ import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
+import * as MessageLog from "effect/ui/MessageLog";
+import * as UiStruct from "effect/ui/UiStruct";
 
-import * as MessageLog from "@effect/ui/MessageLog";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { describe, expect, it } from "@effect/vitest";
 
 import { Invalid, NotValidated, Valid, Validating } from "@pourover/ui-www/Field";

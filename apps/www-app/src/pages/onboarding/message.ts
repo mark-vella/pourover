@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { Progress } from "@pourover/onboarding/Progress";

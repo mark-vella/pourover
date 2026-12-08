@@ -16,7 +16,7 @@ Postgres database runs in Frankfurt, and the Durable Objects are created in the
 apps/       the web apps, the backend Workers, and the Alchemy stacks (infra)
 packages/   contracts, domain models and shared web UI: api, auth, db, mail, onboarding, ui/www
 tools/      repository tooling: lint rules and the local test gate
-repos/      read-only vendored sources: alchemy, effect, effect-ui, drizzle-orm
+repos/      read-only vendored sources: alchemy, effect, drizzle-orm
 docs/       guides, one per system, an index and a glossary
 ```
 
@@ -196,7 +196,7 @@ does.
 | Better Auth                                        | Keep                       | Replacing it rewrites `packages/auth`, `apps/backend/src/auth` and the web app's sign-in calls. Callers need only the auth RPC contract.                                                                                     |
 | The web app                                        | Keep                       | Removing it means rebinding the app address that auth and reminder links use (`apps/infra/src/composeAuth.ts`).                                                                                                              |
 | Onboarding, with reminders, retention and deletion | Keep                       | Welded in. Removing it takes about 40 files outside its folders, and every way a client deletes their account goes with it.                                                                                                  |
-| PlanetScale Postgres, the Effect UI snapshot       | Keep                       | Kept by the owner's decision, not offered as cuts. The snapshot's three pins and `repos/effect-ui` move to `effect/ui` with the first Effect release that ships it.                                                          |
+| PlanetScale Postgres, Effect UI                    | Keep                       | Kept by the owner's decision, not offered as cuts. Effect UI is the released `effect/ui` in Effect 4.2.1, which replaced the snapshot of the archived `Effect-TS/ui` on 2026-12-08.                                          |
 | The Domain patch and `repos/`                      | Keep                       | The patch's guard tests read `repos/alchemy`. Each hunk group retires on its own condition (`AGENTS.md`, "Patched dependencies").                                                                                            |
 
 ### Remove pull request media

@@ -1,7 +1,6 @@
 import * as Option from "effect/Option";
-
-import type * as Component from "@effect/ui/Component";
-import * as UiStruct from "@effect/ui/UiStruct";
+import type * as Component from "effect/ui/Component";
+import * as UiStruct from "effect/ui/UiStruct";
 
 import type { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 
