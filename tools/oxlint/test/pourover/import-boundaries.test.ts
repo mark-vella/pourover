@@ -997,6 +997,16 @@ const allowlist = [
 
 const inBrowser = (code: string) => ({ cwd, filename: "apps/www-app/src/flags.ts", options: allowlist, code });
 
+const denylist = [
+  {
+    allow: ["effect", "effect/**"],
+    deny: ["effect/ui/testing", "effect/ui/testing/**", "effect/ui/html/HtmlServer"],
+    message: "Browser code.",
+  },
+];
+
+const deniedInBrowser = (code: string) => ({ cwd, filename: "apps/www-app/src/flags.ts", options: denylist, code });
+
 const notAllowed = (source: string, line: number) => ({
   messageId: "notAllowed",
   line,
@@ -1032,6 +1042,15 @@ ruleTester.run("allowed-packages", allowedPackages, {
       ...inBrowser(`
         const require = (name: string) => name;
         export const probe = require("@pourover/auth/AuthOptions");
+      `),
+    },
+    {
+      name: "a module beside a denied one, or above it, is still allowed",
+      ...deniedInBrowser(`
+        import * as Html from "effect/ui/html/Html";
+        import * as HtmlServerHttp from "effect/ui/html/HtmlServerHttp";
+        import * as Testable from "effect/ui/testingExtra";
+        export type Ui = typeof import("effect/ui");
       `),
     },
     {
@@ -1102,6 +1121,21 @@ ruleTester.run("allowed-packages", allowedPackages, {
         };
       `),
       errors: [notAllowed("@pourover/auth/AuthOptions", 5)],
+    },
+    {
+      name: "a denied entry refuses itself and what lies beneath its /**, though an allowed entry matches, in every load form",
+      ...deniedInBrowser(`
+        import * as Story from "effect/ui/testing/Story";
+        export * from "effect/ui/testing";
+        export const load = () => import("effect/ui/html/HtmlServer");
+        export type Scene = typeof import("effect/ui/testing/Scene");
+      `),
+      errors: [
+        notAllowed("effect/ui/testing/Story", 2),
+        notAllowed("effect/ui/testing", 3),
+        notAllowed("effect/ui/html/HtmlServer", 4),
+        notAllowed("effect/ui/testing/Scene", 5),
+      ],
     },
     {
       name: "an entry matches itself or what lies beneath its /**, not a shared prefix",

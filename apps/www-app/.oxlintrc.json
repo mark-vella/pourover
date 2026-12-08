@@ -23,7 +23,22 @@
               "@pourover/ui-www/Field",
               "@pourover/ui-www/Input"
             ],
-            "message": "Browser code may only import Effect, Effect UI's browser modules, clsx, @alchemy.run/domain, @pourover/api, @pourover/auth/Identity, @pourover/onboarding, the shared web UI from @pourover/ui-www and relative modules."
+            "deny": [
+              "effect/ui",
+              "effect/ui/html",
+              "effect/ui/kit",
+              "effect/ui/kit/**",
+              "effect/ui/testing",
+              "effect/ui/testing/**",
+              "effect/ui/html/testing",
+              "effect/ui/html/testing/**",
+              "effect/ui/html/HtmlServer",
+              "effect/ui/html/HtmlServerHttp",
+              "effect/ui/html/HtmlServerVite",
+              "effect/ui/html/HtmlServerViteDocument",
+              "effect/ui/html/MarkdownVite"
+            ],
+            "message": "Browser code may only import Effect, of whose effect/ui only the browser modules, never a barrel, the kit, the test harness or a server module, clsx, @alchemy.run/domain, @pourover/api, @pourover/auth/Identity, @pourover/onboarding, the shared web UI from @pourover/ui-www and relative modules."
           }
         ],
         "typescript/no-require-imports": "error"
@@ -53,7 +68,18 @@
               "@effect/vitest",
               "vitest"
             ],
-            "message": "Browser tests may add only @alchemy.run/domain/InMemory, Effect UI's test harness, @effect/vitest and vitest to the browser code's imports."
+            "deny": [
+              "effect/ui",
+              "effect/ui/html",
+              "effect/ui/kit",
+              "effect/ui/kit/**",
+              "effect/ui/html/HtmlServer",
+              "effect/ui/html/HtmlServerHttp",
+              "effect/ui/html/HtmlServerVite",
+              "effect/ui/html/HtmlServerViteDocument",
+              "effect/ui/html/MarkdownVite"
+            ],
+            "message": "Browser tests may add only @alchemy.run/domain/InMemory, Effect UI's test harness, @effect/vitest and vitest to the browser code's imports, and never Effect UI's barrels, kit or server modules."
           }
         ]
       }
