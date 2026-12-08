@@ -128,16 +128,37 @@ describe("the in-process Cloudflare host's fakes", () => {
         expect(
           Array.map(Array.fromIterable(String.matchAll(/^ {8}(\w+):/gmu)(options)), ([, option]) => option),
           review,
-        ).toStrictEqual(["makeCallback", "getExport", "services", "rpcArgs"]);
+        ).toStrictEqual(["getExport", "services", "rpcArgs"]);
         expect(
           {
-            makeCallback: String.includes("makeCallback: makeDurableObjectCallbackFactory,")(options),
             services: String.includes("Context.make(DurableObjectState, fromDurableObjectState(state))")(options),
             rpcArgs: String.includes("rpcArgs: takeRpcTraceContext,")(options),
           },
           review,
-        ).toStrictEqual({ makeCallback: true, services: true, rpcArgs: true });
+        ).toStrictEqual({ services: true, rpcArgs: true });
       }),
+    );
+
+    withFiles.effect(
+      "route each object by its native name, declare only the old classes the Worker binds, and build the Worker's telemetry into each event",
+      () =>
+        Effect.gen(function* () {
+          const router = yield* installed("@alchemy.run/domain/Cloudflare", "Router.js");
+          const domainClass = yield* installed("@alchemy.run/domain/Cloudflare", "DomainClass.js");
+          const bridge = yield* installed("alchemy/Workers/DurableObjectBridge");
+
+          expect(
+            {
+              routedByName: String.includes("const parsed = parseName(state.id?.name);")(router),
+              boundAtRuntime: String.includes("const kept = globalThis.__ALCHEMY_RUNTIME__")(domainClass),
+              keptByBinding: String.includes("legacy.filter(({ binding }) => shared.env?.[binding] !== undefined)")(
+                domainClass,
+              ),
+              eventTelemetry: String.includes("buildEventTelemetry(context, scope, telemetry())")(bridge),
+            },
+            review,
+          ).toStrictEqual({ routedByName: true, boundAtRuntime: true, keptByBinding: true, eventTelemetry: true });
+        }),
     );
 
     withFiles.effect("strip the trace context a stub appends as Alchemy's internal takeRpcTraceContext does", () =>

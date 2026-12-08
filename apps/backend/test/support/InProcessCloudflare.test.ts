@@ -55,13 +55,13 @@ const october27 = DateTime.makeUnsafe("2026-10-27T09:00:00.000Z");
 const asSam = { headers: { cookie: "session=u-sam" } };
 
 /** The AccountWrite policy's object for Sam's workflow: an unkeyed policy is named by its source stream. */
-const accountWritePolicy = "Onboarding.AccountWritePolicy/ClientOnboarding/u-sam";
+const accountWritePolicy = "Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-sam";
 
 /** Sam's aggregate, which holds the workflow's scheduled commands. */
-const samsAggregate = "Onboarding.ClientOnboardingAggregate/u-sam";
+const samsAggregate = "Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam";
 
 /** The ReminderDelivery policy's object for Sam's workflow. */
-const reminderDeliveryPolicy = "Onboarding.ReminderDeliveryPolicy/ClientOnboarding/u-sam";
+const reminderDeliveryPolicy = "Onboarding.Domain/Onboarding.ReminderDeliveryPolicy/ClientOnboarding/u-sam";
 
 /** One account write: what it does to the host as it starts, how long it takes on the virtual clock, and how it ends. */
 interface Write {
@@ -208,10 +208,10 @@ const submitOnce = Effect.fnUntraced(function* (
         yield* clock.advanceTo({ at: wait.from });
       }
 
-      yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-      yield* api.AcceptTerms(sam, {}, asSam);
+      yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+      yield* api.AcceptTerms({ userId: sam }, asSam);
       const submittedAt = yield* Clock.currentTimeMillis;
-      const submitted = yield* api.Submit(sam, {}, asSam);
+      const submitted = yield* api.Submit({ userId: sam }, asSam);
       yield* clock.advanceBy({ duration: wait.for });
 
       const recorded = yield* Ref.get(attempts);
@@ -277,9 +277,9 @@ const endedAfterSave = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const api = yield* ClientOnboardingApi.clientInProcess;
         const clock = yield* HostClock;
-        yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+        yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
         yield* clock.settle;
-        const aggregate = objects.get("Onboarding.ClientOnboardingAggregate/u-sam");
+        const aggregate = objects.get("Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam");
 
         if (aggregate !== undefined) {
           act(aggregate);
@@ -295,24 +295,29 @@ const endedAfterSave = Effect.fnUntraced(function* (
 });
 
 describe("InProcessCloudflare", () => {
-  it.effect("fast: the kick, the 10 s backstop and the scheduler's 30 s retry complete one Submit", () =>
-    Effect.gen(function* () {
-      const result = yield* submitOnce([quickFailure, quickFailure], { from: october27, for: 180_000 });
+  it.effect(
+    "fast: the drain's callback retries a failed write 2 s, then 4 s, after each failure, and one Submit completes",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* submitOnce([quickFailure, quickFailure], { from: october27, for: 180_000 });
 
-      expect(result).toStrictEqual({
-        reply: "finishing",
-        attempts: [
-          { at: 0, held: 0, outcome: "failed" },
-          { at: 10_000, held: 0, outcome: "failed" },
-          { at: 40_000, held: 0, outcome: "ok" },
-        ],
-        state: "Completed",
-      });
-    }),
+        // Each hop is an alarm 1 ms after the commit that staged it (DurableObjectAlarmStorage.ts:118-119 in alchemy's
+        // src/Workers/Workerd): the outbox drain at 1 ms, the policy's at 2 ms. A failed callback is retried from 2 s,
+        // doubling (defaultRetryPolicy, AlarmCallback.ts:41-51 there).
+        expect(result).toStrictEqual({
+          reply: "finishing",
+          attempts: [
+            { at: 2, held: 0, outcome: "failed" },
+            { at: 2_002, held: 0, outcome: "failed" },
+            { at: 6_002, held: 0, outcome: "ok" },
+          ],
+          state: "Completed",
+        });
+      }),
   );
 
   it.effect(
-    "slow: the kick's write outlives the 10 s backstop, which finds the lease busy and runs again when the 60 s lease expires, without a resubmit",
+    "slow: a write that outlives its callback's 2 s recovery wake runs once, and is retried 2 s after it fails, without a resubmit",
     () =>
       Effect.gen(function* () {
         const atStart = yield* Ref.make<ReadonlyArray<ReturnType<typeof timedFrom>["drains"]>>([]);
@@ -329,22 +334,24 @@ describe("InProcessCloudflare", () => {
         const result = yield* submitOnce([recordingItsDrain], { from: october27, for: 180_000 });
         const drains = yield* Ref.get(atStart);
 
-        // At the first attempt's start, the policy's drain row is the backstop its receive staged, due 10 s later and
-        // never claimed, so the attempt ran on the kick (alchemy src/Workers/Workerd/AlarmCallback.ts:444-470).
+        // At the first attempt's start, the drain's callback row is claimed once, with its recovery wake 2 s ahead
+        // (dispatchAlarmCallbacks in alchemy src/Workers/Workerd/AlarmCallback.ts). The wake waits for the running pass,
+        // as workerd runs one alarm of an object at a time, so the write runs once; its failure moves the retry to 2 s
+        // after it ends.
         expect({ ...result, drainsAtFirstStart: drains }).toStrictEqual({
           reply: "finishing",
           attempts: [
-            { at: 0, held: 12_000, outcome: "failed" },
-            { at: 60_000, held: 0, outcome: "ok" },
+            { at: 2, held: 12_000, outcome: "failed" },
+            { at: 14_002, held: 0, outcome: "ok" },
           ],
           state: "Completed",
-          drainsAtFirstStart: [[{ runAt: 10_000, retryAt: null, attempts: 0 }]],
+          drainsAtFirstStart: [[{ runAt: 2_000, retryAt: 2_000, attempts: 1 }]],
         });
       }),
   );
 
   it.effect(
-    "overlap: the busy backstop moves its drain to the lease's expiry, and after two slow failures the recheck's kick writes the account",
+    "overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit",
     () =>
       Effect.gen(function* () {
         const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
@@ -356,10 +363,10 @@ describe("InProcessCloudflare", () => {
             const api = yield* ClientOnboardingApi.clientInProcess;
             const onboardings = yield* ClientOnboarding;
             yield* clock.advanceTo({ at: october27 });
-            yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms(sam, {}, asSam);
+            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+            yield* api.AcceptTerms({ userId: sam }, asSam);
             const submittedAt = yield* Clock.currentTimeMillis;
-            const submitted = yield* api.Submit(sam, {}, asSam);
+            const submitted = yield* api.Submit({ userId: sam }, asSam);
 
             const queueAt = Effect.fnUntraced(function* (offset: number) {
               yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
@@ -374,7 +381,6 @@ describe("InProcessCloudflare", () => {
                 lease: lease === null ? null : lease - submittedAt,
                 alarm: alarm === null ? null : alarm - submittedAt,
                 drains: Array.map(drains, (drain) => ({
-                  version: drain.version,
                   runAt: drain.runAt - submittedAt,
                   retryAt: drain.retryAt === null ? null : drain.retryAt - submittedAt,
                   attempts: drain.attempts,
@@ -382,17 +388,15 @@ describe("InProcessCloudflare", () => {
               };
             });
 
-            const atSubmit = yield* queueAt(0);
-            const whileHeld = yield* queueAt(11_000);
-            const afterFailure = yield* queueAt(42_000);
-            const atSecond = yield* queueAt(60_000);
+            const afterFirst = yield* queueAt(13_000);
+            const afterSecond = yield* queueAt(28_000);
             yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + 240_000) });
             const recorded = yield* Ref.get(attempts);
             const state = yield* onboardings.get(sam);
 
             return {
               reply: submitted.reply.state,
-              queue: [atSubmit, whileHeld, afterFailure, atSecond],
+              queue: [afterFirst, afterSecond],
               attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
               state: state._tag,
             };
@@ -400,56 +404,20 @@ describe("InProcessCloudflare", () => {
           { script: [slowFailure, slowFailure], attempts, host: {} },
         );
 
-        const versions = Array.dedupe(
-          Array.flatMap(observed.queue, ({ drains }) => Array.map(drains, (d) => d.version)),
-        );
-
-        const named = Array.map(observed.queue, ({ drains, ...rest }) => ({
-          ...rest,
-          drains: Array.map(drains, ({ version, ...drain }) => ({
-            ...drain,
-            version: Option.getOrElse(
-              Array.findFirstIndex(versions, (seen) => seen === version),
-              () => -1,
-            ),
-          })),
-        }));
-
-        // A drain's lease is 60 s (LEASE_MS in @alchemy.run/domain src/DurableObjects.ts), its backstop 10 s, and the
-        // alarm scheduler retries a claimed callback 30 s, then 60 s, after its claim (alchemy
-        // src/Workers/Workerd/AlarmCallback.ts:39-46). Versions are numbered by first appearance.
-        expect({ ...observed, queue: named }).toStrictEqual({
+        // Each write holds 12 s, past the recovery wake its claim set 2 s ahead (dispatchAlarmCallbacks in alchemy
+        // src/Workers/Workerd/AlarmCallback.ts), which waits for the running pass. A failed drain releases its lease
+        // (queue in @alchemy.run/domain src/DurableObjects.ts, as patched), and the callback's retry is counted from the
+        // failure: 2 s after the first claim's, 4 s after the second's (defaultRetryPolicy there).
+        expect(observed).toStrictEqual({
           reply: "finishing",
           queue: [
-            {
-              at: 0,
-              lease: 60_000,
-              alarm: 10_000,
-              drains: [{ version: 0, runAt: 10_000, retryAt: null, attempts: 0 }],
-            },
-            {
-              at: 11_000,
-              lease: 60_000,
-              alarm: 60_000,
-              drains: [{ version: 1, runAt: 60_000, retryAt: 40_000, attempts: 1 }],
-            },
-            {
-              at: 42_000,
-              lease: null,
-              alarm: 60_000,
-              drains: [{ version: 1, runAt: 60_000, retryAt: 40_000, attempts: 1 }],
-            },
-            {
-              at: 60_000,
-              lease: 120_000,
-              alarm: 120_000,
-              drains: [{ version: 1, runAt: 120_000, retryAt: 120_000, attempts: 2 }],
-            },
+            { at: 13_000, lease: null, alarm: 14_002, drains: [{ runAt: 14_002, retryAt: 14_002, attempts: 1 }] },
+            { at: 28_000, lease: null, alarm: 30_002, drains: [{ runAt: 30_002, retryAt: 30_002, attempts: 2 }] },
           ],
           attempts: [
-            { at: 0, held: 12_000, outcome: "failed" },
-            { at: 60_000, held: 12_000, outcome: "failed" },
-            { at: 120_000, held: 0, outcome: "ok" },
+            { at: 2, held: 12_000, outcome: "failed" },
+            { at: 14_002, held: 12_000, outcome: "failed" },
+            { at: 30_002, held: 0, outcome: "ok" },
           ],
           state: "Completed",
         });
@@ -469,11 +437,11 @@ describe("InProcessCloudflare", () => {
             const api = yield* ClientOnboardingApi.clientInProcess;
             const onboardings = yield* ClientOnboarding;
             yield* clock.advanceTo({ at: october27 });
-            yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms(sam, {}, asSam);
+            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+            yield* api.AcceptTerms({ userId: sam }, asSam);
             const submittedAt = yield* Clock.currentTimeMillis;
-            const submitted = yield* api.Submit(sam, {}, asSam);
-            const repeated = yield* api.Submit(sam, {}, asSam);
+            const submitted = yield* api.Submit({ userId: sam }, asSam);
+            const repeated = yield* api.Submit({ userId: sam }, asSam);
 
             const observedAt = Effect.fnUntraced(function* (offset: number) {
               yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
@@ -534,7 +502,7 @@ describe("InProcessCloudflare", () => {
               accountWrite: "ResolutionRequired 1",
             },
           ],
-          attempts: [{ at: 0, held: 0, outcome: "unwritable" }],
+          attempts: [{ at: 2, held: 0, outcome: "unwritable" }],
         });
       }),
   );
@@ -546,9 +514,9 @@ describe("InProcessCloudflare", () => {
       expect(result).toStrictEqual({
         reply: "finishing",
         attempts: [
-          { at: 0, held: 0, outcome: "failed" },
-          { at: 10_000, held: 0, outcome: "failed" },
-          { at: 40_000, held: 0, outcome: "ok" },
+          { at: 2, held: 0, outcome: "failed" },
+          { at: 2_002, held: 0, outcome: "failed" },
+          { at: 6_002, held: 0, outcome: "ok" },
         ],
         state: "Completed",
       });
@@ -560,7 +528,7 @@ describe("InProcessCloudflare", () => {
       const ended = yield* endedWith(submitOnce([slowFailure], { from: october27, for: 5_000 }));
 
       expect(ended).toMatch(
-        /^The test ended with work in flight: [1-9]\d* pending sleeps, 0 pending tasks, 0 unreported defects, 0 held gates, 2 waitUntil promises unsettled after 10000 macrotasks \(Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-sam\)$/u,
+        /^The test ended with work in flight: [1-9]\d* pending sleeps, 0 pending tasks, 0 unreported defects, 0 held gates, 1 running alarm handlers \(Onboarding\.Domain\/Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-sam\)$/u,
       );
     }),
   );
@@ -601,11 +569,12 @@ describe("InProcessCloudflare", () => {
 
         const result = yield* submitOnce([releaseFails], { from: october27, for: 180_000 });
 
+        // The lease the first drain took at 2 ms stays to its expiry; the retry at 2 s finds it busy and reschedules there.
         expect(result).toStrictEqual({
           reply: "finishing",
           attempts: [
-            { at: 0, held: 0, outcome: "failed" },
-            { at: 60_000, held: 0, outcome: "ok" },
+            { at: 2, held: 0, outcome: "failed" },
+            { at: 60_002, held: 0, outcome: "ok" },
           ],
           state: "Completed",
         });
@@ -618,7 +587,7 @@ describe("InProcessCloudflare", () => {
         ...quickFailure,
         during: (queues) =>
           queues.failOnce({
-            object: "Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
+            object: "Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
             queue: "inbox",
             step: "releaseLease",
           }),
@@ -627,7 +596,7 @@ describe("InProcessCloudflare", () => {
       const ended = yield* endedWith(submitOnce([misnamed], { from: october27, for: 180_000 }));
 
       expect(ended).toBe(
-        "Planted faults that never fired: Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody inbox releaseLease",
+        "Planted faults that never fired: Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody inbox releaseLease",
       );
     }),
   );
@@ -642,7 +611,7 @@ describe("InProcessCloudflare", () => {
       );
 
       expect(ended).toBe(
-        "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.ClientOnboardingAggregate/u-sam)",
+        "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam)",
       );
     }),
   );
@@ -654,7 +623,7 @@ describe("InProcessCloudflare", () => {
       );
 
       expect(ended).toMatch(
-        /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates\n\nWork handed to waitUntil by Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n {4}at /u,
+        /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates\n\nWork handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n {4}at /u,
       );
     }),
   );
@@ -664,7 +633,7 @@ describe("InProcessCloudflare", () => {
       const ended = yield* endedAfterSave((aggregate) => aggregate.waitUntil(Promise.race<void>([])));
 
       expect(ended).toBe(
-        "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.ClientOnboardingAggregate/u-sam",
+        "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam",
       );
     }),
   );
@@ -710,11 +679,11 @@ const submitsObserved = Effect.fnUntraced(function* ({
       const api = yield* ClientOnboardingApi.clientInProcess;
       const onboardings = yield* ClientOnboarding;
       yield* clock.advanceTo({ at: october27 });
-      yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-      yield* api.AcceptTerms(sam, {}, asSam);
+      yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+      yield* api.AcceptTerms({ userId: sam }, asSam);
       const submittedAt = yield* Clock.currentTimeMillis;
-      const submit = yield* api.Submit(sam, {}, asSam);
-      const repeats = yield* resubmit ? Effect.map(api.Submit(sam, {}, asSam), Array.of) : Effect.succeed([]);
+      const submit = yield* api.Submit({ userId: sam }, asSam);
+      const repeats = yield* resubmit ? Effect.map(api.Submit({ userId: sam }, asSam), Array.of) : Effect.succeed([]);
       const receipts = Array.prepend(repeats, submit);
 
       const queue = yield* Effect.forEach(
@@ -753,7 +722,7 @@ const submitsObserved = Effect.fnUntraced(function* ({
 
 describe("InProcessCloudflare redelivery", () => {
   it.effect(
-    "takeover: a holder that outlives its lease cannot acknowledge or release its successor's work, on success or failure",
+    "takeover: a write that outlives its 60 s lease is not started again while it runs, and acknowledges its own row or releases its own lease, on success or failure",
     () =>
       Effect.gen(function* () {
         const runs = yield* Effect.forEach(
@@ -767,14 +736,14 @@ describe("InProcessCloudflare redelivery", () => {
                 const api = yield* ClientOnboardingApi.clientInProcess;
                 const onboardings = yield* ClientOnboarding;
                 yield* clock.advanceTo({ at: october27 });
-                yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-                yield* api.AcceptTerms(sam, {}, asSam);
+                yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+                yield* api.AcceptTerms({ userId: sam }, asSam);
                 const submittedAt = yield* Clock.currentTimeMillis;
-                const submitted = yield* api.Submit(sam, {}, asSam);
-                const atStaleStart = yield* accountWriteQueueAt(submittedAt, 0);
-                const atSuccessorStart = yield* accountWriteQueueAt(submittedAt, 60_000);
-                const afterStale = yield* accountWriteQueueAt(submittedAt, 76_000);
-                const afterSuccessor = yield* accountWriteQueueAt(submittedAt, 86_000);
+                const submitted = yield* api.Submit({ userId: sam }, asSam);
+                const whileHeld = yield* accountWriteQueueAt(submittedAt, 1_000);
+                const pastTheLease = yield* accountWriteQueueAt(submittedAt, 61_000);
+                const afterTheHolder = yield* accountWriteQueueAt(submittedAt, 76_000);
+                const afterTheRetry = yield* accountWriteQueueAt(submittedAt, 103_000);
                 yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + 240_000) });
                 const recorded = yield* Ref.get(attempts);
                 const state = yield* onboardings.get(sam);
@@ -782,7 +751,7 @@ describe("InProcessCloudflare redelivery", () => {
                 return {
                   staleOutcome,
                   reply: submitted.reply.state,
-                  queue: [atStaleStart, atSuccessorStart, afterStale, afterSuccessor],
+                  queue: [whileHeld, pastTheLease, afterTheHolder, afterTheRetry],
                   attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
                   state: state._tag,
                 };
@@ -801,25 +770,39 @@ describe("InProcessCloudflare redelivery", () => {
           { concurrency: 1 },
         );
 
-        // The stale drain took the 60 s lease at Submit (LEASE_MS in @alchemy.run/domain src/DurableObjects.ts); the
-        // backstop found it busy and ran again at its expiry, as the successor, under a lease to 120 s.
-        expect(runs).toStrictEqual(
-          Array.map(["ok", "failed"] as const, (staleOutcome) => ({
-            staleOutcome,
+        // The drain took the 60 s lease at 2 ms (LEASE_MS in @alchemy.run/domain src/DurableObjects.ts). Its recovery
+        // wake falls due at 2 s and the lease expires at 60 s, but no second drain starts: workerd runs one alarm of an
+        // object at a time, and a queue drains only from its callback. The holder still holds the lease it took, so it
+        // acknowledges its row on success, or releases the lease on failure, whose retry runs 2 s later.
+        expect(runs).toStrictEqual([
+          {
+            staleOutcome: "ok",
             reply: "finishing",
             queue: [
-              { at: 0, lease: 60_000, rows: [1] },
-              { at: 60_000, lease: 120_000, rows: [1] },
-              { at: 76_000, lease: 120_000, rows: [1] },
-              { at: 86_000, lease: null, rows: [] },
+              { at: 1_000, lease: 60_002, rows: [1] },
+              { at: 61_000, lease: 60_002, rows: [1] },
+              { at: 76_000, lease: null, rows: [] },
+              { at: 103_000, lease: null, rows: [] },
+            ],
+            attempts: [{ at: 2, held: 75_000, outcome: "ok" }],
+            state: "Completed",
+          },
+          {
+            staleOutcome: "failed",
+            reply: "finishing",
+            queue: [
+              { at: 1_000, lease: 60_002, rows: [1] },
+              { at: 61_000, lease: 60_002, rows: [1] },
+              { at: 76_000, lease: null, rows: [1] },
+              { at: 103_000, lease: null, rows: [] },
             ],
             attempts: [
-              { at: 0, held: 75_000, outcome: staleOutcome },
-              { at: 60_000, held: 25_000, outcome: "ok" },
+              { at: 2, held: 75_000, outcome: "failed" },
+              { at: 77_002, held: 25_000, outcome: "ok" },
             ],
             state: "Completed",
-          })),
-        );
+          },
+        ]);
       }),
   );
 
@@ -860,18 +843,20 @@ describe("InProcessCloudflare redelivery", () => {
           observeAt: [11_000, 55_000],
         });
 
-        // The first drain's attempt fails at once; the backstop at 10 s finds the successor's lease, to 30 s, as it lists
-        // its rows, starts none, and fails, so the callback retries 30 s later (alchemy
-        // src/Workers/Workerd/AlarmCallback.ts:39-46). In the next, the backstop's attempt succeeds on the first Submit's
-        // row and loses the lease, to 40 s, as it acknowledges it; the repeated Submit's row waits for the retry at 40 s.
+        // The first drain's attempt fails at once. Its retry at 2 s takes the lease, and then finds the successor's, to
+        // 30 s, as it lists its rows: it starts none and stops, scheduling nothing, so the row waits for the lease's
+        // holder (queue in @alchemy.run/domain src/DurableObjects.ts, as patched). No drain holds it here, so the
+        // 2-minute recheck's delivery drains it (recheckAfter in packages/onboarding/src/Client/AccountWrite.policy.ts).
+        // In the next, the retry's attempt succeeds on the first Submit's row and loses the lease, to 35 s, as it
+        // acknowledges it; the repeated Submit's row stays for the lease's holder.
         expect({ first: leaseAndRows(first), next: leaseAndRows(next) }).toStrictEqual({
           first: {
             replies: ["finishing"],
             versions: [3],
-            queue: [{ at: 10_000, lease: 30_000, rows: [1], seen: [3] }],
+            queue: [{ at: 10_000, lease: 30_002, rows: [1], seen: [3] }],
             attempts: [
-              { at: 0, held: 0, outcome: "failed" },
-              { at: 40_000, held: 0, outcome: "ok" },
+              { at: 2, held: 0, outcome: "failed" },
+              { at: 120_002, held: 0, outcome: "ok" },
             ],
             state: "Completed",
           },
@@ -879,12 +864,12 @@ describe("InProcessCloudflare redelivery", () => {
             replies: ["finishing", "finishing"],
             versions: [3, 4],
             queue: [
-              { at: 11_000, lease: 40_000, rows: [2], seen: [3, 4] },
-              { at: 55_000, lease: null, rows: [], seen: [3, 4] },
+              { at: 11_000, lease: 35_002, rows: [2], seen: [3, 4] },
+              { at: 55_000, lease: 35_002, rows: [2], seen: [3, 4] },
             ],
             attempts: [
-              { at: 0, held: 3_000, outcome: "failed" },
-              { at: 10_000, held: 0, outcome: "ok" },
+              { at: 2, held: 3_000, outcome: "failed" },
+              { at: 5_002, held: 0, outcome: "ok" },
             ],
             state: "Completed",
           },
@@ -893,7 +878,7 @@ describe("InProcessCloudflare redelivery", () => {
   );
 
   it.effect(
-    "stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its retry, and a failed release keeps the lease until it expires",
+    "stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its next retry, and a failed release keeps the lease until it expires",
     () =>
       Effect.gen(function* () {
         const storing =
@@ -921,8 +906,14 @@ describe("InProcessCloudflare redelivery", () => {
             { script: [{ ...quickFailure, during: failing("releaseLease") }], observeAt: [1_000] },
             { script: [{ ...quickFailure, during: storing(() => "fixture-corrupt-lease") }], observeAt: [55_000] },
             {
-              script: [{ holdFor: 15_000, outcome: "failed" as const, during: failing("rescheduleDrain") }],
-              observeAt: [11_000, 16_000],
+              script: [
+                {
+                  ...quickFailure,
+                  during: (queues: HostQueuesService) =>
+                    Effect.andThen(storing((now) => now + 30_000)(queues), failing("rescheduleDrain")(queues)),
+                },
+              ],
+              observeAt: [3_000, 7_000],
             },
           ],
           ({ script, observeAt }) => submitsObserved({ script, resubmit: false, observeAt }),
@@ -931,66 +922,51 @@ describe("InProcessCloudflare redelivery", () => {
 
         const [numeric, structured, releaseFails, corrupt, refused] = runs;
 
-        // Each attempt writes the lease or plants the fault as it starts, after its drain took the 60 s lease. A busy
-        // callback reschedules at the lease's expiry, and the scheduler runs it at the later of that and its own 30 s
-        // retry from the claim (alchemy src/Workers/Workerd/AlarmCallback.ts:296-345). A corrupt lease fails every
-        // drain, whose callback keeps backing off, 30 s, then 60 s. A refused reschedule fails the callback at 10 s,
-        // which keeps the claim's retry at 40 s; the kick's write ends at 15 s and releases its lease.
+        // Each attempt writes the lease or plants the fault as it starts, after its drain took the 60 s lease at 2 ms.
+        // A failed drain releases only its own lease, and its callback retries 2 s after the failure, then 4 s, 8 s,
+        // 16 s (defaultRetryPolicy in alchemy src/Workers/Workerd/AlarmCallback.ts). A retry that finds another lease
+        // reschedules at its expiry, the later of that and the retry its claim set. A corrupt lease fails every drain,
+        // so the row stays and the callback keeps backing off. A refused reschedule fails the callback, which keeps its
+        // next retry, 4 s later, and reschedules then.
+        const foreign = (lease: number | { readonly owner: string; readonly expiresAt: number }) => ({
+          replies: ["finishing"],
+          versions: [3],
+          queue: [
+            {
+              at: 1_000,
+              lease,
+              alarm: 2_002,
+              drains: [{ runAt: 2_002, retryAt: 2_002, attempts: 1 }],
+              rows: [1],
+              seen: [3],
+            },
+          ],
+          attempts: [
+            { at: 2, held: 0, outcome: "failed" },
+            { at: 30_002, held: 0, outcome: "ok" },
+          ],
+          state: "Completed",
+        });
+
         expect({ numeric, structured, releaseFails, corrupt, refused }).toStrictEqual({
-          numeric: {
-            replies: ["finishing"],
-            versions: [3],
-            queue: [
-              {
-                at: 1_000,
-                lease: 30_000,
-                alarm: 10_000,
-                drains: [{ runAt: 10_000, retryAt: null, attempts: 0 }],
-                rows: [1],
-                seen: [3],
-              },
-            ],
-            attempts: [
-              { at: 0, held: 0, outcome: "failed" },
-              { at: 40_000, held: 0, outcome: "ok" },
-            ],
-            state: "Completed",
-          },
-          structured: {
-            replies: ["finishing"],
-            versions: [3],
-            queue: [
-              {
-                at: 1_000,
-                lease: { owner: "fixture-successor", expiresAt: 30_000 },
-                alarm: 10_000,
-                drains: [{ runAt: 10_000, retryAt: null, attempts: 0 }],
-                rows: [1],
-                seen: [3],
-              },
-            ],
-            attempts: [
-              { at: 0, held: 0, outcome: "failed" },
-              { at: 40_000, held: 0, outcome: "ok" },
-            ],
-            state: "Completed",
-          },
+          numeric: foreign(30_002),
+          structured: foreign({ owner: "fixture-successor", expiresAt: 30_002 }),
           releaseFails: {
             replies: ["finishing"],
             versions: [3],
             queue: [
               {
                 at: 1_000,
-                lease: 60_000,
-                alarm: 10_000,
-                drains: [{ runAt: 10_000, retryAt: null, attempts: 0 }],
+                lease: 60_002,
+                alarm: 2_002,
+                drains: [{ runAt: 2_002, retryAt: 2_002, attempts: 1 }],
                 rows: [1],
                 seen: [3],
               },
             ],
             attempts: [
-              { at: 0, held: 0, outcome: "failed" },
-              { at: 60_000, held: 0, outcome: "ok" },
+              { at: 2, held: 0, outcome: "failed" },
+              { at: 60_002, held: 0, outcome: "ok" },
             ],
             state: "Completed",
           },
@@ -1001,13 +977,13 @@ describe("InProcessCloudflare redelivery", () => {
               {
                 at: 55_000,
                 lease: "fixture-corrupt-lease",
-                alarm: 100_000,
-                drains: [{ runAt: 100_000, retryAt: 100_000, attempts: 2 }],
+                alarm: 62_002,
+                drains: [{ runAt: 62_002, retryAt: 62_002, attempts: 5 }],
                 rows: [1],
                 seen: [3],
               },
             ],
-            attempts: [{ at: 0, held: 0, outcome: "failed" }],
+            attempts: [{ at: 2, held: 0, outcome: "failed" }],
             state: "Finishing",
           },
           refused: {
@@ -1015,25 +991,25 @@ describe("InProcessCloudflare redelivery", () => {
             versions: [3],
             queue: [
               {
-                at: 11_000,
-                lease: 60_000,
-                alarm: 40_000,
-                drains: [{ runAt: 40_000, retryAt: 40_000, attempts: 1 }],
+                at: 3_000,
+                lease: 30_002,
+                alarm: 6_002,
+                drains: [{ runAt: 6_002, retryAt: 6_002, attempts: 2 }],
                 rows: [1],
                 seen: [3],
               },
               {
-                at: 16_000,
-                lease: null,
-                alarm: 40_000,
-                drains: [{ runAt: 40_000, retryAt: 40_000, attempts: 1 }],
+                at: 7_000,
+                lease: 30_002,
+                alarm: 30_002,
+                drains: [{ runAt: 30_002, retryAt: 14_002, attempts: 3 }],
                 rows: [1],
                 seen: [3],
               },
             ],
             attempts: [
-              { at: 0, held: 15_000, outcome: "failed" },
-              { at: 40_000, held: 0, outcome: "ok" },
+              { at: 2, held: 0, outcome: "failed" },
+              { at: 30_002, held: 0, outcome: "ok" },
             ],
             state: "Completed",
           },
@@ -1042,7 +1018,7 @@ describe("InProcessCloudflare redelivery", () => {
   );
 
   it.effect(
-    "cleanup Cause: a backstop drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires",
+    "cleanup Cause: a retried drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires",
     () =>
       Effect.gen(function* () {
         const atStart = yield* Ref.make<ReadonlyArray<ReturnType<typeof timedFrom>["drains"]>>([]);
@@ -1097,10 +1073,10 @@ describe("InProcessCloudflare redelivery", () => {
         const drains = yield* Ref.get(atStart);
         const submittedAt = DateTime.toEpochMillis(october27);
 
-        // The kick fails at once; the backstop at 10 s is the row's first claim, and its drain fails the row and then
-        // its lease release, so the alarm scheduler logs the one Cause and keeps the claim's 30 s retry (alchemy
-        // src/Workers/Workerd/AlarmCallback.ts:519-538). The lease the backstop took stays to 70 s; the retry at 40 s
-        // finds it busy and reschedules at the later of its expiry and the next 60 s retry.
+        // The first drain fails at 2 ms and releases its lease. Its retry at 2 s is the row's second claim, with its
+        // recovery wake 4 s ahead; its drain fails the row and then its lease release, so the alarm scheduler logs the
+        // one Cause and keeps that retry (dispatchAlarmCallbacks in alchemy src/Workers/Workerd/AlarmCallback.ts). The
+        // lease that drain took stays to 62 s; the retry at 6 s finds it busy and reschedules at its expiry.
         expect({
           ...run,
           drainsAtEachStart: drains,
@@ -1111,26 +1087,32 @@ describe("InProcessCloudflare redelivery", () => {
           queue: [
             {
               at: 11_000,
-              lease: 70_000,
-              alarm: 40_000,
-              drains: [{ runAt: 40_000, retryAt: 40_000, attempts: 1 }],
+              lease: 62_002,
+              alarm: 62_002,
+              drains: [{ runAt: 62_002, retryAt: 14_002, attempts: 3 }],
               rows: [1],
               seen: [3],
             },
           ],
           attempts: [
-            { at: 0, held: 0, outcome: "failed" },
-            { at: 10_000, held: 0, outcome: "failed" },
-            { at: 100_000, held: 0, outcome: "ok" },
+            { at: 2, held: 0, outcome: "failed" },
+            { at: 2_002, held: 0, outcome: "failed" },
+            { at: 62_002, held: 0, outcome: "ok" },
           ],
           state: "Completed",
           drainsAtEachStart: [
-            [{ runAt: 10_000, retryAt: null, attempts: 0 }],
-            [{ runAt: 30_000, retryAt: 30_000, attempts: 1 }],
+            [{ runAt: 2_000, retryAt: 2_000, attempts: 1 }],
+            [{ runAt: 4_000, retryAt: 4_000, attempts: 2 }],
           ],
           logged: [
             {
-              at: 10_000,
+              at: 2,
+              level: "Error",
+              message: ["Durable Object alarm callback failed"],
+              failures: ["AccountUpdateFailed: "],
+            },
+            {
+              at: 2_002,
               level: "Error",
               message: ["Durable Object alarm callback failed"],
               failures: ["AccountUpdateFailed: ", "Error: The test planted a failure of storage delete"],
@@ -1170,7 +1152,7 @@ describe("InProcessCloudflare redelivery", () => {
           const onboardings = yield* ClientOnboarding;
           yield* clock.advanceTo({ at: october27 });
           const startedAt = yield* Clock.currentTimeMillis;
-          yield* api.StartOnboarding(sam, {}, asSam);
+          yield* api.StartOnboarding({ userId: sam }, asSam);
           yield* clock.advanceTo({ at: DateTime.makeUnsafe(startedAt + 60_000) });
           const sent = yield* Ref.get(deliveries);
           const state = yield* onboardings.get(sam);
@@ -1203,23 +1185,24 @@ describe("InProcessCloudflare redelivery", () => {
         },
       );
 
-      // The 12-hour reminder falls due 2 s after the start, and its ReminderDue's kick delivers it at once. The inbox
-      // drain's backstop, staged 10 s ahead as that delivery arrived, sends it again as its first claim, which moves the
-      // row to its 30 s retry (alchemy src/Workers/Workerd/AlarmCallback.ts:39-46).
+      // The 12-hour reminder falls due 2 s after the start, and its ReminderDue reaches the ReminderDelivery policy's
+      // drain two alarms later, at 2,002 ms, as that callback's first claim, with its recovery wake 2 s ahead. The send
+      // fails, so the callback retries 2 s after it and sends again, under the same key, as its second claim, whose
+      // wake is 4 s ahead (defaultRetryPolicy in alchemy src/Workers/Workerd/AlarmCallback.ts).
       expect(observed).toStrictEqual({
         state: "NeedsProfile",
         deliveries: [
           {
-            at: 2_000,
+            at: 2_002,
             deliveryKey: "ClientOnboarding/u-sam:2",
             outcome: "failed",
-            drains: [{ runAt: 12_000, retryAt: null, attempts: 0 }],
+            drains: [{ runAt: 4_002, retryAt: 4_002, attempts: 1 }],
           },
           {
-            at: 12_000,
+            at: 4_002,
             deliveryKey: "ClientOnboarding/u-sam:2",
             outcome: "ok",
-            drains: [{ runAt: 42_000, retryAt: 42_000, attempts: 1 }],
+            drains: [{ runAt: 8_002, retryAt: 8_002, attempts: 2 }],
           },
         ],
       });
@@ -1227,7 +1210,7 @@ describe("InProcessCloudflare redelivery", () => {
   );
 
   it.effect(
-    "a reminder's commit in its alarm pass, while another drain holds the outbox lease: the kick schedules nothing, and the backstop, due 10 s later with no attempts, finds the lease busy and mails the reminder once at its first retry, past the lease's expiry",
+    "a reminder's commit in its alarm pass, while another drain holds the outbox lease: its drain starts with no attempts, finds the lease busy and mails the reminder once at the lease's expiry",
     () =>
       Effect.gen(function* () {
         const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
@@ -1253,10 +1236,10 @@ describe("InProcessCloudflare redelivery", () => {
               timedFrom(startedAt, queue),
             );
 
-            yield* api.StartOnboarding(sam, {}, asSam);
+            yield* api.StartOnboarding({ userId: sam }, asSam);
             yield* clock.settle;
-            // Stored as the RemindClient job's commit stages its backstop, inside the alarm pass that runs the job,
-            // so the kick that follows the commit finds it.
+            // Stored as the RemindClient job's commit schedules its outbox drain, inside the alarm pass that runs the
+            // job, so the drain finds it.
             yield* queues.writeLeaseOnce({
               object: samsAggregate,
               queue: "outbox",
@@ -1267,15 +1250,15 @@ describe("InProcessCloudflare redelivery", () => {
 
             yield* clock.advanceTo({ at: DateTime.makeUnsafe(startedAt + 2_000) });
             const afterThePass = yield* outbox;
-            yield* clock.advanceTo({ at: DateTime.makeUnsafe(startedAt + 12_000) });
-            const afterTheBackstop = yield* outbox;
+            yield* clock.advanceTo({ at: DateTime.makeUnsafe(startedAt + 3_000) });
+            const afterTheDrain = yield* outbox;
             yield* clock.advanceTo({ at: DateTime.makeUnsafe(startedAt + 60_000) });
             const delivered = yield* outbox;
             const sent = yield* Ref.get(mailed);
 
             return {
               afterThePass: { ...afterThePass, rows: afterThePass.rows.length },
-              afterTheBackstop: { ...afterTheBackstop, rows: afterTheBackstop.rows.length },
+              afterTheDrain: { ...afterTheDrain, rows: afterTheDrain.rows.length },
               delivered: delivered.rows,
               mailed: Array.map(sent, ({ at, deliveryKey }) => ({ at: at - startedAt, deliveryKey })),
             };
@@ -1295,26 +1278,27 @@ describe("InProcessCloudflare redelivery", () => {
           },
         );
 
-        // The backstop's rows are progress, so the RemindClient pass that stages it hands it no attempts. Busy at 12 s, it
-        // asks for the lease's expiry at 17 s inside its own pass, which has claimed it once, so the scheduler takes the
-        // later of that and its 30 s retry (alchemy src/Workers/Workerd/AlarmCallback.ts:39-46).
+        // The drain's rows are progress, so the RemindClient pass that schedules it hands it no attempts (schedule in
+        // alchemy src/Workers/Workerd/AlarmCallback.ts), and its alarm is 1 ms later. Busy, it asks for the lease's
+        // expiry at 17 s inside its own pass, which has claimed it once, so the scheduler keeps the later of that and
+        // the 2 s retry of that claim.
         expect(observed).toStrictEqual({
           afterThePass: {
             lease: 17_000,
-            alarm: 12_000,
-            drains: [{ runAt: 12_000, retryAt: null, attempts: 0 }],
+            alarm: 2_001,
+            drains: [{ runAt: 2_000, retryAt: null, attempts: 0 }],
             rows: 2,
             seen: [],
           },
-          afterTheBackstop: {
+          afterTheDrain: {
             lease: 17_000,
-            alarm: 42_000,
-            drains: [{ runAt: 42_000, retryAt: 42_000, attempts: 1 }],
+            alarm: 17_000,
+            drains: [{ runAt: 17_000, retryAt: 4_001, attempts: 1 }],
             rows: 2,
             seen: [],
           },
           delivered: [],
-          mailed: [{ at: 42_000, deliveryKey: "ClientOnboarding/u-sam:2" }],
+          mailed: [{ at: 17_001, deliveryKey: "ClientOnboarding/u-sam:2" }],
         });
       }),
   );
@@ -1359,28 +1343,29 @@ describe("InProcessCloudflare restart", () => {
 
         const submittedAt = yield* Effect.gen(function* () {
           const api = yield* ClientOnboardingApi.clientInProcess;
-          yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-          yield* api.AcceptTerms(sam, {}, asSam);
+          yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+          yield* api.AcceptTerms({ userId: sam }, asSam);
           const at = yield* Clock.currentTimeMillis;
-          yield* api.Submit(sam, {}, asSam);
-          yield* clock.advanceBy({ duration: "15 seconds" });
+          yield* api.Submit({ userId: sam }, asSam);
+          yield* clock.advanceBy({ duration: "5 seconds" });
 
           return at;
         }).pipe(Effect.provideContext(before));
 
         const after = yield* processOn(host, [], second);
         yield* Context.get(host, HostProcess).restart;
-        yield* clock.advanceBy({ duration: "45 seconds" });
+        yield* clock.advanceBy({ duration: "55 seconds" });
         const state = yield* samsState.pipe(Effect.provideContext(after));
         const attemptsBefore = yield* attemptsFrom(submittedAt, first);
         const attemptsAfter = yield* attemptsFrom(submittedAt, second);
 
+        // The second failure's retry, due 4 s after it, is the policy's stored alarm across the restart.
         expect({ before: attemptsBefore, after: attemptsAfter, state: state._tag }).toStrictEqual({
           before: [
-            { at: 0, held: 0, outcome: "failed" },
-            { at: 10_000, held: 0, outcome: "failed" },
+            { at: 2, held: 0, outcome: "failed" },
+            { at: 2_002, held: 0, outcome: "failed" },
           ],
-          after: [{ at: 40_000, held: 0, outcome: "ok" }],
+          after: [{ at: 6_002, held: 0, outcome: "ok" }],
           state: "Completed",
         });
       }).pipe(Effect.scoped),
@@ -1395,9 +1380,9 @@ describe("InProcessCloudflare restart", () => {
 
       yield* Effect.gen(function* () {
         const api = yield* ClientOnboardingApi.clientInProcess;
-        yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-        yield* api.AcceptTerms(sam, {}, asSam);
-        yield* api.Submit(sam, {}, asSam);
+        yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+        yield* api.AcceptTerms({ userId: sam }, asSam);
+        yield* api.Submit({ userId: sam }, asSam);
         yield* clock.advanceBy({ duration: "1 second" });
       }).pipe(Effect.provideContext(running));
 
@@ -1406,9 +1391,9 @@ describe("InProcessCloudflare restart", () => {
       const state = yield* samsState.pipe(Effect.provideContext(running));
 
       expect({ refused, state: state._tag }).toStrictEqual({
-        // The held write's 12-second sleep and AccountWrite's DeliveryDeadline around it, in the policy's kick.
+        // The held write's 12-second sleep and AccountWrite's DeliveryDeadline around it, in the policy's alarm pass.
         refused:
-          "HostProcess cannot restart while work is in flight: 2 pending sleeps, waitUntil work of Onboarding.AccountWritePolicy/ClientOnboarding/u-sam",
+          "HostProcess cannot restart while work is in flight: 2 pending sleeps, the alarm handler of Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-sam",
         state: "Completed",
       });
     }).pipe(Effect.scoped),
@@ -1424,7 +1409,7 @@ describe("InProcessCloudflare restart", () => {
           const api = yield* ClientOnboardingApi.clientInProcess;
           const clock = yield* HostClock;
           const hostProcess = yield* HostProcess;
-          yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+          yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
           yield* clock.settle;
           const gate = heldSection();
           void objects.get(samsAggregate)?.blockConcurrencyWhile(() => gate.held);
@@ -1439,7 +1424,7 @@ describe("InProcessCloudflare restart", () => {
 
       expect(restarts).toStrictEqual({
         whileHeld:
-          "HostProcess cannot restart while work is in flight: the held gate of Onboarding.ClientOnboardingAggregate/u-sam",
+          "HostProcess cannot restart while work is in flight: the held gate of Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam",
         onceReleased: "at rest",
       });
     }),
@@ -1456,7 +1441,7 @@ describe("InProcessCloudflare restart", () => {
             const clock = yield* HostClock;
             const hostProcess = yield* HostProcess;
             const queues = yield* HostQueues;
-            yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
             yield* clock.settle;
             yield* queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" });
             yield* hostProcess.restart;
@@ -1466,7 +1451,7 @@ describe("InProcessCloudflare restart", () => {
       );
 
       expect(ended).toBe(
-        "Planted faults that never fired: Onboarding.AccountWritePolicy/ClientOnboarding/u-sam inbox releaseLease",
+        "Planted faults that never fired: Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-sam inbox releaseLease",
       );
     }),
   );
@@ -1484,7 +1469,7 @@ describe("InProcessCloudflare's reports", () => {
       );
 
       expect(ended).toMatch(
-        /^Work handed to waitUntil by Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the first work broke\n[^]*\n\nWork handed to waitUntil by Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the second work broke\n/u,
+        /^Work handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the first work broke\n[^]*\n\nWork handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the second work broke\n/u,
       );
     }),
   );
@@ -1497,7 +1482,7 @@ describe("InProcessCloudflare's reports", () => {
       });
 
       expect(ended).toMatch(
-        /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates, 1 waitUntil promises unsettled after 10000 macrotasks \(Onboarding\.ClientOnboardingAggregate\/u-sam\)\n\nWork handed to waitUntil by Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n/u,
+        /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates, 1 waitUntil promises unsettled after 10000 macrotasks \(Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam\)\n\nWork handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n/u,
       );
     }),
   );
@@ -1512,7 +1497,7 @@ describe("InProcessCloudflare's reports", () => {
       });
 
       expect(ended).toBe(
-        "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.ClientOnboardingAggregate/u-sam), 1 waitUntil promises unsettled after 10000 macrotasks (Onboarding.ClientOnboardingAggregate/u-sam)",
+        "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam), 1 waitUntil promises unsettled after 10000 macrotasks (Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam)",
       );
     }),
   );
@@ -1523,7 +1508,7 @@ describe("InProcessCloudflare's reports", () => {
         ...slowFailure,
         during: (queues) =>
           queues.failOnce({
-            object: "Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
+            object: "Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
             queue: "inbox",
             step: "releaseLease",
           }),
@@ -1532,7 +1517,7 @@ describe("InProcessCloudflare's reports", () => {
       const ended = yield* endedWith(submitOnce([misnamed], { from: october27, for: 5_000 }));
 
       expect(ended).toMatch(
-        /^The test ended with work in flight: [1-9]\d* pending sleeps, [^]*\n\nPlanted faults that never fired: Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-nobody inbox releaseLease$/u,
+        /^The test ended with work in flight: [1-9]\d* pending sleeps, [^]*\n\nPlanted faults that never fired: Onboarding\.Domain\/Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-nobody inbox releaseLease$/u,
       );
     }),
   );
@@ -1541,25 +1526,41 @@ describe("InProcessCloudflare's reports", () => {
     Effect.gen(function* () {
       const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
 
+      // Domain drains its queues only from alarms, so the work is the account write's own: a later listing of rows,
+      // handed to the policy's waitUntil, which the plant fails.
+      const leavingWork: Write = {
+        holdFor: 0,
+        outcome: "ok",
+        during: (queues) =>
+          Effect.andThen(
+            queues.failOnce({ object: accountWritePolicy, queue: "outbox", step: "listRows" }),
+            Effect.serviceOption(DurableObjectState).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.die(new Error("The account write ran without its policy's state")),
+                  onSome: (state) =>
+                    Effect.sync(() =>
+                      state.raw.waitUntil(
+                        nextMacrotask().then(() => state.raw.storage.list({ prefix: "outbox:", limit: 128 })),
+                      ),
+                    ),
+                }),
+              ),
+            ),
+          ),
+      };
+
       const ended = yield* endedWith(
         inOwnWorld(
           Effect.gen(function* () {
             const api = yield* ClientOnboardingApi.clientInProcess;
             const clock = yield* HostClock;
-            const queues = yield* HostQueues;
-            yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms(sam, {}, asSam);
-            yield* clock.settle;
-
-            yield* queues.failOnce({
-              object: "Onboarding.ClientOnboardingAggregate/u-sam",
-              queue: "outbox",
-              step: "listRows",
-            });
-
-            yield* api.Submit(sam, {}, asSam);
+            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+            yield* api.AcceptTerms({ userId: sam }, asSam);
+            yield* api.Submit({ userId: sam }, asSam);
+            yield* clock.advanceBy({ duration: "2 millis" });
           }),
-          { script: [], attempts, host: {} },
+          { script: [leavingWork], attempts, host: {} },
         ),
       );
 
@@ -1592,10 +1593,10 @@ describe("InProcessCloudflare's reports", () => {
             const clock = yield* HostClock;
             const queues = yield* HostQueues;
             const api = yield* ClientOnboardingApi.clientInProcess;
-            yield* api.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms(sam, {}, asSam);
-            yield* api.Submit(sam, {}, asSam);
-            yield* clock.settle;
+            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+            yield* api.AcceptTerms({ userId: sam }, asSam);
+            yield* api.Submit({ userId: sam }, asSam);
+            yield* clock.advanceBy({ duration: "1 second" });
             yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
           }),
           { script: [strayMarker], attempts, host: {} },
@@ -1631,7 +1632,7 @@ describe("InProcessCloudflare's reports", () => {
       );
 
       expect(ended).toBe(
-        "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.ClientOnboardingAggregate/u-sam",
+        "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam",
       );
     }),
   );
