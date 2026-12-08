@@ -79,8 +79,8 @@ say whether the page came from swap or from a file.
 
 The pages carry no Effect UI DevTools: `DevToolsVite.plugin` does not apply
 while `VITEST` is set
-(`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`), and
-the Vite dev server inherits it from this file. `dev:local` and `pnpm shots` run
+(`repos/effect/packages/ui/devtools/src/node/DevToolsVite.ts:335-337`), and the
+Vite dev server inherits it from this file. `dev:local` and `pnpm shots` run
 outside Vitest, so their pages carry the overlay.
 
 Playwright's `webServer` does not fit. It waits on a `url` or `port` known
