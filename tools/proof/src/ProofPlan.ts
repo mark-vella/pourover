@@ -391,6 +391,8 @@ const inProcessCloudflare = testsIn("apps/backend/test/support/InProcessCloudfla
 
 const inProcessCloudflareFakes = testsIn("apps/backend/test/support/in-process-cloudflare-fakes.test.ts");
 
+const onboardingPlatform = testsIn("apps/backend/test/onboarding/onboardingPlatform.test.ts");
+
 const fakeDurableObjectState = testsIn("apps/backend/test/support/fakeDurableObjectState.test.ts");
 
 const accountStatus = testsIn("apps/backend/test/onboarding/AccountStatus.test.ts");
@@ -900,12 +902,14 @@ export const promises = {
         ),
         authSession("MarkOnboarded sets the status, and a second call succeeds and keeps it"),
         authSession("writes when the caller presents the account write key"),
-        inProcessCloudflare("fast: the kick, the 10 s backstop and the scheduler's 30 s retry complete one Submit"),
         inProcessCloudflare(
-          "slow: the kick's write outlives the 10 s backstop, which finds the lease busy and runs again when the 60 s lease expires, without a resubmit",
+          "fast: the drain's callback retries a failed write 2 s, then 4 s, after each failure, and one Submit completes",
         ),
         inProcessCloudflare(
-          "overlap: the busy backstop moves its drain to the lease's expiry, and after two slow failures the recheck's kick writes the account",
+          "slow: a write that outlives its callback's 2 s recovery wake runs once, and is retried 2 s after it fails, without a resubmit",
+        ),
+        inProcessCloudflare(
+          "overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit",
         ),
         besides(
           "fails when Alchemy's workerd wrappers start calling a native state or storage member the in-process host's fake lacks",
@@ -1054,22 +1058,22 @@ export const promises = {
       check: scheduledPart(
         "a backstop that finds the lease busy moving its drain to the lease's expiry, a scheduled command's backstop staged in its alarm pass with no attempts, a busy kick after that commit scheduling nothing, a holder that outlives its lease leaving its successor's row and lease, a drain whose lease another drain took, as it listed or acknowledged a row, starting and acknowledging no further row, a foreign numeric or structured lease waited out, a corrupt one stopping the queue with its wake, a refused reschedule keeping its retry, a failed release keeping the lease until it expires, and a backstop whose row and lease release both fail logging both in one Cause, on the in-process host, which runs the patched Domain queue over Alchemy's alarm scheduler on a virtual clock; Domain.InMemory has no lease or alarm, and every other fault below runs only on local workerd; the patch guard tools/vendored-repos/test/queue-wake-patch.test.ts reads the vendored source, not the behaviour",
         inProcessCloudflare(
-          "overlap: the busy backstop moves its drain to the lease's expiry, and after two slow failures the recheck's kick writes the account",
+          "overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit",
         ),
         inProcessCloudflare(
-          "takeover: a holder that outlives its lease cannot acknowledge or release its successor's work, on success or failure",
+          "takeover: a write that outlives its 60 s lease is not started again while it runs, and acknowledges its own row or releases its own lease, on success or failure",
         ),
         inProcessCloudflare(
           "stale owner: a drain whose lease was taken acknowledges no further row, before its first row or after an acknowledgement",
         ),
         inProcessCloudflare(
-          "stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its retry, and a failed release keeps the lease until it expires",
+          "stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its next retry, and a failed release keeps the lease until it expires",
         ),
         inProcessCloudflare(
-          "cleanup Cause: a backstop drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires",
+          "cleanup Cause: a retried drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires",
         ),
         inProcessCloudflare(
-          "a reminder's commit in its alarm pass, while another drain holds the outbox lease: the kick schedules nothing, and the backstop, due 10 s later with no attempts, finds the lease busy and mails the reminder once at its first retry, past the lease's expiry",
+          "a reminder's commit in its alarm pass, while another drain holds the outbox lease: its drain starts with no attempts, finds the lease busy and mails the reminder once at the lease's expiry",
         ),
       ),
       postgres: notApplicable(
@@ -1601,6 +1605,12 @@ export const promises = {
       "After a restore of a client's aggregate, pnpm client-maintenance reapply erases restored personal data again and moves the workflow past every seq its readers saw",
     cells: {
       check: scheduled(
+        besides(
+          "the Onboarding entries' platform keeps a receipt past 30 days and a policy's delivery marks past 7, so reapply's seenThrough still reads every seq a policy saw; beta.88's default pruning would drop them",
+          onboardingPlatform(
+            "keeps a command's receipt past 30 days and a policy's delivery marks past 7, so a resend gets its first receipt",
+          ),
+        ),
         deleteRestored(
           "deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user",
         ),

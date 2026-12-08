@@ -727,7 +727,7 @@ test(
 );
 
 test(
-  "the same request id with another action or attempt is a conflict carrying the first decision, and records nothing",
+  "the same request id with another action or attempt is a conflict, and records nothing",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const fs = yield* FileSystem.FileSystem;
@@ -747,9 +747,10 @@ test(
       owner.sendArgs(owner.at("conflict-attempt.request.json"), owner.at("conflict-attempt.receipt.json")),
     );
 
-    const receipt = yield* readReceipt(owner.at("retry.receipt.json"));
-    const decidedAt = DateTime.formatIso(receipt.decision.decidedAt);
-    const conflict = `Conflict: this request id already holds Retried (attempt 2, decided ${decidedAt}). Nothing new was recorded.`;
+    // beta.88 refuses another input under a sent command id before any decision, so the answer names none
+    // (`CommandIdReused`, @alchemy.run/domain/src/Command.ts:89-96).
+    const conflict =
+      "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.";
 
     const conflictActionFacts = yield* fileFacts(owner.at("conflict-action.receipt.json"));
     const conflictAttemptFacts = yield* fileFacts(owner.at("conflict-attempt.receipt.json"));
