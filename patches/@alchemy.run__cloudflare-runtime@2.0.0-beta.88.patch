@@ -1,0 +1,32 @@
+diff --git a/dist/core/node/workerd/Workerd.mjs b/dist/core/node/workerd/Workerd.mjs
+index f85d659cd87ce3fa4f0b29a017a4bc56dac30d04..9c04dbbe6d3bb764ee50487eb0010f41f1edb112 100644
+--- a/dist/core/node/workerd/Workerd.mjs
++++ b/dist/core/node/workerd/Workerd.mjs
+@@ -397,7 +397,7 @@ const classifyWorkerdError = (stderr, exitCode, signal, configuredAddresses) =>
+ 		signal
+ 	};
+ 	const lines = text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+-	const serviceLine = lines.find((line) => /^service [^:]+:/.test(line));
++	const serviceLine = lines.find((line) => /^service [^:]+:/.test(line) && !/ became the default as of .+ so does not need to be specified anymore\.$/.test(line));
+ 	if (serviceLine) {
+ 		const [, service, message] = serviceLine.match(/^service ([^:]+): (.*)$/) ?? [];
+ 		return ConfigError.make({
+diff --git a/src/core/workerd/Workerd.ts b/src/core/workerd/Workerd.ts
+index 247ccd7dce8b92a3d718c651e2511136552ca1b0..00fad8b06f58e77986cf942b565a30a2cd413e3b 100644
+--- a/src/core/workerd/Workerd.ts
++++ b/src/core/workerd/Workerd.ts
+@@ -644,7 +644,13 @@ const classifyWorkerdError = (
+   // Pattern: `service <name>: <message>` is workerd's way of reporting a
+   // problem with one of the user's services (script load failure, missing
+   // compatibility date, syntax error in user script, etc.).
+-  const serviceLine = lines.find((line) => /^service [^:]+:/.test(line));
++  // Pourover patch, not upstream: workerd also writes this shape for a notice
++  // that a compatibility flag is now the default, which is not an error, and
++  // Alchemy adds such flags itself. Taking it for one hides the real failure
++  // and skips the retry a failed start gets.
++  const serviceLine = lines.find(
++    (line) => /^service [^:]+:/.test(line) && !/ became the default as of .+ so does not need to be specified anymore\.$/.test(line),
++  );
+   if (serviceLine) {
+     const match = serviceLine.match(/^service ([^:]+): (.*)$/);
+     const [, service, message] = match ?? [];
