@@ -747,10 +747,11 @@ test(
       owner.sendArgs(owner.at("conflict-attempt.request.json"), owner.at("conflict-attempt.receipt.json")),
     );
 
-    // beta.88 refuses another input under a sent command id before any decision, so the answer names none
+    // beta.88 refuses another input under a sent command id before any decision, so the answer names only the id
     // (`CommandIdReused`, @alchemy.run/domain/src/Command.ts:89-96).
-    const conflict =
-      "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.";
+    const sentRequest = yield* readJson(owner.at("retry.request.json"));
+    const sentCommandId = sentRequest["commandId"];
+    const conflict = `Conflict: command id ${Predicate.isString(sentCommandId) ? sentCommandId : "missing"} was sent before with another decision. Nothing new was recorded.`;
 
     const conflictActionFacts = yield* fileFacts(owner.at("conflict-action.receipt.json"));
     const conflictAttemptFacts = yield* fileFacts(owner.at("conflict-attempt.receipt.json"));

@@ -217,12 +217,13 @@ class MaintenanceRequestConflict extends Schema.TaggedError<
 class MaintenanceRequestReused extends Schema.TaggedError<
   MaintenanceRequestReused,
   { readonly brand: unique symbol }
->()("MaintenanceRequestReused", {}) {
+>()("MaintenanceRequestReused", { commandId: Schema.String }) {
   override readonly [Runtime.errorExitCode] = EXIT_CODES.conflict;
   override readonly [Runtime.errorReported] = false;
 
+  // The stage keys a request's receipt by its own workflow, so only another decision for that target reuses the id.
   override get message() {
-    return "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.";
+    return `Conflict: command id ${this.commandId} was sent before with another decision. Nothing new was recorded.`;
   }
 }
 
@@ -617,7 +618,8 @@ const notApplied = (rejection: MaintenanceNotApplied["rejection"]) =>
 
 const refusedCommandId = () => Effect.fail(MaintenanceRefusedAtEntry.make({ refusal: "MaintenanceCommandIdRefused" }));
 
-const reusedRequest = () => Effect.fail(MaintenanceRequestReused.make({}));
+const reusedRequest = ({ commandId }: Domain.CommandIdReused) =>
+  Effect.fail(MaintenanceRequestReused.make({ commandId }));
 
 // Only a command sent with consistency "strong" waits for its views; the CLI sends every command eventual.
 const unexpectedTimeout = (timeout: Domain.ConsistencyTimeout) => Effect.die(timeout);
@@ -1206,7 +1208,7 @@ const deleteCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Delete one client's account: erase its onboarding history, then its auth user. Without --confirm and --stage it only previews the target and writes the request file; with them it sends that file. Run it again with the same request file to resend. Exit 0 accepted, 1 nothing sent, 2 not applied, 4 unconfirmed, 5 refused at the stage's entry.",
+    "Delete one client's account: erase its onboarding history, then its auth user. Without --confirm and --stage it only previews the target and writes the request file; with them it sends that file. Run it again with the same request file to resend. Exit 0 accepted, 1 nothing sent, 2 not applied, 3 conflict, 4 unconfirmed, 5 refused at the stage's entry.",
   ),
 );
 

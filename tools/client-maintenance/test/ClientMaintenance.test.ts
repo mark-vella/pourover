@@ -764,7 +764,7 @@ describe("the client-maintenance CLI", () => {
         "a stage that holds this id for another input",
         rejected(Domain.CommandIdReused.make({ commandId: `maintenance:v1:${requestId}:request` })),
         3,
-        "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.",
+        `Conflict: command id maintenance:v1:${requestId}:request was sent before with another decision. Nothing new was recorded.`,
       ],
     ] as const) {
       cli.effect(`${name} saves no receipt and exits ${code}`, () =>
@@ -1330,6 +1330,23 @@ describe("client-maintenance delete", () => {
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, MaintenanceHttpClient), {
     excludeTestServices: true,
   })((cli) => {
+    cli.effect("its help lists every exit a deletion can end with, the conflict included", () =>
+      Effect.gen(function* () {
+        const run = yield* runCli(["delete", "--help"]);
+
+        expect({
+          code: run.code,
+          exits: String.includes(
+            run.stdout + run.stderr,
+            "Exit 0 accepted, 1 nothing sent, 2 not applied, 3 conflict, 4 unconfirmed, 5 refused at the stage's entry.",
+          ),
+        }).toStrictEqual({
+          code: 0,
+          exits: true,
+        });
+      }),
+    );
+
     cli.effect(
       "previews the target without --confirm and --stage: prints the stage, ingress, user id, account and state, writes the request file, and sends no deletion",
       () =>
@@ -1819,7 +1836,7 @@ describe("client-maintenance delete", () => {
         "a stage that holds this id for another input",
         deletionAnswer(Exit.fail(Domain.CommandIdReused.make({ commandId: "maintenance:v1:reused:request" }))),
         3,
-        "Conflict: this request id was sent before with another target or decision. Nothing new was recorded.",
+        "Conflict: command id maintenance:v1:reused:request was sent before with another decision. Nothing new was recorded.",
       ],
       [
         "a receipt for another stream",
