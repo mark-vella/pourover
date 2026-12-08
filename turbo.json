@@ -42,6 +42,7 @@
         "$TURBO_ROOT$/packages/auth/.oxlintrc.json",
         "$TURBO_ROOT$/packages/db/.oxlintrc.json",
         "$TURBO_ROOT$/packages/onboarding/.oxlintrc.json",
+        "$TURBO_ROOT$/packages/ui/www/.oxlintrc.json",
         "$TURBO_ROOT$/**/.oxlintrc.json",
         "$TURBO_ROOT$/**/.oxlintrc.jsonc",
         "$TURBO_ROOT$/**/oxlint.config.ts",

@@ -11,6 +11,8 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     environment: "happy-dom",
     setupFiles: ["./src/vitestSetup.ts"],
+    // A missing or changed golden file fails, in CI and locally alike; `pnpm golden:write` rewrites them on purpose.
+    update: "none",
     server: {
       deps: { inline: ["foldkit", "@foldkit/ui", "@alchemy.run/domain"] },
     },

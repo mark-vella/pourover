@@ -10,9 +10,7 @@ export default defineConfig({
     root: import.meta.dirname,
     include: ["src/**/*.test.ts"],
     environment: "happy-dom",
-    setupFiles: ["./src/vitestSetup.ts"],
-    server: {
-      deps: { inline: ["foldkit", "@foldkit/ui"] },
-    },
+    // A missing or changed golden file fails, in CI and locally alike; `pnpm golden:write` rewrites them on purpose.
+    update: "none",
   },
 });
