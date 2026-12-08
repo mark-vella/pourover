@@ -16,9 +16,10 @@ because other documents cite its sections.
 
 The Onboarding Worker uses the upstream jurisdiction factory. Both deployable
 entries, `SendingOnboardingWorker` and `RecordingOnboardingWorker`, call it with
-`{ jurisdiction: "eu" }` (`apps/backend/src/onboarding/worker.ts:62`), so every
-Domain object they create selects the `eu` jurisdiction. Local workerd ignores
-the option. Section 7 gives the gates before a stage runs that release.
+`{ jurisdiction: "eu", retention }` through `onboardingPlatform`
+(`apps/backend/src/onboarding/onboardingPlatform.ts:8-11`), so every Domain
+object they create selects the `eu` jurisdiction. Local workerd ignores the
+option. Section 7 gives the gates before a stage runs that release.
 
 ## 1. What upstream provides
 
@@ -128,16 +129,18 @@ Never edit the hash-pinned patch file directly. `WRITE_OWNER_LEASES` stays
 
 `rg -n 'layerDurableObjects\(' apps -g '!node_modules'` lists the callers of the
 upstream factory. One deployable module passes `{ jurisdiction: "eu" }`:
-`apps/backend/src/onboarding/worker.ts`, which builds both Onboarding entries.
-Five test fixtures pass it: `domain-jurisdiction/eu/worker.ts`,
+`apps/backend/src/onboarding/onboardingPlatform.ts`, the platform `worker.ts`
+builds both Onboarding entries on, which the in-process test host hosts on too
+(`apps/backend/test/support/InProcessCloudflare.ts:1018`). Five test fixtures
+pass it: `domain-jurisdiction/eu/worker.ts`,
 `domain-jurisdiction/faulty/worker.ts` and `domain-erasure/eu/worker.ts` under
 `apps/infra/test/local/`, and the deployed fixtures
 `apps/infra/test/domain-placement/eu/worker.ts` and
 `apps/infra/test/account-case-retention/worker.ts`. The erasure fixture also
 keeps receipts and seen markers for good,
 `retention: { receipts: "forever", deliveries: "forever" }`, the setting section
-5 asks of every host of the onboarding model. The other fixtures call the
-factory with no option.
+5 asks of every host of the onboarding model, and which `onboardingPlatform`
+sets. The other fixtures call the factory with no option.
 
 `apps/infra/test/local/domain-jurisdiction.test.ts` passes on beta.88 on local
 workerd, 4 of 4 in each of five runs alone, with the workerd start patch
@@ -373,8 +376,11 @@ writes the index rows (`stamp`, `:448-454` there) but never deletes one
 - A command resent under its command id more than 30 days later is decided
   again, its receipt pruned (upstream's documented behaviour).
 
-Nothing in Pourover sets `retention` yet;
-`apps/backend/src/onboarding/worker.ts` is the place.
+Both Onboarding entries set it through
+`apps/backend/src/onboarding/onboardingPlatform.ts`, and
+`apps/backend/test/onboarding/onboardingPlatform.test.ts` pins it: a resend
+after 32 days still gets the first receipt, and the policy's first `seen:`
+marker is still there (measured on 2026-12-08).
 
 What an erase leaves, by object, after a deletion's unlisting erase. Nothing
 stays in the aggregate or the directory once the erase and any take-back it
@@ -430,7 +436,7 @@ EU and the unrestricted factory, with `layerErasure` behind a spreading wrapper
 over the platform's `model`. Since beta.88 every object of a model lives in one
 class, so the test reads which object holds a text from each object's SQLite
 file, which the fixture names by route (`objectsHolding` in
-`domain-erasure/objectsHolding.ts`, the `objects` route in
+`apps/infra/test/local/objectsHolding.ts`, the `objects` route in
 `domain-erasure/model.ts`), and its probe records each call at its route and
 key. Its 21 beta.87 cases pass on beta.88 with this patch, each with its own
 counterpart: the erase and its repeat, newer events and receipts kept, named and
@@ -609,8 +615,8 @@ these gates come first.
   original receipt after the switch back. A missing observation fails it.
   `apps/infra/test/domain-placement.test.ts` last passed on 2026-11-13, at
   `8ca6b4b91b`, under the beta.86 patch `45136cf2…`. beta.88 moves every object
-  into one class per model, so its pins and its observations of each class must
-  move to routes of that class before it runs again, and the patch is now
+  into one class per model, and its pins and observations were moved to the
+  block labels of that class's objects, compiled but not run; the patch is now
   `56630788…`, so the gate is due. It does not check `CaseErasureLedger`, the
   hand-written EU class
   (`apps/backend/src/onboarding/ledger/CaseErasureLedger.ts:64`). The retention
