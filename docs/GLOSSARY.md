@@ -24,7 +24,7 @@ citation of its source reads the patched, installed copy.
 
 One `Domain.Model` groups aggregates with what is built on their events: views,
 policies, and also projections, streams, sagas and queries, which Pourover does
-not use (`@alchemy.run/domain/src/Model.ts:94-101`). Pourover has one model,
+not use (`@alchemy.run/domain/src/Model.ts:147-167`). Pourover has one model,
 `Onboarding`, with one aggregate, one View and six policies
 (`packages/onboarding/src/Onboarding.model.ts:16-27`). Outside tests and the web
 app's test helpers, only
@@ -38,36 +38,42 @@ state and takes one command at a time. Its `decide` turns a command into events,
 possibly none, or a refusal, and its `evolve` folds each event into the state.
 `ClientOnboarding`
 (`packages/onboarding/src/Client/ClientOnboarding.aggregate.ts:250`) has one
-instance per user id. On Cloudflare and local workerd each instance is its own
-Durable Object, and each command runs in that object's exclusive section
-(`@alchemy.run/domain/src/DurableObjects.ts:1023`).
+instance per user id, which each command names in its input and the aggregate's
+`keyOf` reads (`ClientOnboarding.aggregate.ts:280`). On Cloudflare and local
+workerd each instance is its own Durable Object,
+`Onboarding.ClientOnboardingAggregate/<userId>` in the model's one class
+`Onboarding.Domain` since beta.88, and each command runs in that object's
+exclusive section (`send`,
+`@alchemy.run/domain/src/DurableObjects.ts:2420-2424`).
 
 ### exclusive section
 
 Work a Domain object runs while every other event on that object waits
 (`@alchemy.run/domain/src/DurableObjects.ts:312-321`). On Cloudflare it is the
 Durable Object's `blockConcurrencyWhile`
-(`@alchemy.run/domain/src/Cloudflare/index.ts:146-150`); in memory it is a lock
-(`@alchemy.run/domain/src/InMemory.ts:399`). Cloudflare resets an object whose
-`blockConcurrencyWhile` runs past 30 seconds, so the patched host calls no other
-object inside one (`AGENTS.md`, "Patched dependencies", the registration hunk).
+(`@alchemy.run/cloudflare/src/Workers/ObjectHost.ts:79-83`); in memory it is a
+lock (`@alchemy.run/domain/src/InMemory.ts:1103`). Cloudflare resets an object
+whose `blockConcurrencyWhile` runs past 30 seconds, so a call to another object,
+such as a directory listing, runs outside one.
 
 ### command
 
 A request to one aggregate instance for a change, such as `Submit`
-(`packages/onboarding/src/Client/Submit.command.ts:28`). It names the events it
-may record and the refusals it may return. The aggregate's `decide` reads only
-its state, the command and its context, and makes no outside call (`AGENTS.md`,
-"Durable onboarding workflows"). An Effect UI Command, capitalised, is a
-different thing: work a component's update asks its runtime to do.
+(`packages/onboarding/src/Client/Submit.command.ts:28`). Its input names the
+instance, as `userId`, since beta.88. It names the events it may record and the
+refusals it may return. The aggregate's `decide` reads only its state, the
+command and its context, and makes no outside call (`AGENTS.md`, "Durable
+onboarding workflows"). An Effect UI Command, capitalised, is a different thing:
+work a component's update asks its runtime to do.
 
 ### command id
 
 The id a command is committed under. An accepted command's receipt is stored
-under it, so a second send with the same id gets the first answer back, until an
-erase deletes it. A refused command stores none and is decided again (see
-receipt). A sender may name it; a client may name only a `ClientCommandId`, its
-own user id, a colon and a UUID v4
+under it, so a second send with the same id and the same input gets the first
+answer back, until an erase deletes it; since beta.88 one with another input
+fails `CommandIdReused` and records nothing. A refused command stores none and
+is decided again (see receipt). A sender may name it; a client may name only a
+`ClientCommandId`, its own user id, a colon and a UUID v4
 (`packages/onboarding/src/ClientCommandId.ts:14-17`), which the `Session`
 middleware checks. Without one, Domain takes the next id of the run that sends
 it, such as a policy run's `<source>:<seq>:<policy>:<n>`, or mints a UUID
@@ -101,7 +107,7 @@ that is not the Stream a model can also hold.
 
 1. **An instance's version.** The number a commit counts events from: each
    commit adds the number of events it records
-   (`@alchemy.run/domain/src/Kernel.ts:1075`). Normally it is the seq of the
+   (`@alchemy.run/domain/src/Kernel.ts:1713`). Normally it is the seq of the
    latest event. An erase deletes events and keeps it, and `reapply` can raise
    it with no event, so it may name no stored event.
 2. **A View key's version.** Raised by each event the key applies, so an open
@@ -117,7 +123,7 @@ that is not the Stream a model can also hold.
    calls an External System, sends commands or schedules them, such as
    `AccountWrite` (`packages/onboarding/src/Client/AccountWrite.policy.ts:24`).
    It runs at least once, so everything it does must be safe to repeat. A
-   handler that dies asks for another delivery (`AccountWrite.policy.ts:82`).
+   handler that dies asks for another delivery (`AccountWrite.policy.ts:80`).
 2. **Postgres.** The auth role's grant policy, the tables and privileges it may
    hold (`apps/backend/src/auth/AuthGrantPolicy.ts:17`).
 
@@ -142,9 +148,9 @@ render function and has nothing to do with this.
 ### checkpoint
 
 The highest seq a View key has applied from each source stream. A delivery at or
-below it is dropped (`@alchemy.run/domain/src/DurableObjects.ts:1284`). An erase
-keeps it, and `reapply` sets it to the aggregate's version (`AGENTS.md`,
-"Patched dependencies", `seedView`).
+below it is dropped (`@alchemy.run/domain/src/Kernel.ts:2151`). An erase keeps
+it, and `reapply` sets it to the aggregate's version (`AGENTS.md`, "Patched
+dependencies", `seedView`).
 
 ### Story
 
@@ -162,11 +168,14 @@ keeps it, and `reapply` sets it to the aggregate's version (`AGENTS.md`,
 ### receipt
 
 1. **Domain.** The stored answer of an accepted command, kept under its command
-   id. A command sent again with the same id gets the receipt back and is not
-   decided again (`@alchemy.run/domain/src/DurableObjects.ts:943-944`). A
-   refused command stores none (`:958-959`), and an erase deletes the receipts
-   through its seq (`:1107-1110`). `pnpm client-maintenance` saves such an
-   answer to a receipt file
+   id. A command sent again with the same id and input gets the receipt back and
+   is not decided again; with another input it fails `CommandIdReused`
+   (`@alchemy.run/domain/src/DurableObjects.ts:1613-1618`). A refused command
+   stores none (`:1633`), and an erase deletes the receipts through its seq
+   (`:2531-2544`). Since beta.88 a receipt stores the reply, the event count and
+   a fingerprint of the command, and its events are read back from the log
+   (`@alchemy.run/domain/src/Platform.ts:323-352`). `pnpm client-maintenance`
+   saves such an answer to a receipt file
    ([client maintenance, section 4](guides/client-maintenance.md#4-prepare-inspect-send)).
 2. **Local gate.** The file `pnpm proof run local` writes when the long suites
    pass on a commit. The pre-push hook refuses a commit without one
@@ -181,55 +190,62 @@ least once, and the reader drops a repeat by its source stream and seq
 ### outbox
 
 The queue of deliveries that an aggregate instance, or a View that emits events,
-sends to its readers (`@alchemy.run/domain/src/DurableObjects.ts:888`, `:1235`).
-No Pourover View emits. The rows are written in the same storage transaction as
-the events that cause them (`:989`), so a commit stores both or neither.
+sends to its readers (`@alchemy.run/domain/src/DurableObjects.ts:1525`,
+`:2769`). No Pourover View emits. The rows are written in the same storage
+transaction as the events that cause them (`:1759`), so a commit stores both or
+neither.
 
 ### inbox
 
 A policy's queue of deliveries
 (`@alchemy.run/domain/src/DurableObjects.ts:3349`). It drops a delivery it has
-already accepted, by a `seen:<source>:<seq>` marker (`:1572-1573`). That does
-not stop a repeat: a delivery whose work ran and then failed before its row was
-deleted runs again.
+already accepted, by a `seen:<source>:<seq>` marker (`:3369-3371`), which
+Pourover keeps for good (`apps/backend/src/onboarding/onboardingPlatform.ts`).
+That does not stop a repeat: a delivery whose work ran and then failed before
+its row was deleted runs again.
 
 ### drain
 
 One pass over a queue: it takes the queue's lease, runs the rows in order, and
 deletes each row only after its work succeeds
-(`@alchemy.run/domain/src/DurableObjects.ts:430-451`). A failed row ends the
-pass and holds every row behind it until a later drain. When another drain holds
-the lease, a timer's drain tries again when the lease ends and a kick gives up
-(`:434-440`).
+(`@alchemy.run/domain/src/DurableObjects.ts:684-718`). Since beta.88 every drain
+is an alarm callback of its own, scheduled in the transaction that staged its
+rows. A failed row ends the pass and holds every row behind it; the callback
+runs again 2 seconds after it fails, doubling for 12 attempts, then hourly. When
+another drain holds the lease, it tries again when the lease ends (`:687-693`),
+and after 5 seconds it hands the rest to a new run (`:701-702`).
 
 ### lease
 
 A queue's 60-second hold, which lets only one drain run at a time
 (`@alchemy.run/domain/src/DurableObjects.ts:531`). Another drain may take over
 once it expires. The patched drain checks it still holds the lease before each
-row and before it deletes one (`:444-447`), but that check cannot stop a row
+row and before it deletes one (`:703-705`), but that check cannot stop a row
 already started, so a row can run twice.
 
 ### kick
 
-The drain started in the background as soon as rows are queued, so they run
-without waiting for a timer: after a commit that queued deliveries, or after a
-policy accepts one (`@alchemy.run/domain/src/DurableObjects.ts:1025`, `:1579`).
-It ignores its own failure (`:474`), which the backstop then retries.
+On Alchemy beta.85 to beta.87, the drain started in the background as soon as
+rows were queued, after a commit or after a policy accepted a delivery, so they
+ran without waiting for a timer; its failure was left to the backstop. beta.88
+has none: a queue drains only from its own alarm callback
+(`@alchemy.run/domain/src/DurableObjects.ts:628-649`). The word survives in
+older tests' titles and in dated measurements.
 
 ### backstop
 
-The retry for a kick that failed or never ran. Each time Domain queues rows it
-also sets a timer, in the same transaction, that drains the queue 10 seconds
-later (`@alchemy.run/domain/src/DurableObjects.ts:467-470`). A failed timer
-backs off from 30 seconds, doubling for 8 attempts, then retries hourly. That is
-a retry schedule, not a delivery deadline
+On Alchemy beta.84 to beta.87, the retry for a kick that failed or never ran: a
+timer set with the queued rows, in the same transaction, that drained the queue
+10 seconds later, backing off from 30 seconds for 8 attempts. beta.88 has none:
+the drain's own callback is scheduled at once with the rows and retried 2
+seconds after a failure, doubling for 12 attempts, then hourly
 ([onboarding, section 6](guides/onboarding.md#6-recover-from-a-failed-account-update)).
+Code comments that set the reminder deadlines still name it.
 
 ### arming
 
 One call that schedules a command on an aggregate instance under a name, such as
-`remind:1w:3` (`@alchemy.run/domain/src/DurableObjects.ts:1173-1192`). A new
+`remind:1w:3` (`@alchemy.run/domain/src/DurableObjects.ts:2603-2637`). A new
 arming replaces the job under that name, pending or already run. The same arming
 again, with the same command id, changes nothing (`:2611-2613`). Pourover gives
 each name one triggering event, so a redelivered policy repeats the same arming;
@@ -241,13 +257,15 @@ each name one triggering event, so a redelivered policy repeats the same arming;
 How a view or projection added after its sources recorded events, or rebuilt,
 receives their history (`@alchemy.run/domain/src/Backfill.ts:10-12`). A deploy
 starts it through the Cloudflare Workflow `<Model>.DomainBackfill`
-(`@alchemy.run/domain/src/Cloudflare/index.ts:479-484`). It finds the sources in
+(`@alchemy.run/domain/src/Cloudflare/index.ts:482-484`). It finds the sources in
 the model's directory, the `<Model>.DomainDirectory` objects. An instance's row
-there is its **listing**, which the patched host writes after the instance's
-first accepted command (`@alchemy.run/domain/src/DurableObjects.ts:1001-1019`).
-An erase for a deletion removes the listing and marks the instance **unlisted**,
-so nothing lists it again (`:1122-1130`). The limits are in
-[Domain patch, section 5](guides/domain-jurisdiction-patch.md#5-erasure-registration-read-validation-and-adapter-hunks).
+there is its **listing**, which upstream beta.88 writes through a job stored in
+the instance's first accepted commit (`listAfterCommit`,
+`@alchemy.run/domain/src/DurableObjects.ts:1344-1349`); each policy object lists
+itself too, under its source stream. An erase for a deletion removes those
+listings and marks each object **unlisted**, so nothing lists it again
+(`markUnlisted`, `:1253-1257`). The limits are in
+[Domain patch, section 5](guides/domain-jurisdiction-patch.md#5-queue-and-erasure-hunks).
 
 ### tombstone
 
@@ -373,8 +391,10 @@ Local workerd ignores it, and most local fixtures leave it out.
 One declaration of a Domain model in its own kind-suffixed file: an aggregate,
 command, event, policy, View, External System, middleware, rejection or Api,
 such as `Submit.command.ts` (`AGENTS.md`, "Implementation and domain
-boundaries"). Each aggregate, policy and View gets a Durable Object class named
-after it, as `<Model>.<Block><Kind>` (`AGENTS.md`, "Backend entrypoint naming").
+boundaries"). Since beta.88 each aggregate, policy and View is a route of the
+model's one Durable Object class, `<Model>.Domain`, and its objects are named
+`<Model>.<Block><Kind>/<key>` (`AGENTS.md`, "Backend entrypoint naming"); on
+beta.85 to beta.87 each had a class of its own.
 
 ### component
 
@@ -496,14 +516,15 @@ the next one, and a result for an earlier attempt records nothing.
 ### erase
 
 Pourover's addition to Domain, through the patch, that deletes an aggregate
-instance's events, receipts and undelivered outbox rows through a seq, cancels
-scheduled jobs, and keeps the state and version. A case's erase cancels the
-case's three timers, or every job when the case is unresolved and the instance
-is `Expired`; a deletion's cancels every job when the instance is `Deleted`; a
-churn expiry's cancels none (`apps/backend/src/onboarding/CaseStore.ts:63-81`).
-Pourover then purges the same client's rows from the other policies' inboxes and
-erases the View's input rows
-([Domain patch, section 5](guides/domain-jurisdiction-patch.md#5-erasure-registration-read-validation-and-adapter-hunks);
+instance's events, receipts with their retention index rows and undelivered
+outbox rows through a seq, cancels scheduled jobs, and keeps the state and
+version. A case's erase cancels the case's three timers, or every job when the
+case is unresolved and the instance is `Expired`; a deletion's cancels every job
+when the instance is `Deleted`; a churn expiry's cancels none
+(`apps/backend/src/onboarding/CaseStore.ts:63-81`). Pourover then purges the
+same client's rows from the other policies' inboxes and erases the View's input
+rows
+([Domain patch, section 5](guides/domain-jurisdiction-patch.md#5-queue-and-erasure-hunks);
 [account case retention, section 3](guides/account-case-retention.md#3-the-erase)).
 A case's expiry, a workflow's expiry and an account deletion each run one, and
 `reapply` can run them again.
