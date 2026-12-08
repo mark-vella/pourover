@@ -92,5 +92,6 @@ allowBuilds:
   workerd: true
 patchedDependencies:
   "@alchemy.run/cloudflare-runtime@2.0.0-beta.88": patches/@alchemy.run__cloudflare-runtime@2.0.0-beta.88.patch
+  "@alchemy.run/cloudflare@2.0.0-beta.88": patches/@alchemy.run__cloudflare@2.0.0-beta.88.patch
   "@alchemy.run/domain@2.0.0-beta.88": patches/@alchemy.run__domain@2.0.0-beta.88.patch
   "@alchemy.run/drizzle@2.0.0-beta.88": patches/@alchemy.run__drizzle@2.0.0-beta.88.patch
