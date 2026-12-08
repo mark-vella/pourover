@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
+import * as String from "effect/String";
 import * as Tracer from "effect/Tracer";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -202,6 +203,37 @@ it.effect("projects only the Exit: a span outside it keeps its own, and attribut
       outsideExit: Option.some([failure]),
       outsideCloudflareExit: Option.some([failure]),
     });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps a logged cause out of every span event, and the event and its other attributes as written", () =>
+  Effect.gen(function* () {
+    const tracer = yield* eventTracer;
+    const spans: globalThis.Array<Tracer.Span> = [];
+
+    yield* Effect.logError("Domain: a request failed with an undeclared error", Cause.die(new Error(canary))).pipe(
+      Effect.annotateLogs({ "domain.rpc": "ResolveAccountResolution" }),
+      Effect.withSpan("logged"),
+      Effect.provideService(Tracer.Tracer, collecting(tracer, spans)),
+    );
+
+    const events = Array.flatMap(spans, (span) =>
+      span instanceof Tracer.NativeSpan ? Array.map(span.events, ([name, , attributes]) => ({ name, attributes })) : [],
+    );
+
+    expect(
+      Array.map(events, ({ name, attributes }) => ({
+        name,
+        keys: Array.sort(Record.keys(attributes), String.Order),
+        rpc: attributes["domain.rpc"],
+      })),
+    ).toStrictEqual([
+      {
+        name: "Domain: a request failed with an undeclared error",
+        keys: ["domain.rpc", "effect.fiberId", "effect.logLevel"],
+        rpc: "ResolveAccountResolution",
+      },
+    ]);
   }).pipe(Effect.scoped),
 );
 

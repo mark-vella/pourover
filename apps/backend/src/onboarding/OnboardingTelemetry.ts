@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Record from "effect/Record";
 import * as Tracer from "effect/Tracer";
 
 /**
@@ -26,7 +27,10 @@ const diagnosticExit = (exit: Exit.Exit<unknown, unknown>): Exit.Exit<unknown, u
 
 /**
  * Domain ends its decide span with the accepted state, saved profile included (@alchemy.run/domain
- * src/Kernel.ts:1171-1192), so every span ends with an Exit that keeps only its outcome.
+ * src/Kernel.ts:1710-1717, :1723), so every span ends with an Exit that keeps only its outcome. Domain also logs a request's
+ * undeclared failure with its cause (@alchemy.run/domain src/internal.ts:38-54), which Effect's tracer logger copies
+ * into an event of the current span (effect src/internal/effect.ts:7121-7139), so every event drops the cause. The log
+ * line keeps it.
  */
 export const OnboardingEventTracer = Layer.effect(
   Tracer.Tracer,
@@ -35,7 +39,10 @@ export const OnboardingEventTracer = Layer.effect(
       span: (options) => {
         const span = downstream.span(options);
         const end = span.end.bind(span);
+        const event = span.event.bind(span);
         span.end = (endTime, exit) => end(endTime, diagnosticExit(exit));
+        span.event = (name, startTime, attributes) =>
+          event(name, startTime, attributes === undefined ? undefined : Record.remove(attributes, "effect.cause"));
 
         return span;
       },

@@ -183,9 +183,9 @@ const submitted = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
   const target = UserId.make(userId);
 
-  yield* api.SaveProfile(target, { profile }, as(userId));
-  yield* api.AcceptTerms(target, {}, as(userId));
-  yield* api.Submit(target, {}, as(userId));
+  yield* api.SaveProfile({ userId: target, profile }, as(userId));
+  yield* api.AcceptTerms({ userId: target }, as(userId));
+  yield* api.Submit({ userId: target }, as(userId));
 });
 
 const accountWriteOf = Effect.fnUntraced(function* (userId: string) {

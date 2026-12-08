@@ -1,4 +1,4 @@
-import { reifyBoundConfigProvider } from "alchemy/Runtime";
+import { runtimeConfigProvider } from "alchemy/Runtime";
 import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -131,21 +131,13 @@ const samSubmitId = ClientCommandId.make("u-sam:44444444-4444-4444-8444-44444444
 
 const alexSubmitId = ClientCommandId.make("u-alex:55555555-5555-4555-8555-555555555555");
 
-const maintenanceRequest = (action: "retry" | "abandon") => (target: UserId, requestId: MaintenanceRequestId) => ({
-  target,
+const maintenanceRequest = (action: "retry" | "abandon") => (userId: UserId, requestId: MaintenanceRequestId) => ({
   commandId: maintenanceCommandIdOf(requestId),
-  input: { action, attempt: firstAttempt, requestId },
+  input: { userId, action, attempt: firstAttempt, requestId },
 });
 
-const sent = <Target, Input>({
-  target,
-  commandId,
-  input,
-}: {
-  readonly target: Target;
-  readonly commandId: string;
-  readonly input: Input;
-}) => [target, input, { commandId }] as const;
+const sent = <Input>({ commandId, input }: { readonly commandId: string; readonly input: Input }) =>
+  [input, { commandId }] as const;
 
 const retry = maintenanceRequest("retry");
 
@@ -274,9 +266,9 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   const profile = { displayName, countryCode: "MT" } as const;
 
   const requireResolution = Effect.fnUntraced(function* (target: UserId, cookie: string) {
-    yield* client.SaveProfile(target, { profile }, as(cookie));
-    yield* client.AcceptTerms(target, {}, as(cookie));
-    yield* client.Submit(target, {}, { ...as(cookie), commandId: target === sam ? samSubmitId : alexSubmitId });
+    yield* client.SaveProfile({ userId: target, profile }, as(cookie));
+    yield* client.AcceptTerms({ userId: target }, as(cookie));
+    yield* client.Submit({ userId: target }, { ...as(cookie), commandId: target === sam ? samSubmitId : alexSubmitId });
     yield* settled;
   });
 
@@ -426,10 +418,9 @@ const deletionClient = (fetch: Receiver, key: string) =>
     Effect.flatMap((protocol) => Effect.provideContext(ClientMaintenanceDeletionApi.client, protocol)),
   );
 
-const deletion = (target: UserId, requestId: MaintenanceRequestId) => ({
-  target,
+const deletion = (userId: UserId, requestId: MaintenanceRequestId) => ({
   commandId: maintenanceCommandIdOf(requestId),
-  input: { requestId },
+  input: { userId, requestId },
 });
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -499,7 +490,7 @@ const refusedAs = (status: number, tag: string, challenge: string | null = null)
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 
 const exitText = (target: string, decision: string) =>
-  `{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"reply":{"decision":${decision}},"stream":"ClientOnboarding/${target}","version":5}}}`;
+  `{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"reply":{"decision":${decision}},"stream":"ClientOnboarding/${target}","version":5,"commits":[{"stream":"ClientOnboarding/${target}","version":5}]}}}`;
 
 const retriedText = (requestId: string) =>
   `{"_tag":"Retried","requestId":"${requestId}","decidedAt":"2026-11-03T09:00:00.000Z","nextAttempt":2}`;
@@ -516,7 +507,7 @@ const unavailable = refusedAs(503, "MaintenanceUnavailable");
 const tomorrow = DateTime.add(now, { days: 1 });
 
 it.effect(
-  "retries one stuck account write for an admitted request, and a later resend returns that first decision",
+  "retries one stuck account write for an admitted request, a later resend returns that first decision, and one with another action is refused",
   () => {
     const { sends, tracer } = traced();
 
@@ -529,14 +520,26 @@ it.effect(
       const first = yield* maintenance.ResolveAccountResolution(...sent(retry(sam, r1)));
       yield* settled;
       const afterRetry = yield* accountWrite(sam);
-      const resentAsAbandon = yield* maintenance.ResolveAccountResolution(...sent(abandon(sam, r1)));
+      const resent = yield* maintenance.ResolveAccountResolution(...sent(retry(sam, r1)));
+      const resentAsAbandon = yield* Effect.flip(maintenance.ResolveAccountResolution(...sent(abandon(sam, r1))));
 
-      expect({ first, afterRetry, resentAsAbandon, writes, sends: sends() }).toStrictEqual({
-        first: { reply: retried(r1), stream: "ClientOnboarding/u-sam", version: 5 },
+      expect({ first, afterRetry, resent, resentAsAbandon, writes, sends: sends() }).toStrictEqual({
+        first: {
+          reply: retried(r1),
+          stream: "ClientOnboarding/u-sam",
+          version: 5,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+        },
         afterRetry: "Completed",
-        resentAsAbandon: { reply: retried(r1), stream: "ClientOnboarding/u-sam", version: 5 },
+        resent: {
+          reply: retried(r1),
+          stream: "ClientOnboarding/u-sam",
+          version: 5,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+        },
+        resentAsAbandon: Domain.CommandIdReused.make({ commandId: maintenanceCommandIdOf(r1) }),
         writes: ["u-sam", "u-sam"],
-        sends: 2,
+        sends: 3,
       });
     }).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.scoped);
   },
@@ -554,7 +557,12 @@ it.effect("abandons one stuck account write for an admitted request, and writes 
     const afterAbandon = yield* accountWrite(sam);
 
     expect({ decided, afterAbandon, writes }).toStrictEqual({
-      decided: { reply: abandoned(r2), stream: "ClientOnboarding/u-sam", version: 5 },
+      decided: {
+        reply: abandoned(r2),
+        stream: "ClientOnboarding/u-sam",
+        version: 5,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+      },
       afterAbandon: AccountWriteOutcome.cases.Abandoned.make({
         attempt: firstAttempt,
         reason: "missing-user",
@@ -651,7 +659,7 @@ const capabilityFrom = (env: Record.ReadonlyRecord<string, string>, phase = "run
       ConfigProvider.ConfigProvider,
       ConfigProvider.orElse(
         ConfigProvider.fromUnknown({ ALCHEMY_PHASE: phase }),
-        reifyBoundConfigProvider(ConfigProvider.fromUnknown(env), env),
+        runtimeConfigProvider(ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true })),
       ),
     ),
   );
@@ -686,7 +694,7 @@ it.effect(
       const fetch = yield* receiver(read.shortKey);
       const maintenanceLine = yield* rpcLine(wire(retry(alex, r1)));
       const maintenance = yield* post(fetch, maintenanceLine, bearer("short-key"));
-      const started = yield* client.StartOnboarding(alex, {}, as("session=alex"));
+      const started = yield* client.StartOnboarding({ userId: alex }, as("session=alex"));
 
       expect({
         valid: Option.map(read.valid, ({ key, credentialId, expiresAt }) => ({
@@ -714,14 +722,13 @@ it.effect("refuses any command id but the request's own maintenance id before Do
     yield* requireResolution(sam, "session=sam");
     const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
     const maintenance = yield* maintenanceClient(fetch, keyA);
-    const { target, input } = retry(sam, r1);
+    const { input } = retry(sam, r1);
 
-    const refusedWith = (commandId: string) =>
-      Effect.flip(maintenance.ResolveAccountResolution(target, input, { commandId }));
+    const refusedWith = (commandId: string) => Effect.flip(maintenance.ResolveAccountResolution(input, { commandId }));
 
     const refused = yield* Effect.all(
       {
-        omitted: Effect.flip(maintenance.ResolveAccountResolution(target, input)),
+        omitted: Effect.flip(maintenance.ResolveAccountResolution(input)),
         unsuffixedOrClientOwnedByMaintenanceV1: refusedWith(`maintenance:v1:${r1}`),
         anotherRequestsId: refusedWith(maintenanceCommandIdOf(r2)),
         ownersSubmit: refusedWith(samSubmitId),
@@ -738,7 +745,12 @@ it.effect("refuses any command id but the request's own maintenance id before Do
     expect({ refused, sendsAfterRefusals, exact }).toStrictEqual({
       refused: Record.map(refused, () => MaintenanceCommandIdRefused.make({})),
       sendsAfterRefusals: 0,
-      exact: { reply: retried(r1), stream: "ClientOnboarding/u-sam", version: 5 },
+      exact: {
+        reply: retried(r1),
+        stream: "ClientOnboarding/u-sam",
+        version: 5,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+      },
     });
     expect(Array.every(Record.values(refused), Schema.is(MaintenanceCommandIdRefused))).toBe(true);
   }).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.scoped);
@@ -748,6 +760,7 @@ const deletedReply = (outcome: "deleted" | "already-deleted", version: number, t
   reply: { outcome, requestedAt: now },
   stream: `ClientOnboarding/${target}`,
   version,
+  commits: [{ stream: `ClientOnboarding/${target}`, version }],
 });
 
 it.effect(
@@ -755,7 +768,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { client, settled, erasures, authDeletes, receiver, services } = yield* world();
-      yield* client.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
+      yield* client.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
       const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
       const owner = yield* deletionClient(writersOff, keyA);
 
@@ -789,7 +802,7 @@ it.effect(
 
       const deleted = yield* owner.DeleteClientAccount(...sent(deletion(alex, r3)));
       yield* settled;
-      const started = yield* client.StartOnboarding(alex, {}, as("session=alex"));
+      const started = yield* client.StartOnboarding({ userId: alex }, as("session=alex"));
 
       expect({ deleted, erasures, authDeletes, started: started.reply }).toStrictEqual({
         deleted: deletedReply("deleted", 1, "u-alex"),
@@ -803,7 +816,7 @@ it.effect(
 it.effect("refuses a deletion without the current capability or under another command id, and deletes nothing", () =>
   Effect.gen(function* () {
     const { client, settled, erasures, authDeletes, receiver, services } = yield* world();
-    yield* client.StartOnboarding(sam, {}, as("session=sam"));
+    yield* client.StartOnboarding({ userId: sam }, as("session=sam"));
     const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
     const expired = yield* receiver(capability(keyA, "owner-1", now));
     const unconfigured = yield* receiver(Option.none());
@@ -860,7 +873,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { client, receiver, described } = yield* world();
-      yield* client.SaveProfile(sam, { profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
+      yield* client.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
       const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
       const expired = yield* receiver(capability(keyA, "owner-1", now), "retry");
       const admitted = { ...json, ...bearer(keyA) };
@@ -1166,11 +1179,11 @@ it.effect("replays an accepted decision to a rotated capability, and to no expir
     const disabled = yield* receiver(capability(keyB, "owner-2", DateTime.add(now, { hours: 2 })), "retry");
     const firstClient = yield* maintenanceClient(before, keyA);
     const rotatedClient = yield* maintenanceClient(rotated, keyB);
-    const resend = yield* rpcLine(wire(abandon(sam, r1)));
+    const resend = yield* rpcLine(wire(retry(sam, r1)));
 
     const first = yield* firstClient.ResolveAccountResolution(...sent(retry(sam, r1)));
     yield* settled;
-    const replayed = yield* rotatedClient.ResolveAccountResolution(...sent(abandon(sam, r1)));
+    const replayed = yield* rotatedClient.ResolveAccountResolution(...sent(retry(sam, r1)));
     const revoked = yield* post(rotated, resend, bearer(keyA));
 
     const whileDisabled = yield* post(disabled, resend, bearer(keyB)).pipe(
@@ -1191,8 +1204,18 @@ it.effect("replays an accepted decision to a rotated capability, and to no expir
         String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line),
       ),
     }).toStrictEqual({
-      first: { reply: retried(r1), stream: "ClientOnboarding/u-sam", version: 5 },
-      replayed: { reply: retried(r1), stream: "ClientOnboarding/u-sam", version: 5 },
+      first: {
+        reply: retried(r1),
+        stream: "ClientOnboarding/u-sam",
+        version: 5,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+      },
+      replayed: {
+        reply: retried(r1),
+        stream: "ClientOnboarding/u-sam",
+        version: 5,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
+      },
       revoked: unauthorized,
       whileDisabled: writersDisabled,
       afterExpiry: unauthorized,
@@ -1658,11 +1681,11 @@ it.effect(
       const maintenanceSpans = spans.splice(0);
       yield* settled;
       spans.splice(0);
-      const ordinary = yield* client.StartOnboarding(sam, {}, as("session=sam"));
+      const ordinary = yield* client.StartOnboarding({ userId: sam }, as("session=sam"));
       const ordinarySpans = spans.splice(0);
 
       const ordinaryInEvent = yield* client
-        .StartOnboarding(sam, {}, as("session=sam"))
+        .StartOnboarding({ userId: sam }, as("session=sam"))
         .pipe(Effect.provideService(Tracer.Tracer, onboardingEvent));
 
       const ordinaryInEventSpans = spans.splice(0);

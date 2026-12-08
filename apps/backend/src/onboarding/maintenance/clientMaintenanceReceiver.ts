@@ -74,7 +74,7 @@ const ownCommandId = MaintenanceCommandId.of((effect, { payload }) =>
 );
 
 const decodeDeletionRequest = Schema.decodeUnknownOption(
-  Schema.Struct({ target: UserId, input: Schema.Struct({ requestId: MaintenanceRequestId }) }),
+  Schema.Struct({ input: Schema.Struct({ userId: UserId, requestId: MaintenanceRequestId }) }),
 );
 
 const ownerDeletion = MaintenanceDeletionGate.of((effect, { payload }) =>
@@ -82,7 +82,7 @@ const ownerDeletion = MaintenanceDeletionGate.of((effect, { payload }) =>
     Effect.annotateLogs(
       Option.match(decodeDeletionRequest(payload), {
         onNone: () => ({}),
-        onSome: ({ target, input }) => ({ userId: target, requestId: input.requestId }),
+        onSome: ({ input }) => ({ userId: input.userId, requestId: input.requestId }),
       }),
     ),
     Effect.andThen(Effect.provideService(effect, MaintenanceDeletionAuthority, "maintenance")),
