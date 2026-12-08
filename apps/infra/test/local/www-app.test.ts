@@ -1,5 +1,6 @@
 import * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -9,6 +10,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -328,11 +330,15 @@ test(
     const savedId = yield* makeClientCommandId(userId);
     const saved = yield* timed("SaveProfile", 3, onboarding.saveProfile({ userId, profile, commandId: savedId }));
 
-    const resent = yield* onboarding.saveProfile({
-      userId,
-      profile: { displayName: "Grace", countryCode: "GB" },
-      commandId: savedId,
-    });
+    const resent = yield* onboarding.saveProfile({ userId, profile, commandId: savedId });
+
+    // Another profile under the same id is refused by beta.88's fingerprint, which the Service treats as a bug in the
+    // app, so it dies, and nothing is recorded: the frames below show no Grace.
+    const reused = yield* onboarding
+      .saveProfile({ userId, profile: { displayName: "Grace", countryCode: "GB" }, commandId: savedId })
+      .pipe(Effect.sandbox, Effect.flip);
+
+    const reusedDefect = Cause.squash(reused);
 
     const acceptedId = yield* makeClientCommandId(userId);
     const accepted = yield* timed("AcceptTerms", 4, onboarding.acceptTerms({ userId, commandId: acceptedId }));
@@ -349,6 +355,11 @@ test(
     expect({
       replies: Array.map([started, saved, accepted, submitted], summary),
       resent,
+      reused: {
+        dies: Cause.hasDies(reused),
+        tag: Predicate.hasProperty(reusedDefect, "_tag") ? reusedDefect._tag : null,
+        commandId: Predicate.hasProperty(reusedDefect, "commandId") ? reusedDefect.commandId : null,
+      },
       seen,
     }).toStrictEqual({
       replies: [
@@ -358,6 +369,7 @@ test(
         ["finishing", ["submit"]],
       ],
       resent: saved,
+      reused: { dies: true, tag: "CommandIdReused", commandId: savedId },
       seen: [
         ["not-started", ["profile"]],
         ["in-progress", ["profile"]],

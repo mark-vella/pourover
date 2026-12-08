@@ -58,14 +58,14 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [accountWrite](#accountwrite) | 44 tests | not run | not applicable | 1 test | 1 test, part | not run |
 | [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 5 tests, part | not applicable | not run |
 | [accountResolution](#accountresolution) | 26 tests | not applicable | not applicable | 2 tests | 1 test | not run |
-| [ownerResolution](#ownerresolution) | 22 tests | not applicable | not applicable | 3 tests | not applicable | not run |
-| [reminders](#reminders) | 21 tests | not applicable | not applicable | not run | not applicable | not run |
+| [ownerResolution](#ownerresolution) | 23 tests | not applicable | not applicable | 3 tests | not applicable | not run |
+| [reminders](#reminders) | 22 tests | not applicable | not applicable | not run | not applicable | not run |
 | [churn](#churn) | 9 tests | not applicable | not applicable | 1 test, part | not run | not run |
 | [stopReminders](#stopreminders) | 29 tests | not applicable | not applicable | 2 tests, part | not run | not run |
 | [workflowExpiry](#workflowexpiry) | 20 tests | not applicable | not applicable | 1 test | not run | not run |
-| [caseRetention](#caseretention) | 32 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
+| [caseRetention](#caseretention) | 33 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
 | [erasureLedger](#erasureledger) | 7 tests | not applicable | not applicable | 1 test | not applicable | not run |
-| [restoreReapply](#restorereapply) | 31 tests | not applicable | not applicable | 4 tests | not applicable | not run |
+| [restoreReapply](#restorereapply) | 32 tests | not applicable | not applicable | 4 tests | not applicable | not run |
 | [accountDeletionByClient](#accountdeletionbyclient) | 42 tests | 3 tests | not applicable | 2 tests | 4 tests | not run |
 | [accountDeletionByOwner](#accountdeletionbyowner) | 19 tests | 2 tests | not applicable | 1 test | not applicable | not run |
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
@@ -114,7 +114,7 @@ Only the signed-in client reads or changes their own workflow; another client, a
   - `packages/onboarding/test/ClientOnboarding.story.test.ts`: refuses a superadmin on their own user id and records nothing
   - `packages/onboarding/test/ClientOnboarding.model.test.ts`: keeps seven laws over generated command sequences (beside the proof: generated command sequences on Domain.InMemory check, after every step, that a step by another client is refused and records nothing (law 5); dropping ownWorkflow from StopReminders broke it)
   - `packages/onboarding/test/ClientOnboardingApi.test.ts`: a client reaches only its own commands and reads, and every one of them runs Session
-  - `packages/onboarding/test/descriptions.test.ts`: has a description on each error, but Domain's own ConsistencyTimeout (beside the proof: fails when an error one of the three onboarding Apis can answer, Session's Unauthorized included, has no description; removing Unauthorized's broke it)
+  - `packages/onboarding/test/descriptions.test.ts`: has a description on each error, but Domain's own ConsistencyTimeout and CommandIdReused (beside the proof: fails when an error one of the three onboarding Apis can answer, Session's Unauthorized included, has no description; removing Unauthorized's broke it)
   - `packages/onboarding/test/ClientProgress.test.ts`: lets only the client the key names read it, and no one without a session
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: starts the owner's workflow once through the Session middleware and refuses everyone else
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: answers every call without a session with Unauthorized
@@ -325,9 +325,9 @@ After Submit the auth Worker marks the account onboarded, at least once, and the
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a finishing frame without an account write, or with a pending one, keeps the waiting screen
   - `apps/backend/test/auth/Session.test.ts`: MarkOnboarded sets the status, and a second call succeeds and keeps it
   - `apps/backend/test/auth/Session.test.ts`: writes when the caller presents the account write key
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: fast: the kick, the 10 s backstop and the scheduler's 30 s retry complete one Submit
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: slow: the kick's write outlives the 10 s backstop, which finds the lease busy and runs again when the 60 s lease expires, without a resubmit
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: overlap: the busy backstop moves its drain to the lease's expiry, and after two slow failures the recheck's kick writes the account
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: fast: the drain's callback retries a failed write 2 s, then 4 s, after each failure, and one Submit completes
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: slow: a write that outlives its callback's 2 s recovery wake runs once, and is retried 2 s after it fails, without a resubmit
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit
   - `apps/backend/test/support/in-process-cloudflare-fakes.test.ts`: implement every native state and storage member Alchemy's workerd wrappers call (beside the proof: fails when Alchemy's workerd wrappers start calling a native state or storage member the in-process host's fake lacks)
   - `apps/backend/test/support/in-process-cloudflare-fakes.test.ts`: give the Worker every member Alchemy's declare paths and Domain's backfill read (beside the proof: fails when Alchemy's Durable Object or Workflow declare path, or Domain's backfill, reads a Worker member the in-process host's fake Worker lacks)
   - `apps/backend/test/support/in-process-cloudflare-fakes.test.ts`: build each object with the bridge options Cloudflare's own bridge passes (beside the proof: fails when Cloudflare's own bridge passes its objects other options than the in-process host does)
@@ -367,12 +367,12 @@ After Submit the auth Worker marks the account onboarded, at least once, and the
 A delivery that is slow, fails, hangs or loses its answer is delivered again by the patched Domain queue, without another command
 
 - **check**, scheduled for part: a backstop that finds the lease busy moving its drain to the lease's expiry, a scheduled command's backstop staged in its alarm pass with no attempts, a busy kick after that commit scheduling nothing, a holder that outlives its lease leaving its successor's row and lease, a drain whose lease another drain took, as it listed or acknowledged a row, starting and acknowledging no further row, a foreign numeric or structured lease waited out, a corrupt one stopping the queue with its wake, a refused reschedule keeping its retry, a failed release keeping the lease until it expires, and a backstop whose row and lease release both fail logging both in one Cause, on the in-process host, which runs the patched Domain queue over Alchemy's alarm scheduler on a virtual clock; Domain.InMemory has no lease or alarm, and every other fault below runs only on local workerd; the patch guard tools/vendored-repos/test/queue-wake-patch.test.ts reads the vendored source, not the behaviour
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: overlap: the busy backstop moves its drain to the lease's expiry, and after two slow failures the recheck's kick writes the account
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: takeover: a holder that outlives its lease cannot acknowledge or release its successor's work, on success or failure
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: takeover: a write that outlives its 60 s lease is not started again while it runs, and acknowledges its own row or releases its own lease, on success or failure
   - `apps/backend/test/support/InProcessCloudflare.test.ts`: stale owner: a drain whose lease was taken acknowledges no further row, before its first row or after an acknowledgement
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its retry, and a failed release keeps the lease until it expires
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: cleanup Cause: a backstop drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires
-  - `apps/backend/test/support/InProcessCloudflare.test.ts`: a reminder's commit in its alarm pass, while another drain holds the outbox lease: the kick schedules nothing, and the backstop, due 10 s later with no attempts, finds the lease busy and mails the reminder once at its first retry, past the lease's expiry
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its next retry, and a failed release keeps the lease until it expires
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: cleanup Cause: a retried drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires
+  - `apps/backend/test/support/InProcessCloudflare.test.ts`: a reminder's commit in its alarm pass, while another drain holds the outbox lease: its drain starts with no attempts, finds the lease busy and mails the reminder once at the lease's expiry
 - **postgres**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **grants**, not applicable: The queue lives in Durable Object storage; what a redelivered account write does in Postgres is accountWrite's.
 - **local**, scheduled for part: a delivery that hangs until workerd resets its policy, rows a crashed policy committed, and a delivery whose answer was lost, each delivered again, and a busy kick after its alarm pass ended keeping its rows, backstop and wake; no local-runtime case delivers a row that waited out a busy lease
@@ -434,7 +434,8 @@ The owner inspects, retries or abandons one stuck account write with pnpm client
 - **check**, scheduled:
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: retries as the next attempt, replies the decision, and the account write completes the workflow
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: abandons the attempt, replies the decision, and writes no account
-  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: answers a resend with another action or attempt with the first decision, and records nothing
+  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: answers a resend of the same request with the first decision, and records nothing
+  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: refuses a resend under the request id with another action or attempt, recording nothing
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: refuses a sender without record authority, records nothing, and reserves no request id
   - `packages/onboarding/test/ClientMaintenanceApi.test.ts`: the owner reaches only the account resolution, never a scheduled case timer
   - `packages/onboarding/test/ClientMaintenanceApi.test.ts`: every maintenance request checks its command id before any other middleware runs
@@ -442,7 +443,7 @@ The owner inspects, retries or abandons one stuck account write with pnpm client
   - `packages/onboarding/test/MaintenanceRequestId.test.ts`: accepts only a lowercase UUID v4 as a request id
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows an open case's outcome with its clock, and nothing of its profile
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows a pending write without a case as it was, with no clock
-  - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: retries one stuck account write for an admitted request, and a later resend returns that first decision
+  - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: retries one stuck account write for an admitted request, a later resend returns that first decision, and one with another action is refused
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: abandons one stuck account write for an admitted request, and writes the account no more
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: refuses a request without the current capability before Domain looks up a receipt, so its id later records once
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: inspects one target's account write for an admitted request, and reads nothing for a refused one
@@ -491,6 +492,7 @@ An incomplete workflow is reminded 12 hours, one week and one month after its la
   - `apps/backend/test/onboarding/ReminderMail.test.ts`: reports every failure that may pass on a later try as unavailable, so the policy redelivers it
   - `apps/backend/test/onboarding/ReminderMail.test.ts`: gives up on an attempt that has not finished after 8 seconds, as unavailable
   - `apps/backend/test/onboarding/ReminderRecorder.test.ts`: records each reminder under its recipient and record time, in send order, and sends nothing
+  - `apps/backend/test/onboarding/recording/ReminderOffsets.test.ts`: the recording entry reads REMINDER_OFFSETS as its binding wrote it (beside the proof: the test stacks' short reminder offsets, which the local and deployed reminder cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed)
   - `apps/backend/test/onboarding/ReminderRecorder.test.ts`: reports a failed KV write as unavailable mail, so the policy redelivers the reminder
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: mails each due reminder once to the owner's address, and none after the owner stops reminders
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: fails a reminder the mail service cannot take yet, so the platform redelivers it, without a send
@@ -607,6 +609,7 @@ An unresolved account case is reviewed at 7 days, warned at 28 and expired at 30
 
 - **check**, scheduled:
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: reviews at 7 days, warns at 28 and expires at 30 from the first permanent failure
+  - `apps/backend/test/onboarding/recording/CaseTimings.test.ts`: the recording entry reads ACCOUNT_CASE_TIMINGS as its binding wrote it (beside the proof: the test stacks' short case timings, which the local and deployed retention cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed)
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: keeps every timer at its first time across a retry and a second failure
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: reviews a case once when a retry fails again after its review
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: records nothing for a timer that names another case's opening seq
@@ -672,6 +675,7 @@ Every erase is first recorded in the client's EU erasure ledger, with no profile
 After a restore of a client's aggregate, pnpm client-maintenance reapply erases restored personal data again and moves the workflow past every seq its readers saw
 
 - **check**, scheduled:
+  - `apps/backend/test/onboarding/onboardingPlatform.test.ts`: keeps a command's receipt past 30 days and a policy's delivery marks past 7, so a resend gets its first receipt (beside the proof: the Onboarding entries' platform keeps a receipt past 30 days and a policy's delivery marks past 7, so reapply's seenThrough still reads every seq a policy saw; beta.88's default pruning would drop them)
   - `packages/onboarding/test/DeleteRestoredAccount.story.test.ts`: deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user
   - `packages/onboarding/test/DeleteRestoredAccount.story.test.ts`: records nothing for a workflow that is already deleted
   - `packages/onboarding/test/ExpireRestoredCase.story.test.ts`: expires a workflow restored to before the case opened, so CaseErasure erases it and starts it over

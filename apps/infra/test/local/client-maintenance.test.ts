@@ -343,7 +343,14 @@ test(
     const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: waitFor(abandoned) });
     const samInspected = yield* inspect(ingress, "u-maint-sam", authorized);
     const adaInspected = yield* inspect(ingress, "u-maint-ada", authorized);
-    const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)));
+    const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("retry", "u-maint-sam", retryId)));
+
+    // Another decision under the same request id is refused and recorded nowhere (beta.88's command fingerprint).
+    const reused = yield* maintenance
+      .ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)))
+      .pipe(Effect.flip);
+
+    const samAfterReuse = yield* inspect(ingress, "u-maint-sam", authorized);
     const writes = yield* writesOf(gateway);
     const decisionOf = ({ reply, stream, version }: typeof retried) => ({ decision: reply.decision, stream, version });
     const answers = [samBefore, nobody, samInspected, adaInspected];
@@ -360,6 +367,8 @@ test(
       retried: decisionOf(retried),
       abandoned: decisionOf(abandoned),
       replayed: decisionOf(replayed),
+      reused,
+      samAfterReuse,
       samInspected,
       adaInspected: { status: adaInspected.status, tag: String.split(adaInspected.text, '"')[3] },
       sam: [outcomeOf(samAfter), profileOf(samAfter)],
@@ -391,6 +400,8 @@ test(
         version: 5,
       },
       replayed: decisionOf(retried),
+      reused: Domain.CommandIdReused.make({ commandId: maintenanceCommandIdOf(retryId) }),
+      samAfterReuse: { status: 200, text: samInspectedText },
       samInspected: { status: 200, text: samInspectedText },
       adaInspected: { status: 200, tag: "Abandoned" },
       sam: ["ResolutionRequired 2", canaries.profile],
@@ -894,6 +905,7 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     response: {
       status: response.status,
       defect: defectLine.defect.name,
+      message: defectLine.defect.message,
       canaries: canaryNames(defectLine.defect.message),
     },
     afterFault,
@@ -946,9 +958,11 @@ test(
         String.startsWith("r1t1.do-defect: error@")(hit),
       ),
     }).toStrictEqual({
+      // beta.88 answers a defect as Domain's own internal error, and logs the cause instead
+      // (`redactCause`, @alchemy.run/domain/src/internal.ts:31-54).
       response: [
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
-        { status: 200, defect: "Error", canaries: ["profile", "error"] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
+        { status: 200, defect: "Error", message: "Internal server error", canaries: [] },
       ],
       spanHits: [],
       logHits: [[], []],
@@ -956,12 +970,14 @@ test(
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
         [
           "Info Client maintenance admitted",
           "Info r1t1 DO fault armed",
+          "Error Domain: a request failed with an undeclared error",
           "Info Client maintenance admitted",
           "Info Client maintenance admitted",
         ],
@@ -972,8 +988,20 @@ test(
         ["Abandoned", naturalId, `ClientOnboarding/${naturalTarget}`, 5],
       ],
       defects: [
-        [{ target: ownerTarget, inDurableObject: true, objectName: ownerTarget }],
-        [{ target: naturalTarget, inDurableObject: true, objectName: naturalTarget }],
+        [
+          {
+            target: ownerTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${ownerTarget}`,
+          },
+        ],
+        [
+          {
+            target: naturalTarget,
+            inDurableObject: true,
+            objectName: `Onboarding.ClientOnboardingAggregate/${naturalTarget}`,
+          },
+        ],
       ],
       defectSpans: [[["failure", 1]], [["failure", 1]]],
       defectOutsideAdmissionEvents: [true, true],

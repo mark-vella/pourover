@@ -170,7 +170,7 @@ export const watching = Effect.fnUntraced(function* (url: string, id: string) {
 export const increment = Effect.fnUntraced(function* (url: string, id: string, by: number, commandId: string) {
   const { commands } = yield* clients(url);
 
-  return yield* commands.Increment(CounterId.make(id), { by }, { commandId }).pipe(
+  return yield* commands.Increment({ counterId: CounterId.make(id), by }, { commandId }).pipe(
     Effect.retry(untilServed),
     Effect.map(({ reply, stream, version, commits }) => ({
       reply,
@@ -196,7 +196,7 @@ export const classesOf = (observations: ReadonlyArray<NativeObservation>, phase:
 export const touchingEcho = Effect.fnUntraced(function* (url: string, id: string) {
   const http = yield* Layer.build(Domain.protocolHttp(`${url}/echoes`));
   const echoes = yield* Effect.provideContext(EchoApi.client, http);
-  const touched = yield* echoes.Touch(CounterId.make(id)).pipe(Effect.retry(untilServed));
+  const touched = yield* echoes.Touch({ counterId: CounterId.make(id) }).pipe(Effect.retry(untilServed));
 
   return touched.reply.total;
 });

@@ -25,8 +25,10 @@ class StorageUnreadable extends Schema.TaggedError<StorageUnreadable, { readonly
   { file: Schema.String, cause: Schema.Defect() },
 ) {}
 
-// The same row read as `classesHolding.ts`: Domain's values are V8-serialized in each object's SQLite rows, where an
-// ASCII string stays readable as one byte per character, and a busy timeout waits out workerd's WAL lock.
+// Domain's values are V8-serialized in each object's SQLite rows, where an ASCII string stays readable as one byte per
+// character. Reading the rows, not the file, skips the free pages SQLite keeps after a delete. workerd writes in WAL mode
+// while the test reads, and a read that meets an exclusive lock, as while workerd's last connection to the file closes
+// (sqlite.org/wal.html, section 9), fails at once with "database is locked" unless a busy timeout lets it wait.
 const rowsHold = (file: string, text: string) =>
   Effect.acquireUseRelease(
     Effect.try({
@@ -53,8 +55,10 @@ const rowsHold = (file: string, text: string) =>
 
 /**
  * The objects of a local Worker whose stored rows hold `text`, by route, sorted. Since beta.88 every object of a model
- * lives in one class (`Erasures.Domain`), so the class alone no longer says which object holds the text: the fixture
- * names each object it can by its file, and a holder it cannot name is reported by its path.
+ * lives in one class (`<Model>.Domain`), so the class alone no longer says which object holds the text: the fixture
+ * names each object it can by its file, and a holder it cannot name is reported by its path. Local workerd keeps each
+ * object of a class in its own SQLite file under `.alchemy/local/<worker>-<class>/` (measured), and each deploy names
+ * the Worker anew while an earlier deploy's files stay, so only this deploy's Worker is read.
  */
 export const objectsHolding = Effect.fnUntraced(function* (
   worker: string,

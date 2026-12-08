@@ -141,15 +141,17 @@ const WorkerProps = Schema.Struct({
   access: Schema.optional(Schema.Unknown),
 });
 
-// A Worker's binding contract (`@alchemy.run/cloudflare/src/Workers/Worker.ts:1458-1516`). `cache`, `observability`
-// and `crons` are settings, and `hyperdrives` and `devRemote` are read only by `alchemy dev`. `containers` must be
-// empty, so a container fails the test until its holdings are read.
+// A Worker's binding contract (`@alchemy.run/cloudflare/src/Workers/Worker.ts:1498-1558`). `cache`, `observability`
+// and `crons` are settings, `retiringClasses` names Durable Object classes whose objects move to another class
+// (`Workers/DurableObjectRetirement.ts:7-35`), and `hyperdrives` and `devRemote` are read only by `alchemy dev`.
+// `containers` must be empty, so a container fails the test until its holdings are read.
 const BoundData = Schema.Struct({
   env: Schema.optional(Env),
   bindings: Schema.Unknown.pipe(Schema.Array, Schema.optional),
   cache: Schema.optional(Schema.Unknown),
   observability: Schema.optional(Schema.Unknown),
   crons: Schema.optional(Schema.Unknown),
+  retiringClasses: Schema.optional(Schema.Unknown),
   hyperdrives: Schema.optional(Schema.Unknown),
   devRemote: Schema.optional(Schema.Unknown),
   containers: Schema.optional(Schema.Tuple([])),

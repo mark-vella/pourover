@@ -38,7 +38,7 @@ import { ClientMaintenanceKey, composeClientMaintenance } from "../../src/compos
 import { destroyUnlessKept } from "../Scenario.ts";
 import DeletionAuthWorker from "./account-deletion/auth.ts";
 import DeletionOnboardingWorker from "./account-deletion/worker.ts";
-import { classesHolding } from "./classesHolding.ts";
+import { objectsHolding } from "./objectsHolding.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers());
 
@@ -203,13 +203,32 @@ const untilAuthDeletions = (gateway: string, userId: string, deletions: number) 
 const viewAt = Effect.fnUntraced(function* (gateway: string, userId: string, version: number) {
   const client = yield* clientAs(gateway, userId);
 
-  return yield* client.ClientProgress.get(UserId.make(userId), {
-    atLeast: { stream: `ClientOnboarding/${userId}`, version },
-  }).pipe(Effect.retry({ while: Predicate.isTagged("ConsistencyTimeout"), times: 5 }));
+  const stream = `ClientOnboarding/${userId}`;
+
+  // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
+  // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("250 millis"),
+      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+    }),
+    Effect.timeout("60 seconds"),
+  );
+
+  return state;
 });
 
-const untilNoClassHolds = (worker: string, text: string) =>
-  classesHolding(worker, text).pipe(
+const Named = Schema.Array(Schema.Struct({ route: Schema.String, file: Schema.String }));
+
+/** The objects of the Onboarding Worker whose stored rows hold `text`, named by route among those that could hold `userId`. */
+const heldBy = Effect.fnUntraced(function* (onboarding: string, worker: string, userId: string, text: string) {
+  const named = yield* getJson(`${onboarding}/objects/${userId}`, Named);
+
+  return yield* objectsHolding(worker, text, named);
+});
+
+const untilNoObjectHolds = (onboarding: string, worker: string, userId: string, text: string) =>
+  heldBy(onboarding, worker, userId, text).pipe(
     Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (held) => held.length === 0 }),
     Effect.timeout("30 seconds"),
   );
@@ -256,20 +275,20 @@ test(
       .pipe(untilReachable);
     yield* client.AcceptTerms({ userId: target });
     yield* untilScheduled(gateway, onboarding, userId, "churn:2");
-    const beforeDeletion = yield* classesHolding(onboardingWorker, "Delphine");
+    const beforeDeletion = yield* heldBy(onboarding, onboardingWorker, userId, "Delphine");
     const deletion = yield* client.DeleteAccount({ userId: target });
     const firstAuthDeletions = yield* untilAuthDeletions(gateway, userId, 1);
-    const afterDeletion = yield* untilNoClassHolds(onboardingWorker, "Delphine");
+    const afterDeletion = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Delphine");
     const deleted = yield* observeAggregate(gateway, onboarding, userId);
     const ledgered = yield* ledgerOf(onboarding, userId);
     const restored = yield* restoreTo(gateway, onboarding, userId, "before-delete");
-    const afterRestore = yield* classesHolding(onboardingWorker, "Delphine");
+    const afterRestore = yield* heldBy(onboarding, onboardingWorker, userId, "Delphine");
     const answer = yield* reapply(ingress, maintenanceKey, userId);
     const authDeletions = yield* untilAuthDeletions(gateway, userId, 3);
-    const afterReapply = yield* untilNoClassHolds(onboardingWorker, "Delphine");
+    const afterReapply = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Delphine");
     const ledger = yield* untilLedgered(onboarding, userId, 2);
     const redeleted = yield* observeAggregate(gateway, onboarding, userId);
-    const holdingUserId = yield* classesHolding(onboardingWorker, userId);
+    const holdingUserId = yield* heldBy(onboarding, onboardingWorker, userId, userId);
 
     expect({
       beforeDeletion: holdsAggregate(beforeDeletion),
@@ -330,12 +349,12 @@ test(
     // 4, after StopReminders, ProfileSaved and Churned; the View reads NotStarted from version 1 on, so it is read at 4.
     const ledgered = yield* untilLedgered(onboarding, userId, 1);
     const expired = yield* viewAt(gateway, userId, 4);
-    const afterExpiry = yield* untilNoClassHolds(onboardingWorker, "Cyrus");
+    const afterExpiry = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Cyrus");
     const restored = yield* restoreTo(gateway, onboarding, userId, "before-expiry");
-    const afterRestore = yield* classesHolding(onboardingWorker, "Cyrus");
+    const afterRestore = yield* heldBy(onboarding, onboardingWorker, userId, "Cyrus");
     const answer = yield* reapply(ingress, maintenanceKey, userId);
     const ledger = yield* untilLedgered(onboarding, userId, 2);
-    const afterReapply = yield* untilNoClassHolds(onboardingWorker, "Cyrus");
+    const afterReapply = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Cyrus");
     const reExpired = yield* observeAggregate(gateway, onboarding, userId);
     const progress = yield* viewAt(gateway, userId, 5);
 
@@ -388,11 +407,11 @@ test(
     );
 
     const stranded = yield* observeAggregate(gateway, onboarding, userId);
-    const strandedHolds = yield* classesHolding(onboardingWorker, "Sana");
+    const strandedHolds = yield* heldBy(onboarding, onboardingWorker, userId, "Sana");
     const unledgered = yield* ledgerOf(onboarding, userId);
     const unrequested = yield* authDeletionsOf(gateway, userId);
     const answer = yield* reapply(ingress, maintenanceKey, userId);
-    const afterReapply = yield* classesHolding(onboardingWorker, "Sana");
+    const afterReapply = yield* heldBy(onboarding, onboardingWorker, userId, "Sana");
     const ledger = yield* ledgerOf(onboarding, userId);
     const authDeletions = yield* authDeletionsOf(gateway, userId);
     const finished = yield* observeAggregate(gateway, onboarding, userId);
@@ -435,32 +454,35 @@ test(
 test(
   "a signed-in client's rejected command and read for another id store that id nowhere, and the id's first accepted command lists it",
   Effect.gen(function* () {
-    const { gateway, onboardingWorker } = yield* stack;
+    const { gateway, onboarding, onboardingWorker } = yield* stack;
     const commanded = "u-del-commanded-sven";
     const read = "u-del-read-rhea";
     const intruder = yield* clientAs(gateway, "u-del-intruder");
 
     const refused = yield* intruder.StopReminders({ userId: UserId.make(commanded) }).pipe(untilReachable, Effect.flip);
     const unread = yield* intruder.ClientProgress.get(UserId.make(read)).pipe(Effect.flip);
-    const afterCommand = yield* classesHolding(onboardingWorker, commanded);
-    const afterRead = yield* classesHolding(onboardingWorker, read);
+    const afterCommand = yield* heldBy(onboarding, onboardingWorker, commanded, commanded);
+    const afterRead = yield* heldBy(onboarding, onboardingWorker, read, read);
     const owner = yield* clientAs(gateway, read);
 
     yield* owner.StopReminders({ userId: UserId.make(read) });
-    const afterAccepted = yield* classesHolding(onboardingWorker, read);
+    const afterAccepted = yield* heldBy(onboarding, onboardingWorker, read, read);
 
     expect({
       refused: refused._tag,
       unread: unread._tag,
       afterCommand,
       afterRead,
-      listed: Array.intersection(afterAccepted, ["Onboarding.ClientOnboardingAggregate", "Onboarding.DomainDirectory"]),
+      listed: Array.intersection(afterAccepted, [
+        "Onboarding.ClientOnboardingAggregate",
+        "Onboarding.DomainDirectory[ClientOnboarding]",
+      ]),
     }).toStrictEqual({
       refused: "OnboardingForbidden",
       unread: "OnboardingForbidden",
       afterCommand: [],
       afterRead: [],
-      listed: ["Onboarding.ClientOnboardingAggregate", "Onboarding.DomainDirectory"],
+      listed: ["Onboarding.ClientOnboardingAggregate", "Onboarding.DomainDirectory[ClientOnboarding]"],
     });
   }),
   { timeout: 120_000 },

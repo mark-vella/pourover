@@ -323,7 +323,7 @@ test(
 
       const idsNamed = Array.every(
         Array.filter(placed, ({ className }) => className !== "CaseErasureLedger"),
-        ({ key, idName }) => key === idName,
+        ({ className, key, idName }) => idName === `${className}/${key}`,
       );
 
       expect({ classes, placedClasses }).toStrictEqual({ classes: declaredClasses, placedClasses: hostedClasses });

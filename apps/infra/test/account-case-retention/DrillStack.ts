@@ -48,7 +48,10 @@ export const drill = Alchemy.Stack(
   }),
 );
 
-/** The classes the drill reports from inside their own objects (`worker.ts`), sorted. */
+/**
+ * The blocks the drill reports from inside their own objects (`worker.ts`), sorted: the ledger's class, and each block's
+ * label, `<Model>.<Block><Kind>`, which names its objects inside the model's one class (`Onboarding.Domain/…`).
+ */
 export const hostedClasses = [
   "CaseErasureLedger",
   "Onboarding.AccountCaseAlertsPolicy",
@@ -62,21 +65,9 @@ export const hostedClasses = [
 ];
 
 /**
- * Every Durable Object class the stack declares, sorted. Beside the hosted ones are the drill's own log, the View's run
- * class and the model's directory (`@alchemy.run/domain/src/DurableObjects.ts:2214`, `:2334-2340`, as patched), which
- * no hook observes. `test/node/retention-drill-classes.test.ts` compiles the stack against this list.
+ * Every Durable Object class the stack declares, sorted: the ledger, the drill's own log and the model's one class,
+ * which holds every object of the model, the View's runs and the directory included
+ * (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`). `test/node/retention-drill-classes.test.ts` compiles the stack
+ * against this list.
  */
-export const declaredClasses = [
-  "CaseErasureLedger",
-  "DrillLog",
-  "Onboarding.AccountCaseAlertsPolicy",
-  "Onboarding.AccountCaseRetentionPolicy",
-  "Onboarding.AccountWritePolicy",
-  "Onboarding.CaseErasurePolicy",
-  "Onboarding.ClientOnboardingAggregate",
-  "Onboarding.ClientProgressView",
-  "Onboarding.ClientProgressViewRun",
-  "Onboarding.DomainDirectory",
-  "Onboarding.ReminderDeliveryPolicy",
-  "Onboarding.RemindersPolicy",
-];
+export const declaredClasses = ["CaseErasureLedger", "DrillLog", "Onboarding.Domain"];

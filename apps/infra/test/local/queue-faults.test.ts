@@ -286,7 +286,9 @@ test(
     expect({
       lostThenReturned: [lost?.answer, returned?.answer],
       sameDelivery: lost?.seq === returned?.seq,
-      returnedByTheBackstop: (returned?.at ?? 0) - (lost?.at ?? Infinity) >= 9_000,
+      // beta.88 has no 10 s backstop: the aggregate's outbox row is redelivered by its callback's retry, 2 s after the
+      // failed claim (`recoveryDelay`, alchemy src/Workers/Workerd/AlarmCallback.ts).
+      returnedByTheRetry: (returned?.at ?? 0) - (lost?.at ?? Infinity) >= 2_000,
       outboxKeptTheRowUntilAnswered: [lost?.outbox.rows.length, returned?.outbox.rows.length],
       heldInTheFirstProcess:
         firstWrites === undefined
@@ -305,7 +307,7 @@ test(
     }).toStrictEqual({
       lostThenReturned: ["lost", "returned"],
       sameDelivery: true,
-      returnedByTheBackstop: true,
+      returnedByTheRetry: true,
       outboxKeptTheRowUntilAnswered: [1, 1],
       heldInTheFirstProcess: [[true, 1]],
       heldSawItsReceive: true,

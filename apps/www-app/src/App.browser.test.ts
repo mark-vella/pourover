@@ -188,7 +188,7 @@ describe("the progress watch", () => {
   it.live("runs only on the onboarding page: it ends when the client leaves and starts again on return", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding(sam);
+      yield* client.StartOnboarding({ userId: sam });
 
       const app = yield* openAt("/onboarding");
       const onOnboarding = yield* nextRun;
@@ -294,12 +294,12 @@ describe("the progress watch", () => {
   it.live("a watch that sees the account deleted elsewhere lands on the deleted notice", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding(sam);
+      yield* client.StartOnboarding({ userId: sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");
 
-      yield* client.DeleteAccount(sam, {});
+      yield* client.DeleteAccount({ userId: sam });
       yield* shows(app, "Your account has been deleted.");
 
       expect({
@@ -313,7 +313,7 @@ describe("the progress watch", () => {
   it.live("returning to onboarding commits no screen from before the client left: loading shows first", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding(sam);
+      yield* client.StartOnboarding({ userId: sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");

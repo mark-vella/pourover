@@ -340,6 +340,12 @@ const clientCommandId = Effect.fn("clientCommandId")(function* (context: Scenari
 
   const resent = yield* command(
     context,
+    "resend under the owner's command id with the same profile",
+    asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
+  );
+
+  const reused = yield* command(
+    context,
     "resend under the owner's command id with another profile",
     asOwner.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
   );
@@ -362,7 +368,7 @@ const clientCommandId = Effect.fn("clientCommandId")(function* (context: Scenari
     asOwner.client.ClientProgress.get(target, including(ownAt)),
   );
 
-  return { ownerId: owner.userId, own, resent, replayed, scheduled, after };
+  return { ownerId: owner.userId, ownersId, own, resent, reused, replayed, scheduled, after };
 }, Effect.scoped);
 
 const anonymous = Effect.fn("anonymous")(function* (context: ScenarioContext, onboardingUrl: string | undefined) {
@@ -983,7 +989,11 @@ test(
   "a client's own command id resends its first reply, and another client's replay or a scheduled id is refused",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { ownerId, own, resent, replayed, scheduled, after } = observed("clientCommandId", outcomes.clientCommandId);
+
+    const { ownerId, ownersId, own, resent, reused, replayed, scheduled, after } = observed(
+      "clientCommandId",
+      outcomes.clientCommandId,
+    );
 
     const firstReply = {
       ok: {
@@ -998,6 +1008,15 @@ test(
       "A resend under the owner's own command id did not return the first reply. The aggregate stores a receipt per " +
         "commandId (@alchemy.run/domain/src/DurableObjects.ts:941-944), and Session must let a ClientCommandId the " +
         "actor owns through (apps/backend/src/onboarding/Session.ts).",
+    );
+    const reusedRefusal = yield* refusedWith(Domain.CommandIdReused.make({ commandId: ownersId }));
+
+    assert.deepStrictEqual(
+      reused,
+      reusedRefusal,
+      "A resend under the owner's command id with another profile was not refused. Since beta.88 the aggregate keeps " +
+        "a fingerprint of a command sent under a named id and refuses another input under it " +
+        "(@alchemy.run/domain/src/Command.ts:89-96).",
     );
     const refused = yield* refusedWith(ClientCommandIdRefused.make({}));
 
