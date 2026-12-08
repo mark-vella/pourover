@@ -225,7 +225,7 @@ index e05728e6680a1ada3621bda924c480f3896c3e90..fd560dcad5aef37fd5c39e39ed3a594c
  //# sourceMappingURL=DurableObjects.d.ts.map
 \ No newline at end of file
 diff --git a/lib/DurableObjects.js b/lib/DurableObjects.js
-index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3c9b09ce5 100644
+index c34ced0c5d012a99a3b98f517c44bd1321f9989f..2ab517b6aaa1113f3ddceedf2076ee94f82f0d78 100644
 --- a/lib/DurableObjects.js
 +++ b/lib/DurableObjects.js
 @@ -12,6 +12,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -431,7 +431,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
  /**
   * The object of a consumer's class that scans one source instance for it: one
   * per instance and consumer generation, new with the deploy.
-@@ -662,16 +774,71 @@ const REGISTER_RETRY_MS = 2_000;
+@@ -662,16 +774,101 @@ const REGISTER_RETRY_MS = 2_000;
  const ID_KEY = "bf:id";
  /** The job that lists an instance in the directory, after its first commit. */
  const REGISTER_JOB = "bf-register";
@@ -448,7 +448,9 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
 + * dies, and the job is delivered again.
 + */
 +const takeBackCallback = Effect.fn(function* (net) {
-+    const callback = yield* makeCallback("domain:takeback", (ref) => net.unlist(ref));
++    const callback = yield* makeCallback("domain:takeback", (ref) => net.unlist(ref).pipe(
++    // Logged without the id: the alarm's own failure line names no take-back.
++    Effect.tapCause(() => Effect.logError("Directory take-back failed; the job is delivered again, and reapply repeats the walk").pipe(Effect.annotateLogs({ source: ref.source })))));
 +    // As `backfillRuntime` does: a listing may run where no RuntimeContext is provided.
 +    const context = yield* RuntimeContext;
 +    return (ref) => callback
@@ -481,31 +483,60 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
 + *
 + * Pourover patch: an erase can unlist the object while the directory call is
 + * in flight. The listing then stores nothing and has `takeBack` take back the
-+ * row it wrote. Only an erase marks an object, and only an aggregate instance,
-+ * a policy object or a view key, each of which passes its `takeBack`.
++ * row it wrote, and so does a listing that failed, as the directory may have
++ * stored its row before the failure. Only an erase marks an object, and only
++ * an aggregate instance, a policy object or a view key, each of which passes
++ * its `takeBack`.
   */
 -const ensureRegistered = Effect.fn(function* (net, ref) {
 +const ensureRegistered = Effect.fn(function* (net, ref, takeBack) {
      const state = yield* ObjectState;
      if (yield* state.storage.get("registered"))
          return;
-     yield* net.node.register(Backfill.leafOf(ref), ref);
+-    yield* net.node.register(Backfill.leafOf(ref), ref);
 -    yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++    const afterFailure = takeBackAfterFailure(net, ref, takeBack);
++    yield* net.node.register(Backfill.leafOf(ref), ref).pipe(Effect.onError(() => afterFailure));
 +    // Checked and stored in one transaction, as the erase writes the mark. Not
 +    // exclusively: a stream lists itself inside its own exclusive section.
-+    yield* state.storage.transaction(Effect.gen(function* () {
-+        if (!(yield* state.storage.get(UNLISTED_KEY))) {
-+            return yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
-+        }
-+        if (takeBack === undefined) {
-+            return yield* Effect.die(new Error(`${ref.source} was unlisted but has no take-back`));
-+        }
-+        yield* takeBack(ref);
-+    }));
++    yield* state.storage
++        .transaction(Effect.gen(function* () {
++        if (yield* scheduleTakeBack(ref, takeBack))
++            return;
++        yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++    }))
++        .pipe(Effect.onError(() => afterFailure));
++});
++/**
++ * Pourover patch, not upstream. Inside a transaction: when an erase has marked
++ * the object, schedule the take-back of the row a listing may have written.
++ */
++const scheduleTakeBack = Effect.fn(function* (ref, takeBack) {
++    const state = yield* ObjectState;
++    if (!(yield* state.storage.get(UNLISTED_KEY)))
++        return false;
++    if (takeBack === undefined) {
++        return yield* Effect.die(new Error(`${ref.source} was unlisted but has no take-back`));
++    }
++    yield* takeBack(ref);
++    return true;
++});
++/**
++ * Pourover patch, not upstream. After a listing failed, perhaps once the
++ * directory had stored its row: schedule the take-back if an erase marked the
++ * object, and when that schedule fails too, walk the row out now. A spare walk
++ * converges.
++ */
++const takeBackAfterFailure = (net, ref, takeBack) => Effect.gen(function* () {
++    const state = yield* ObjectState;
++    yield* state.storage.transaction(scheduleTakeBack(ref, takeBack)).pipe(Effect.catchCause(() => Effect.gen(function* () {
++        if (yield* state.storage.get(UNLISTED_KEY))
++            yield* net.unlist(ref);
++    })));
  });
  /**
   * Note, in the storage write of an instance's commit, that it still has to be
-@@ -687,7 +854,7 @@ const listAfterCommit = Effect.fn(function* (jobs, id) {
+@@ -687,7 +884,7 @@ const listAfterCommit = Effect.fn(function* (jobs, id) {
      const state = yield* ObjectState;
      if (yield* state.storage.get("registered"))
          return;
@@ -514,7 +545,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
      yield* jobs.schedule(REGISTER_JOB, 0);
  });
  /**
-@@ -695,7 +862,7 @@ const listAfterCommit = Effect.fn(function* (jobs, id) {
+@@ -695,7 +892,7 @@ const listAfterCommit = Effect.fn(function* (jobs, id) {
   * for each consumer it is behind (one deployed between its commit and now, that
   * the run which listed the directory didn't find it for). A failure tries again.
   */
@@ -523,7 +554,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
  /**
   * A page of the consumer objects a source's stored rows reached, once each, and
   * where the next page starts (`null` after the last). Rows are numbered without
-@@ -771,13 +938,15 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
+@@ -771,13 +968,15 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
          .pipe(Effect.map((rows) => [...rows.values()]));
      /** The stored events at these `seq`s: those that are still there. */
      const eventsAt = (seqs) => Effect.map(Effect.forEach(seqs, (seq) => state.storage.get(`event:${pad(seq)}`)), (rows) => rows.filter((row) => row !== undefined));
@@ -540,7 +571,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
                  : sourceFor(stored).flush)
          : Effect.void);
      const sourceFor = (id) => (source ??= Backfill.makeSource(runtime.storage, runtime.jobs, net, {
-@@ -1543,6 +1712,114 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
+@@ -1543,6 +1742,114 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
          }));
          // A failure is a defect here: the job is redelivered.
      }).pipe(Effect.orDie));
@@ -655,7 +686,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
      return {
          send: (id, command, meta) => reportDefects(send(id, command, meta)),
          schedule: (id, name, command, meta, due) => Effect.gen(function* () {
-@@ -1598,6 +1875,9 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
+@@ -1598,6 +1905,9 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
          importEvents: (id, events, meta) => whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
          state: () => reportDefects(currentMeta),
          after: (after) => reportDefects(eventsAfter(after)),
@@ -665,7 +696,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          eventsAt: (seqs) => reportDefects(eventsAt(seqs)),
          rewrite: (id, input) => reportDefects(rewrite(id, input)),
          rewriteStatus: (rewriteId) => reportDefects(rewriteStatus(rewriteId)),
-@@ -1675,6 +1955,8 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -1675,6 +1985,8 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
      const state = yield* ObjectState;
      const expiry = yield* makeExpiry;
      const outbox = yield* queue("outbox", kit.deliver);
@@ -674,7 +705,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
      const stored = state.storage
          .get("snapshot")
          .pipe(Effect.map((s) => s ?? emptySnapshot));
-@@ -1910,11 +2192,11 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -1910,11 +2222,11 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
          if (id === "bf-flush")
              return sourceFor(key).flush;
          if (id === REGISTER_JOB)
@@ -688,7 +719,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          return Effect.void;
      }));
      const consumerFor = (key) => (consumer ??= Backfill.makeConsumer(runtime.storage, runtime.jobs, net, {
-@@ -1967,17 +2249,83 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -1967,17 +2279,83 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
          if (catchUp === undefined)
              return Effect.void;
          return Effect.gen(function* () {
@@ -774,7 +805,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
              // A rewrite's revisions are taken apart from the key's other inputs.
              const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
              if (revisions.length > 0) {
-@@ -1997,6 +2345,9 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -1997,6 +2375,9 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
          read: () => reportDefects(read),
          after: (after) => reportDefects(entriesAfter(after)),
          page: (range) => reportDefects(entriesIn(range)),
@@ -784,7 +815,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          revised: (root, source) => reportDefects(state.storage
              .get(`revised:${root}|${source}`)
              .pipe(Effect.map((sent) => sent ?? null))),
-@@ -2012,16 +2363,16 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -2012,16 +2393,16 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
          bfRead: (key, target, reader, after, limit) => reportDefects(Effect.andThen(filled(key), sourceFor(key).read(target, reader, after, limit))),
          bfHandoff: (key, target, consumerKey, through) => reportDefects(Effect.andThen(filled(key), sourceFor(key).handoff(target, consumerKey, through))),
          bfStart: (key, target, ref, waitMillis) => reportDefects(Effect.gen(function* () {
@@ -804,7 +835,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
              return yield* consumerFor(key).ready(target, waitMillis);
          })),
          // A live read of this key: accept its WebSocket, then push on every commit.
-@@ -2036,6 +2387,8 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+@@ -2036,6 +2417,8 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
  const policyObject = Effect.fn(function* (kit, aging, net) {
      const state = yield* ObjectState;
      const inbox = yield* queue("inbox", kit.run);
@@ -813,7 +844,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
      return {
          receive: (delivery) => reportDefects(Effect.gen(function* () {
              // A rewrite's revision is the past changed: what a policy did has happened.
-@@ -2045,7 +2398,7 @@ const policyObject = Effect.fn(function* (kit, aging, net) {
+@@ -2045,7 +2428,7 @@ const policyObject = Effect.fn(function* (kit, aging, net) {
              yield* ensureRegistered(net, {
                  source: registryName("Policy", kit.name),
                  id: delivery.key,
@@ -822,7 +853,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
              const id = `${delivery.source}:${delivery.seq}`;
              yield* exclusively(state.storage.transaction(Effect.gen(function* () {
                  // A mark past its window goes first: that delivery runs again.
-@@ -2057,6 +2410,28 @@ const policyObject = Effect.fn(function* (kit, aging, net) {
+@@ -2057,6 +2440,28 @@ const policyObject = Effect.fn(function* (kit, aging, net) {
                  yield* inbox.stage([delivery]);
              })));
          })),
@@ -851,7 +882,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
      };
  });
  const emptyProjectionMeta = {
-@@ -2592,6 +2967,18 @@ const claimsOf = (key) => {
+@@ -2592,6 +2997,18 @@ const claimsOf = (key) => {
          claims.set(key, (claim = hostedModels({ release: false })));
      return claim;
  };
@@ -870,7 +901,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
  /**
   * The Domain {@link Platform} over a host's Durable Objects. Every aggregate,
   * view, policy, projection and stream becomes a class of objects, declared
-@@ -2622,11 +3009,13 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2622,11 +3039,13 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
      // hosted twice declares them again, which is harmless.
      const claim = claimsOf(yield* host.claimKey);
      const hosts = new Map();
@@ -884,7 +915,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          const object = (name, impl, runs) => Effect.andThen(Effect.sync(() => declared.add(name)), host.declare(hosted, name, bindState(impl), runs));
          /** The stream classes each projection writes, and each projection's keys' class. */
          const projectionStreams = new Map();
-@@ -2688,6 +3077,12 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2688,6 +3107,12 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
                  child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),
                  list: (path, after) => callOnce(nodeStub(path).list(path, after)),
              },
@@ -897,7 +928,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
              source: {
                  // A source no longer in the model has nothing to give.
                  read: (ref, target, key, after, limit) => {
-@@ -2779,6 +3174,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2779,6 +3204,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
                  register: (_, name, id) => ensureRegistered(net, { source: registryName("Workflow", name), id }),
              }));
          directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
@@ -905,7 +936,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          // A deploy's backfill: the host starts each new consumer's run and waits.
          const deployBackfill = host.backfill === undefined
              ? undefined
-@@ -2815,6 +3211,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2815,6 +3241,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
                  const namespace = yield* object(name, aggregateObject(kit, net, current, consumerPlans, random, (address) => (sources.get(`${address.aggregate}Aggregate`) ??
                      bound(`${address.aggregate}Aggregate`))?.getByName(address.id), (name) => decisions.get(name), aging));
                  sources.set(name, namespace);
@@ -913,7 +944,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
                  return {
                      send: (id, command, meta) => announce.pipe(Effect.andThen(unwrapDefects(namespace.getByName(id).send(id, command, meta)))),
                      schedule: (id, name, command, meta, due) => unwrapDefects(namespace.getByName(id).schedule(id, name, command, meta, due)).pipe(Effect.map((outcome) => outcome.at)),
-@@ -2870,6 +3267,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2870,6 +3297,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
                  const namespace = yield* object(cls, viewObject(kit, net, current, consumerPlans, random));
                  sources.set(cls, namespace);
                  viewGenerations.set(view.viewName, kit.classGeneration);
@@ -921,7 +952,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
                  consumers.set(cls, namespace);
                  consumers.set(runClass(cls), yield* object(runClass(cls), viewObject(kit, net, current, consumerPlans, random)));
                  const target = kit.target;
-@@ -2983,6 +3381,11 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2983,6 +3411,11 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
              }))),
              policy: (policy, kit) => inInit(Effect.gen(function* () {
                  const namespace = yield* object(`${policy.policyName}Policy`, policyObject(kit, aging, net), { kind: "Policy", name: policy.policyName });
@@ -933,7 +964,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
                  return {
                      receive: (delivery) => unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
                  };
-@@ -2990,7 +3393,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -2990,7 +3423,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
          };
          return modelHost;
      });
@@ -942,7 +973,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
          keys: Effect.map(inInit(host.declare(VAULT, "VaultKeys", bindState(keyObject))), (namespace) => ({
              get: (subject) => Effect.map(unwrapDefects(namespace.getByName(subject).keyGet()), Option.fromNullishOr),
              create: (subject, key) => unwrapDefects(namespace.getByName(subject).keyCreate(key)),
-@@ -3008,6 +3411,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -3008,6 +3441,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
              return built;
          }),
      });
@@ -950,7 +981,7 @@ index c34ced0c5d012a99a3b98f517c44bd1321f9989f..7fc0ab068682de29ca2c87f3386974b3
  }));
  // ---------------------------------------------------------------- shared host pieces
  /**
-@@ -3017,4 +3421,245 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+@@ -3017,4 +3451,245 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
  export const multiplexedName = (model, name, key) => `${className(model, name)}/${key}`;
  /** A model's class name: `Billing.AccountAggregate`. */
  export const className = (modelName, name) => `${modelName}.${name}`.replace(/[^A-Za-z0-9_.]/g, "_");
@@ -1221,7 +1252,7 @@ index ea748819b1f974514f8a664c71c47345be5f5d4f..c7f91929076eabe693ce0c54565c52da
  
  type Placement = ObjectPlacement;
 diff --git a/src/DurableObjects.ts b/src/DurableObjects.ts
-index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976aed58798df 100644
+index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..246cb1e0db46ac6791d6e45440bb29e166ba33d7 100644
 --- a/src/DurableObjects.ts
 +++ b/src/DurableObjects.ts
 @@ -39,6 +39,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -1480,7 +1511,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
  /**
   * The object of a consumer's class that scans one source instance for it: one
   * per instance and consumer generation, new with the deploy.
-@@ -1054,15 +1213,83 @@ const ID_KEY = "bf:id";
+@@ -1054,17 +1213,124 @@ const ID_KEY = "bf:id";
  /** The job that lists an instance in the directory, after its first commit. */
  const REGISTER_JOB = "bf-register";
  
@@ -1499,7 +1530,14 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
 + */
 +const takeBackCallback = Effect.fn(function* (net: Net) {
 +  const callback = yield* makeCallback("domain:takeback", (ref: Backfill.SourceRef) =>
-+    net.unlist(ref),
++    net.unlist(ref).pipe(
++      // Logged without the id: the alarm's own failure line names no take-back.
++      Effect.tapCause(() =>
++        Effect.logError(
++          "Directory take-back failed; the job is delivered again, and reapply repeats the walk",
++        ).pipe(Effect.annotateLogs({ source: ref.source })),
++      ),
++    ),
 +  );
 +  // As `backfillRuntime` does: a listing may run where no RuntimeContext is provided.
 +  const context = yield* RuntimeContext;
@@ -1537,8 +1575,10 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
 + *
 + * Pourover patch: an erase can unlist the object while the directory call is
 + * in flight. The listing then stores nothing and has `takeBack` take back the
-+ * row it wrote. Only an erase marks an object, and only an aggregate instance,
-+ * a policy object or a view key, each of which passes its `takeBack`.
++ * row it wrote, and so does a listing that failed, as the directory may have
++ * stored its row before the failure. Only an erase marks an object, and only
++ * an aggregate instance, a policy object or a view key, each of which passes
++ * its `takeBack`.
   */
 -const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfill.SourceRef) {
 +const ensureRegistered = Effect.fn(function* (
@@ -1548,25 +1588,58 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
 +) {
    const state = yield* ObjectState;
    if (yield* state.storage.get<boolean>("registered")) return;
-   yield* net.node.register(Backfill.leafOf(ref), ref);
+-  yield* net.node.register(Backfill.leafOf(ref), ref);
 -  yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++  const afterFailure = takeBackAfterFailure(net, ref, takeBack);
++  yield* net.node.register(Backfill.leafOf(ref), ref).pipe(Effect.onError(() => afterFailure));
 +  // Checked and stored in one transaction, as the erase writes the mark. Not
 +  // exclusively: a stream lists itself inside its own exclusive section.
-+  yield* state.storage.transaction(
-+    Effect.gen(function* () {
-+      if (!(yield* state.storage.get<boolean>(UNLISTED_KEY))) {
-+        return yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
-+      }
-+      if (takeBack === undefined) {
-+        return yield* Effect.die(new Error(`${ref.source} was unlisted but has no take-back`));
-+      }
-+      yield* takeBack(ref);
-+    }),
-+  );
++  yield* state.storage
++    .transaction(
++      Effect.gen(function* () {
++        if (yield* scheduleTakeBack(ref, takeBack)) return;
++        yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++      }),
++    )
++    .pipe(Effect.onError(() => afterFailure));
++});
++
++/**
++ * Pourover patch, not upstream. Inside a transaction: when an erase has marked
++ * the object, schedule the take-back of the row a listing may have written.
++ */
++const scheduleTakeBack = Effect.fn(function* (ref: Backfill.SourceRef, takeBack?: TakeBack) {
++  const state = yield* ObjectState;
++  if (!(yield* state.storage.get<boolean>(UNLISTED_KEY))) return false;
++  if (takeBack === undefined) {
++    return yield* Effect.die(new Error(`${ref.source} was unlisted but has no take-back`));
++  }
++  yield* takeBack(ref);
++  return true;
  });
  
++/**
++ * Pourover patch, not upstream. After a listing failed, perhaps once the
++ * directory had stored its row: schedule the take-back if an erase marked the
++ * object, and when that schedule fails too, walk the row out now. A spare walk
++ * converges.
++ */
++const takeBackAfterFailure = (net: Net, ref: Backfill.SourceRef, takeBack?: TakeBack) =>
++  Effect.gen(function* () {
++    const state = yield* ObjectState;
++    yield* state.storage.transaction(scheduleTakeBack(ref, takeBack)).pipe(
++      Effect.catchCause(() =>
++        Effect.gen(function* () {
++          if (yield* state.storage.get<boolean>(UNLISTED_KEY)) yield* net.unlist(ref);
++        }),
++      ),
++    );
++  });
++
  /**
-@@ -1078,7 +1305,7 @@ const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfi
+  * Note, in the storage write of an instance's commit, that it still has to be
+  * listed in the directory. The first commit doesn't wait for the directory
+@@ -1078,7 +1344,7 @@ const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfi
  const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
    const state = yield* ObjectState;
    if (yield* state.storage.get<boolean>("registered")) return;
@@ -1575,7 +1648,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    yield* jobs.schedule(REGISTER_JOB, 0);
  });
  
-@@ -1088,12 +1315,13 @@ const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
+@@ -1088,12 +1354,13 @@ const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
   * the run which listed the directory didn't find it for). A failure tries again.
   */
  const registerJob = (
@@ -1591,7 +1664,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
      Effect.andThen(source.catchUp),
      Effect.catchCause(() => jobs.schedule(REGISTER_JOB, REGISTER_RETRY_MS)),
    );
-@@ -1246,7 +1474,7 @@ const sameAddress = (a: TwoPhase.Address, b: TwoPhase.Address) =>
+@@ -1246,7 +1513,7 @@ const sameAddress = (a: TwoPhase.Address, b: TwoPhase.Address) =>
  
  const aggregateObject = Effect.fn(function* (
    kit: AggregateKit,
@@ -1600,7 +1673,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    model: () => ReadonlyArray<string>,
    planOf: PlanOf,
    random: Random,
-@@ -1276,6 +1504,8 @@ const aggregateObject = Effect.fn(function* (
+@@ -1276,6 +1543,8 @@ const aggregateObject = Effect.fn(function* (
        (rows) => rows.filter((row): row is StoredEvent => row !== undefined),
      );
  
@@ -1609,7 +1682,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    // This instance as a backfill source: consumers added later pull its events.
    let source: Backfill.Source | undefined;
    const runtime = yield* backfillRuntime(
-@@ -1291,6 +1521,7 @@ const aggregateObject = Effect.fn(function* (
+@@ -1291,6 +1560,7 @@ const aggregateObject = Effect.fn(function* (
                      { source: kit.name, id: stored },
                      sourceFor(stored),
                      runtime.jobs,
@@ -1617,7 +1690,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
                    )
                  : sourceFor(stored).flush,
            )
-@@ -2194,6 +2425,139 @@ const aggregateObject = Effect.fn(function* (
+@@ -2194,6 +2464,139 @@ const aggregateObject = Effect.fn(function* (
          // A failure is a defect here: the job is redelivered.
        }).pipe(Effect.orDie),
    );
@@ -1757,7 +1830,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    return {
      send: (id: string, command: Json, meta: Aggregate.SendMeta) =>
        reportDefects(send(id, command, meta)),
-@@ -2259,6 +2623,10 @@ const aggregateObject = Effect.fn(function* (
+@@ -2259,6 +2662,10 @@ const aggregateObject = Effect.fn(function* (
        whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
      state: () => reportDefects(currentMeta),
      after: (after: number) => reportDefects(eventsAfter(after)),
@@ -1768,7 +1841,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
      eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
      rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
      rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
-@@ -2352,7 +2720,7 @@ const aggregateObject = Effect.fn(function* (
+@@ -2352,7 +2759,7 @@ const aggregateObject = Effect.fn(function* (
  
  const viewObject = Effect.fn(function* (
    kit: ViewKit,
@@ -1777,7 +1850,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    model: () => ReadonlyArray<string>,
    planOf: PlanOf,
    random: Random,
-@@ -2360,6 +2728,8 @@ const viewObject = Effect.fn(function* (
+@@ -2360,6 +2767,8 @@ const viewObject = Effect.fn(function* (
    const state = yield* ObjectState;
    const expiry = yield* makeExpiry;
    const outbox = yield* queue<Delivery>("outbox", kit.deliver);
@@ -1786,7 +1859,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    const stored = state.storage
      .get<StoredViewSnapshot>("snapshot")
      .pipe(Effect.map((s) => s ?? emptySnapshot));
-@@ -2659,11 +3029,17 @@ const viewObject = Effect.fn(function* (
+@@ -2659,11 +3068,17 @@ const viewObject = Effect.fn(function* (
          if (key === undefined) return Effect.void;
          if (id === "bf-flush") return sourceFor(key).flush;
          if (id === REGISTER_JOB)
@@ -1806,7 +1879,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
              Effect.andThen(consumerFor(key).merge(id.slice("bf-merge:".length))),
              Effect.catchCause(() => runtime.jobs.schedule(id, REGISTER_RETRY_MS)),
            );
-@@ -2731,19 +3107,95 @@ const viewObject = Effect.fn(function* (
+@@ -2731,19 +3146,95 @@ const viewObject = Effect.fn(function* (
        const catchUp = kit.catchUp;
        if (catchUp === undefined) return Effect.void;
        return Effect.gen(function* () {
@@ -1905,7 +1978,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
            // A rewrite's revisions are taken apart from the key's other inputs.
            const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
            if (revisions.length > 0) {
-@@ -2766,6 +3218,12 @@ const viewObject = Effect.fn(function* (
+@@ -2766,6 +3257,12 @@ const viewObject = Effect.fn(function* (
      read: () => reportDefects(read),
      after: (after: number) => reportDefects(entriesAfter(after)),
      page: (range: ListRange | undefined) => reportDefects(entriesIn(range)),
@@ -1918,7 +1991,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
      revised: (root: string, source: string) =>
        reportDefects(
          state.storage
-@@ -2802,7 +3260,7 @@ const viewObject = Effect.fn(function* (
+@@ -2802,7 +3299,7 @@ const viewObject = Effect.fn(function* (
      bfStart: (key: string, target: string, ref: Backfill.SourceRef, waitMillis?: number) =>
        reportDefects(
          Effect.gen(function* () {
@@ -1927,7 +2000,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
            return yield* consumerFor(key).start(target, ref, waitMillis);
          }),
        ),
-@@ -2810,14 +3268,14 @@ const viewObject = Effect.fn(function* (
+@@ -2810,14 +3307,14 @@ const viewObject = Effect.fn(function* (
      bfPush: (key: string, target: string, deliveries: ReadonlyArray<Delivery>) =>
        reportDefects(
          Effect.gen(function* () {
@@ -1944,7 +2017,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
            return yield* consumerFor(key).ready(target, waitMillis);
          }),
        ),
-@@ -2847,9 +3305,11 @@ interface ViewRevisions {
+@@ -2847,9 +3344,11 @@ interface ViewRevisions {
    readonly recalls?: ReadonlyArray<Delivery>;
  }
  
@@ -1957,7 +2030,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    return {
      receive: (delivery: Delivery) =>
        reportDefects(
-@@ -2860,7 +3320,7 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
+@@ -2860,7 +3359,7 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
            yield* ensureRegistered(net, {
              source: registryName("Policy", kit.name),
              id: delivery.key,
@@ -1966,7 +2039,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
            const id = `${delivery.source}:${delivery.seq}`;
            yield* exclusively(
              state.storage.transaction(
-@@ -2876,6 +3336,37 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
+@@ -2876,6 +3375,37 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
            );
          }),
        ),
@@ -2004,7 +2077,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    };
  });
  
-@@ -2919,7 +3410,7 @@ const PROJECTION_RETRY_MS = 10_000;
+@@ -2919,7 +3449,7 @@ const PROJECTION_RETRY_MS = 10_000;
  
  const projectionObject = Effect.fn(function* (
    kit: ProjectionKit,
@@ -2013,7 +2086,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    planOf: PlanOf,
    random: Random,
  ) {
-@@ -3331,7 +3822,7 @@ const projectionObject = Effect.fn(function* (
+@@ -3331,7 +3861,7 @@ const projectionObject = Effect.fn(function* (
  /** Where a stream key indexes the entries it appended for one source event. */
  const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
  
@@ -2022,7 +2095,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
    const state = yield* ObjectState;
    const expiry = yield* makeExpiry;
    const readMeta = state.storage
-@@ -3540,6 +4031,40 @@ const claimsOf = (key: object) => {
+@@ -3540,6 +4070,40 @@ const claimsOf = (key: object) => {
    return claim;
  };
  
@@ -2063,7 +2136,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
  /**
   * The Domain {@link Platform} over a host's Durable Objects. Every aggregate,
   * view, policy, projection and stream becomes a class of objects, declared
-@@ -3576,11 +4101,13 @@ export const makePlatform = <R>(
+@@ -3576,11 +4140,13 @@ export const makePlatform = <R>(
        // hosted twice declares them again, which is harmless.
        const claim = claimsOf(yield* host.claimKey);
        const hosts = new Map<string, ModelHost>();
@@ -2077,7 +2150,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
          const object = (
            name: string,
            impl: ObjectImpl,
-@@ -3651,12 +4178,19 @@ export const makePlatform = <R>(
+@@ -3651,12 +4217,19 @@ export const makePlatform = <R>(
          };
          /** Runs this isolate has seen complete: a key asks once per isolate, not on every first delivery. */
          const complete = new Set<string>();
@@ -2098,7 +2171,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
            source: {
              // A source no longer in the model has nothing to give.
              read: (ref, target, key, after, limit) => {
-@@ -3798,6 +4332,7 @@ export const makePlatform = <R>(
+@@ -3798,6 +4371,7 @@ export const makePlatform = <R>(
              }),
            );
          directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
@@ -2106,7 +2179,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
  
          // A deploy's backfill: the host starts each new consumer's run and waits.
          const deployBackfill =
-@@ -3864,6 +4399,7 @@ export const makePlatform = <R>(
+@@ -3864,6 +4438,7 @@ export const makePlatform = <R>(
                    ),
                  );
                  sources.set(name, namespace);
@@ -2114,7 +2187,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
                  return {
                    send: (id, command, meta) =>
                      announce.pipe(
-@@ -3998,6 +4534,7 @@ export const makePlatform = <R>(
+@@ -3998,6 +4573,7 @@ export const makePlatform = <R>(
                  );
                  sources.set(cls, namespace);
                  viewGenerations.set(view.viewName, kit.classGeneration);
@@ -2122,7 +2195,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
                  consumers.set(cls, namespace);
                  consumers.set(
                    runClass(cls),
-@@ -4227,6 +4764,11 @@ export const makePlatform = <R>(
+@@ -4227,6 +4803,11 @@ export const makePlatform = <R>(
                    policyObject(kit, aging, net),
                    { kind: "Policy", name: policy.policyName },
                  );
@@ -2134,7 +2207,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
                  return {
                    receive: (delivery) =>
                      unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
-@@ -4237,7 +4779,7 @@ export const makePlatform = <R>(
+@@ -4237,7 +4818,7 @@ export const makePlatform = <R>(
          return modelHost;
        });
  
@@ -2143,7 +2216,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
          keys: Effect.map(
            inInit(host.declare(VAULT, "VaultKeys", bindState(keyObject))),
            (namespace): KeyStore["Service"] => ({
-@@ -4261,6 +4803,7 @@ export const makePlatform = <R>(
+@@ -4261,6 +4842,7 @@ export const makePlatform = <R>(
            return built;
          }),
        });
@@ -2151,7 +2224,7 @@ index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..f2b5f361e6769e9280e55afae28976ae
      }),
    );
  
-@@ -4276,3 +4819,435 @@ export const multiplexedName = (model: string, name: string, key: string) =>
+@@ -4276,3 +4858,435 @@ export const multiplexedName = (model: string, name: string, key: string) =>
  /** A model's class name: `Billing.AccountAggregate`. */
  export const className = (modelName: string, name: string) =>
    `${modelName}.${name}`.replace(/[^A-Za-z0-9_.]/g, "_");

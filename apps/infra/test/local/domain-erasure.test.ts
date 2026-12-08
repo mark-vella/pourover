@@ -98,7 +98,9 @@ const untilRun = (url: string, found: (runs: typeof Runs.Type) => boolean) =>
     Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => getJson(url, Runs) }),
   );
 
-const Hold = Schema.Struct({ state: Schema.Literals(["none", "armed", "waiting", "list", "fail"]) });
+const Hold = Schema.Struct({
+  state: Schema.Literals(["none", "armed", "waiting", "list", "fail", "stored-fail"]),
+});
 
 const Released = Schema.Struct({ released: Schema.Boolean });
 
@@ -109,7 +111,11 @@ const untilListingHeld = (url: string) =>
   );
 
 /** Commits an instance's first command, `Close`, and erases it with `unlist` while that commit's listing is held. */
-const eraseDuringListing = Effect.fnUntraced(function* (url: string, id: string, outcome: "list" | "fail") {
+const eraseDuringListing = Effect.fnUntraced(function* (
+  url: string,
+  id: string,
+  outcome: "list" | "fail" | "stored-fail",
+) {
   yield* getJson(`${url}/hold/${id}`, Hold);
   const closing = yield* Effect.forkChild(getJson(`${url}/close/${id}`, Version));
   yield* untilListingHeld(`${url}/holding/${id}`);
@@ -434,6 +440,26 @@ test(
       takenBack: { unlists: 2 },
       listedHeld: ["Erasures.ProbePolicy"],
       laterHeld: ["Erasures.LedgerAggregate", "Erasures.ProbePolicy"],
+    });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a listing whose directory stored the row and then failed takes the row back once an erase unlisted the instance",
+  Effect.gen(function* () {
+    const { eu, euWorker } = yield* stack;
+    const raced = yield* eraseDuringListing(eu, "stored-then-failed", "stored-fail");
+    // The erase's own walk, then the take-back the failed listing scheduled.
+    const takenBack = yield* untilTakenBack(eu, "stored-then-failed", "Ledger", 2);
+    const held = yield* untilHeld(eu, euWorker, "stored-then-failed", []);
+
+    expect({ ...raced, takenBack, held }).toStrictEqual({
+      erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
+      released: { released: true },
+      closed: { version: 1 },
+      takenBack: { unlists: 2 },
+      held: [],
     });
   }),
   { timeout: 120_000 },

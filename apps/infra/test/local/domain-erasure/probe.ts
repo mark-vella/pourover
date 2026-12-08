@@ -64,7 +64,8 @@ const routeOf = (name: string) =>
 
 const isDirectoryRoute = (route: string) => String.endsWith(".DomainDirectory")(route);
 
-export type ListingOutcome = "list" | "fail";
+// `stored-fail` lets the node store the row, then answers that it died, as a call whose answer is lost does.
+export type ListingOutcome = "list" | "fail" | "stored-fail";
 
 type HoldState = "armed" | "waiting" | ListingOutcome;
 
@@ -129,7 +130,7 @@ export class ListingHolds {
       return "list";
     }
 
-    if (state === "list" || state === "fail") {
+    if (state === "list" || state === "fail" || state === "stored-fail") {
       this.states.delete(id);
 
       return state;
@@ -148,7 +149,13 @@ export class ListingHolds {
       register: async (path, ref) => {
         const outcome = await this.outcomeFor(ref.id);
 
-        return outcome === "fail" ? directoryDied : node.register(path, ref);
+        if (outcome === "fail") {
+          return directoryDied;
+        }
+
+        const stored = await node.register(path, ref);
+
+        return outcome === "stored-fail" ? directoryDied : stored;
       },
       child: (path, child) => node.child(path, child),
       list: (path, after) => node.list(path, after),

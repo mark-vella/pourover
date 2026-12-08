@@ -377,7 +377,7 @@ const objectsOf = (id: string) => {
 
 const Through = Schema.NumberFromString.pipe(Schema.check(Schema.isInt()));
 
-const Outcome = Schema.Literals(["list", "fail"]);
+const Outcome = Schema.Literals(["list", "fail", "stored-fail"]);
 
 const trackerViewErasure = (url: URL, through: number): DomainCloudflare.EraseView<typeof TrackerProgress> =>
   url.searchParams.has("unlist") ? { through, unlistInState: "Shut" } : { through };
