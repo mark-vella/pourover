@@ -1247,7 +1247,7 @@ Durable Object classes (`apps/infra/test/local/backoffice-gateway.test.ts:547`,
 jurisdiction also declares that jurisdiction's migration Workflow,
 `AlchemyDomainMigrationEu` here, which moves the objects of an older layout's
 classes into the model's class during a deploy (`migrationWorkflowClass`,
-`Cloudflare/Version.ts:25-40`; `Cloudflare/DomainClass.ts:173-185`). On `prod`
+`Cloudflare/Version.ts:25-40`; `Cloudflare/DomainClass.ts:171-188`). On `prod`
 it is protected with the rest of the Onboarding Worker
 (`apps/infra/test/node/prod-protection.test.ts:54-60`). A model with a View also
 gets the Cloudflare Workflow `Onboarding.DomainBackfill` and a
@@ -2995,7 +2995,7 @@ decisions shape the next changes:
   has not run on beta.88. So nothing has measured beta.88's one class or its
   migration Workflow in the EU on Cloudflare; both are declared through the same
   placed path (`placed`, `@alchemy.run/domain/src/Cloudflare/index.ts:431`;
-  `DomainClass.ts:173-185`; inferred from source). An object never moves, so a
+  `DomainClass.ts:171-188`; inferred from source). An object never moves, so a
   stage that ran the unrestricted entry starts on new, empty objects and orphans
   the old ones. Run the stage cutover gate in
   `docs/guides/domain-jurisdiction-patch.md` section 7 first. After EU writes, a
