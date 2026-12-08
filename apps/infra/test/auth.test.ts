@@ -740,7 +740,7 @@ test(
     assert.deepStrictEqual(
       scenario.landing,
       { status: 200, title: "Pourover" },
-      `GET ${appLanding} on the app did not serve the Foldkit page. The www-app Website serves its assets with ` +
+      `GET ${appLanding} on the app did not serve the app page. The www-app Website serves its assets with ` +
         "single-page-application fallback (apps/www-app/binding.ts).",
     );
     assert.deepStrictEqual(scenario.me, client, notTheClient);

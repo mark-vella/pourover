@@ -168,14 +168,9 @@ const folderOf = (config: string) => String.slice(0, -"/.oxlintrc.json".length)(
 
 const workspaceOf = (config: ReadonlyArray<string>) => ({
   configs: config,
-  // Only the plugin folders and the web apps' Foldkit plugin are linked, so every fixture, one under tools/oxlint
-  // included, is written into the temporary workspace and never through a link into the checkout.
-  linked: [
-    "node_modules",
-    "tools/oxlint/pourover",
-    "tools/oxlint/anti-slop",
-    ...Array.map(Array.filter(config, String.startsWith("apps/www-")), (file) => `${folderOf(file)}/node_modules`),
-  ],
+  // Only the plugin folders are linked, so every fixture, one under tools/oxlint included, is written into the
+  // temporary workspace and never through a link into the checkout.
+  linked: ["node_modules", "tools/oxlint/pourover", "tools/oxlint/anti-slop"],
   tsconfig: {
     compilerOptions: {
       strict: true,
@@ -201,8 +196,8 @@ const ALL_CODES = [SLEEP, LIVE, INPUT];
 
 // In each workspace: its src, where only the service rules apply, because the sleep rule is for tests; and the files the
 // sleep rule covers, a test helper, a test file one folder down and a test file directly under test/, where every real
-// test sits. A web app keeps its tests in src (FOLDKIT.md), so there they are src/testing, a test beside the code and the
-// Vitest setup.
+// test sits. A web app keeps its tests in src (EFFECT_UI.md), so there they are src/testing, a test beside the code and
+// the Vitest setup.
 const rejectingIn = (folders: ReadonlyArray<string>): ReadonlyArray<Rejection> =>
   Array.flatMap(folders, (folder) =>
     String.startsWith("apps/www-")(folder)
