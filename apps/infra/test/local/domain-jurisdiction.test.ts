@@ -124,13 +124,13 @@ const roundTrip = Effect.fnUntraced(function* (url: string) {
   yield* watchedUntil(1);
 
   const first = yield* commands
-    .Increment(counter, { by: 2 }, { commandId: "increment-1" })
+    .Increment({ counterId: counter, by: 2 }, { commandId: "increment-1" })
     .pipe(Effect.retry(untilServed));
 
   // A view applies the deliveries it has in one step and pushes once, so wait for each change.
   yield* watchedUntil(2);
-  const resent = yield* commands.Increment(counter, { by: 2 }, { commandId: "increment-1" });
-  const second = yield* commands.Increment(counter, { by: 3 }, { commandId: "increment-2" });
+  const resent = yield* commands.Increment({ counterId: counter, by: 2 }, { commandId: "increment-1" });
+  const second = yield* commands.Increment({ counterId: counter, by: 3 }, { commandId: "increment-2" });
   const seen = yield* watchedUntil(3);
 
   const total = yield* eventually(`${url}/total/c-1`, Total, { total: 5 });
@@ -225,7 +225,7 @@ test(
 );
 
 test(
-  "with the EU option on local workerd, every declared class asks for eu once, falls back, and every path still works",
+  "with the EU option on local workerd, every declared route asks for eu once, falls back, and every path still works",
   Effect.gen(function* () {
     const { eu } = yield* stack;
     const result = yield* roundTrip(eu);
@@ -237,7 +237,9 @@ test(
       addressed: Array.filter(addressedNamespaces(calls), (namespace) => String.includes("@")(namespace)),
     }).toStrictEqual({
       ...expectedRoundTrip,
-      restrictions: sorted(Array.map(declaredClasses, (name) => `${name}:eu`)),
+      // Each declared route of the model's one class, `Counters.Domain`, places it once, and so does the deploy's
+      // migration, which reaches every object through it (`layout` in @alchemy.run/domain src/Cloudflare/index.ts).
+      restrictions: Array.replicate("Counters.Domain:eu", declaredClasses.length + 1),
       addressed: [],
     });
   }),
