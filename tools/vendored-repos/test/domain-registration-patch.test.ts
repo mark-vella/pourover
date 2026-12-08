@@ -9,7 +9,7 @@ const review =
   "The vendored Domain Durable Object host no longer lists an aggregate instance in its backfill directory before it " +
   "decides a command, or that code moved. Read the vendored send and job callback first: upstream may now list only " +
   "an accepted decision, as its in-memory host does, without calling the directory inside the exclusive section. " +
-  "If so, remove the registration hunk from patches/@alchemy.run__domain@2.0.0-beta.86.patch and run " +
+  "If so, remove the registration hunk from patches/@alchemy.run__domain@2.0.0-beta.87.patch and run " +
   "`pnpm --filter @pourover/infra exec vitest run test/local/account-deletion.test.ts test/local/domain-erasure.test.ts`. " +
   "Remove it only if the rejected-command case and the overlapped and failed listings pass without it, so upstream " +
   "never lists again an instance an erase unlisted. Keep the queue and erasure hunks until their own checks retire them " +

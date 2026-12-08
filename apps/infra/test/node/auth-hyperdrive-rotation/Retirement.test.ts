@@ -128,7 +128,6 @@ describe("rotation fixture gate 6 retirement", () => {
         RetireFailed.make({ step: "revoke" }),
         closeFailed("held pooled A"),
       ]);
-      // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `outcome.gate.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `outcome.gate` for the `.cause` read below.
       assert(Exit.isFailure(outcome.gate));
       expect(
         Function.pipe(
@@ -259,7 +258,6 @@ describe("fresh login checked cleanup", () => {
         const cause = Cause.combine(Cause.fail(freshConnectFailure()), extra);
         const result = yield* cause.pipe(Effect.failCause, freshLogin, Effect.exit);
 
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `result.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `result` for the `.cause` read below.
         assert(Exit.isFailure(result));
         expect(result.cause).toStrictEqual(cause);
       }),

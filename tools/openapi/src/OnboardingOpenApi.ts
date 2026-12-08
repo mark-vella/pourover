@@ -36,7 +36,7 @@ const sameSet = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 
 // The aggregate's state and the country codes occur in most reads; inline, they make the client document 650 KB
 // (measured on 2026-11-18). Domain hands OpenApi an encoded copy of each schema, so each is told apart by its members,
-// not its identity (effect src/SchemaRepresentation.ts:2584-2626).
+// not its identity (effect src/SchemaRepresentation.ts:2548-2590).
 const referenceName = ({ ast, identifier }: SchemaRepresentation.ReferencePolicyInput): string | undefined => {
   if (identifier !== undefined) {
     return identifier;

@@ -89,7 +89,6 @@ describe("rotation fixture probe requests", () => {
       Effect.gen(function* () {
         const { exit, serialized } = yield* observe(server);
 
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `exit.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `exit` for the `.cause` read below.
         assert(Exit.isFailure(exit));
         expect(Cause.squash(exit.cause)).toStrictEqual(ProbeRequestFailed.make({ path: "/auth/link", ...failure }));
 

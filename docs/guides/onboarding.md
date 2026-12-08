@@ -157,7 +157,7 @@ reminder clock's anchor (below). They and `NotStarted` carry
 
 The commands are below, each with its input fields. On the wire a command's
 payload is `{ target, commandId?, input }`, with those fields under `input`
-(`repos/alchemy/packages/domain/src/Command.ts:46-50`), and the typed client
+(`repos/alchemy/packages/domain/src/Command.ts:47-51`), and the typed client
 takes them apart, as in `client.SaveProfile(userId, { profile }, { commandId })`
 (`apps/www-app/src/service/Onboarding.ts:82`).
 
@@ -432,7 +432,7 @@ arm in plan row 12 must run there first. After a restore, `reapply` arms a
 from `REMINDER_OFFSETS` as an optional `expireAfterChurn` in seconds.
 
 A client built before `churned` existed cannot decode it. Its call dies
-(`effect/src/rpc/RpcClient.ts:784-791`), and
+(`effect/src/rpc/RpcClient.ts:791-798`), and
 `packages/onboarding/test/mixed-version.test.ts` pins the decode failure. The
 only client, the www-app, was built with `churned`, so no deployed client meets
 it. A later `ProgressState` value needs the expand step (`AGENTS.md`, "Contract
@@ -446,7 +446,7 @@ the same path ("Watch progress live" below). The client sends its own `userId`,
 read from `GET /api/me`, as `target` on commands and as the key on reads. The
 server answers 200 for every command and read outcome and carries the result in
 the encoded `Exit`, so those status codes carry no meaning (inferred from
-`effect/src/rpc/RpcServer.ts:1405-1432`, which sets no status; the Api tests
+`effect/src/rpc/RpcServer.ts:1404-1431`, which sets no status; the Api tests
 measure 200 for a refusal and for an invalid payload).
 
 | Outcome                                                           | The typed client sees                                               |
@@ -490,7 +490,7 @@ the `Session` middleware, which looks the cookie up on the auth Worker, so no
 payload field can set it. The check runs before any state check, so
 `StepNotAllowed` never carries another user's progress. A refused command
 records nothing, though it does wake the target's Durable Object. Upstream
-beta.86 lists the target id in the model's backfill directory before `decide`
+beta.87 lists the target id in the model's backfill directory before `decide`
 runs (`repos/alchemy/packages/domain/src/DurableObjects.ts:857`); the Domain
 patch lists it only for an accepted decision, so a refused command stores the id
 nowhere (`docs/guides/domain-jurisdiction-patch.md` section 5,
@@ -586,7 +586,7 @@ one, and the local tests provide one that sends the session cookie.
   View object pushes after each of its own commits
   (`@alchemy.run/domain/src/DurableObjects.ts:1304-1315`, as patched), the
   socket skips a snapshot whose version is at or below its cursor
-  (`@alchemy.run/domain/src/Watch.ts:171-173`, as patched), and a reconnect
+  (`@alchemy.run/domain/src/Watch.ts:176-178`, as patched), and a reconnect
   resumes from that cursor. Replies carry no progress to the page, so they
   cannot overwrite it either.
 - **Failures.** `Unauthorized`, `OnboardingForbidden` and
@@ -736,9 +736,10 @@ section 2). That shows Cloudflare's routing as the runtime reports it, not a
 server's location. After the erasure hunks changed the patch, the gate passed
 again on 2026-11-06, at commit `7d112d939f`, under the beta.84 patch
 `6f65fa35…`. On beta.86, whose patch is `45136cf2…` and whose classes carry the
-model's name, it passed again on 2026-11-13, at `8ca6b4b91b`; `main` still pins
-that patch (jurisdiction guide section 7). Its fixture model has one View,
-`CounterTotal`, so it checks a View class, `Counters.CounterTotalView`
+model's name, it passed again on 2026-11-13, at `8ca6b4b91b`. beta.87 re-created
+the patch as `c18af836…` with the same hunks, so the gate is due again
+(jurisdiction guide section 7). Its fixture model has one View, `CounterTotal`,
+so it checks a View class, `Counters.CounterTotalView`
 (`apps/infra/test/local/domain-jurisdiction/model.ts:201`), but not
 `Onboarding.ClientProgressView` itself, a View's run class or the
 `DomainDirectory`, which it does not list. Local workerd ignores the option. An
@@ -841,8 +842,8 @@ delivery of the old attempt is skipped once a retry starts a new one.
   Without `ACCOUNT_RESOLUTION=record`, an account that can never be onboarded,
   such as a deleted user, stays on this hourly retry.
 
-**The shared queue repair.** Unpatched beta.84, beta.85 and beta.86 can delete a
-busy backstop, then leave work without a wake when the lease holder failed. The
+**The shared queue repair.** Unpatched beta.84 to beta.87 can delete a busy
+backstop, then leave work without a wake when the lease holder failed. The
 registered `@alchemy.run/domain` patch repairs that queue in both source and
 compiled builds. A busy callback schedules the same drain at lease expiry.
 Scheduling failure remains a callback failure, and version matching protects the
@@ -1165,7 +1166,7 @@ to cloud resources. Confirm in the dashboards:
   titles.
 
 Destroying a stage deletes its Onboarding Worker with `force: true`
-(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:978`), and its Durable
+(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:982`), and its Durable
 Objects' stored workflows go with it (inferred; not measured). `user.status`
 stays in Postgres. `pnpm teardown stage --stage dev --confirm dev` destroys a
 kept test stack on `dev` with the rest of the stage and proves it gone; tearing
@@ -1232,7 +1233,8 @@ guide's cost section describes.
 - **No stage has cut over to EU placement.** The entries select `eu`, and the
   deployed placement gate passed on 2026-11-06, at commit `7d112d939f`, under
   the beta.84 patch, and again on 2026-11-13, at `8ca6b4b91b`, under the beta.86
-  patch `main` still pins; no stage cutover has run (section 5).
+  patch. beta.87 re-created the patch under a new hash, so the gate is due
+  again; no stage cutover has run (section 5).
 - **A Domain wire change breaks open tabs.** beta.85 nests each command's input
   under `input` and sends `watch` values as `{ state, cursor }`, and beta.86
   removes the aggregate read the page used, which the `ClientProgress` View

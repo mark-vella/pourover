@@ -337,7 +337,7 @@ test(
       bodyCancelled,
     });
 
-    // The verifier's signal aborts only while its fetch is pending (`effect/src/internal/effect.ts:1237-1242`), so only
+    // The verifier's signal aborts only while its fetch is pending (`effect/src/internal/effect.ts:1254-1259`), so only
     // the stalled headers abort it.
     expect({ started: requestsAfter.started - requestsBefore.started, outages }).toStrictEqual({
       started: 5,

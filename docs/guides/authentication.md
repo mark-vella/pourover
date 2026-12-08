@@ -104,7 +104,7 @@ the same forward. A link carries the host the sign-up came through, so a sign-up
 through the app gets an app link (section 3, "Deploy inputs"). Better Auth
 answers 302 with the session cookie, so the click signs the user in. The gateway
 passes the redirect and every `Set-Cookie` through as they are. It does not use
-Alchemy's fetch client for this. At beta.86, as at beta.84 and beta.85, that
+Alchemy's fetch client for this. At beta.87, as at beta.84 to beta.86, that
 client forwards the incoming request, but it rebuilds the response and
 re-serialises every `Set-Cookie`, and its `HttpClientRequest` path rebuilds the
 request too (inferred from source; `AGENTS.md` cites the lines).
@@ -437,13 +437,15 @@ paths. The auth Worker closes them as follows:
   Alchemy builds a request's context only from those
   (`alchemy/src/Telemetry.ts:94-100`).
 - Neither mechanism touches a path: Effect records `url.path` as it is
-  (`effect/src/http/internal/tracing.ts:24`). So no token may sit in a path.
-  Better Auth's own reset link carries its token as a path segment
+  (`effect/src/http/internal/tracing.ts:27`), unless the route declares
+  `redactedParams` (`effect/src/http/HttpMiddleware.ts:359`), and no Pourover
+  route does. So no token may sit in a path. Better Auth's own reset link
+  carries its token as a path segment
   (`better-auth/dist/api/routes/password.mjs:81` at 1.7.10), so the mail names
   the www-app's page instead, with the token in its query, and Better Auth's
   `GET /api/auth/reset-password/:token` stays closed (section 13). Effect's
   server span records no request header unless a `TracerHeaderFilter` asks for
-  one (`effect/src/http/HttpMiddleware.ts:193-198`), and no Worker sets one, so
+  one (`effect/src/http/HttpMiddleware.ts:194-199`), and no Worker sets one, so
   neither a `Referer` nor a body reaches a span. `RedactedQueryNames.test.ts`
   serves the reset page's address, the reset `POST` with the token in its body
   and a `Referer` that names the token, and finds the token in no attribute.
@@ -552,7 +554,7 @@ stack. The scenarios each use a fresh email:
     `Origin`; the watch's upgrade carries the same. `watchProgress` in
     `Scenario.ts` counts equal frames in a row once, because a `ReminderDue`
     raises the View's version with the same progress
-    (`@alchemy.run/domain/src/Watch.ts:171-183`, as patched). It waits for each
+    (`@alchemy.run/domain/src/Watch.ts:176-188`, as patched). It waits for each
     step's state and then for `completed`. The watch moves through
     `not-started`, three `in-progress` states, `finishing` and `completed`, in
     that order; the raw frames go in the failure message. `completed` comes from
@@ -587,7 +589,7 @@ installed Alchemy packages:
 - `node_modules/alchemy/src/Apply.ts:484-488` and `:494-517`. Outside a
   dependency cycle, a downstream waits for the upstream's final deploy. Inside
   one, it waits only for the placeholder.
-- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5196-5232`. A Worker's
+- `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5212-5248`. A Worker's
   placeholder step uploads a stub script and already returns its name and URL.
 
 **Timing.** The scenarios run concurrently. A link that never arrives holds the

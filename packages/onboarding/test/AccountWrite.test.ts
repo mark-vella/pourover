@@ -168,7 +168,7 @@ describe("AccountWrite deadline", () => {
         failures: [true],
         lines: [
           'level=ERROR message="Account write delivery timed out" domain.policy=AccountWrite domain.key=ClientOnboarding/u-sam domain.source=ClientOnboarding/u-sam domain.seq=3 domain.event=OnboardingSubmitted userId=u-sam',
-          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1257), which names no client.
+          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1295), which names no client.
           'level=ERROR message="policy AccountWrite failed"',
         ],
       });

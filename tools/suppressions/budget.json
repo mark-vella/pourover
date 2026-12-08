@@ -1,14 +1,14 @@
 {
   "apps/backend": { "oxlint-disable": 68, "@ts-expect-error": 2, "@effect-diagnostics": 0 },
-  "apps/infra": { "oxlint-disable": 132, "@ts-expect-error": 2, "@effect-diagnostics": 3 },
+  "apps/infra": { "oxlint-disable": 118, "@ts-expect-error": 2, "@effect-diagnostics": 3 },
   "apps/www-app": { "oxlint-disable": 5, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "apps/www-backoffice": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "packages/auth": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "packages/onboarding": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
-  "tools/citations": { "oxlint-disable": 2, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
+  "tools/citations": { "oxlint-disable": 0, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "tools/client-maintenance": { "oxlint-disable": 4, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "tools/oxlint": { "oxlint-disable": 4, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "tools/pr-media": { "oxlint-disable": 4, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
-  "tools/proof": { "oxlint-disable": 25, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
+  "tools/proof": { "oxlint-disable": 17, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "tools/teardown": { "oxlint-disable": 2, "@ts-expect-error": 10, "@effect-diagnostics": 1 }
 }

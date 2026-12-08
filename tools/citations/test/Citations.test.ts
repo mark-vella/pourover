@@ -431,7 +431,6 @@ describe("listTracked", () => {
 
         const error = yield* Effect.flip(listTracked(root));
 
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the pipe form drops the narrowing assertion
         assert(Schema.is(TrackedFilesUnavailable)(error));
         expect(error.exitCode).toBe(128);
         expect(error.message).toContain("not a git repository");
@@ -448,7 +447,6 @@ describe("listTracked", () => {
 
         const error = yield* Effect.flip(listTracked(root));
 
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the pipe form drops the narrowing assertion
         assert(Schema.is(TrackedFilesUnavailable)(error));
         expect(error.exitCode).toBe(128);
         expect(error.message).toContain("not a git repository");

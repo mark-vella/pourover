@@ -160,8 +160,8 @@ Each app copies the layout of that commit's workspace example,
   API takes the app origin, `layerAt(origin)`, and builds absolute URLs. An
   origin prefix on the shared `HttpClient` breaks the RPC protocol's own path
   prefix, because `HttpClient.mapRequest` runs after the client's existing
-  preprocess (`effect/src/http/HttpClient.ts:825`,
-  `effect/src/rpc/RpcClient.ts:1200`; measured as `RpcClientError` on every
+  preprocess (`effect/src/http/HttpClient.ts:837`,
+  `effect/src/rpc/RpcClient.ts:1232`; measured as `RpcClientError` on every
   onboarding call).
 - Each app has two TypeScript projects: `tsconfig.app.json` (DOM, `src/**` but
   `src/worker.ts`) and `tsconfig.node.json` (`binding.ts`, `src/worker.ts` and
@@ -239,7 +239,7 @@ Choose resource ownership by scope:
   from the build's client directory, leaves it out of the uploaded files and
   sends its rules in the Worker's asset config
   (`@alchemy.run/cloudflare/src/Workers/Sources/Vite.ts:434`,
-  `Workers/Assets.ts:291-304`, `:410`, `Workers/WorkerProvider.ts:3508`).
+  `Workers/Assets.ts:291-304`, `:410`, `Workers/WorkerProvider.ts:3512`).
   Cloudflare's asset layer applies them to every answer it serves: a file, the
   single-page fallback for a deep link, a 304
   (`packages/cloudflare-runtime/src/internal/workers-shared/workers/asset-worker/src/handler.ts:211`,
@@ -280,11 +280,12 @@ Choose resource ownership by scope:
   cannot import `apps/backend`. Without a date, Alchemy deploys its own default,
   which moves with each Alchemy release
   (`@alchemy.run/cloudflare/src/Workers/Compatibility.ts:79`). The pin is that
-  default at beta.84, `2026-08-31`, and beta.85 and beta.86 keep the same
-  default (`@alchemy.run/cloudflare-runtime/src/core/internal/constants.ts:8`),
-  so the pin leaves each Worker's resolved date, flags and deploy metadata hash
-  as they were (`Workers/WorkerProvider.ts:1206-1217`; inferred, not deployed).
-  Move it on purpose, in its own change, with `test:local` run on the new date.
+  default at beta.84, `2026-08-31`, and beta.85, beta.86 and beta.87 keep the
+  same default
+  (`@alchemy.run/cloudflare-runtime/src/core/internal/constants.ts:9`), so the
+  pin leaves each Worker's resolved date, flags and deploy metadata hash as they
+  were (`Workers/WorkerProvider.ts:1210-1221`; inferred, not deployed). Move it
+  on purpose, in its own change, with `test:local` run on the new date.
 - `packages/db` owns reusable database schema, migrations, and access code.
   Concrete deployment choices such as the shared database's region, cluster
   size, and stage topology belong in infra.
@@ -403,7 +404,7 @@ reads its model already declares, so a domain's endpoints need no
   `static readonly make` in the class body instead, whose returned object ends
   with `satisfies <Alias>`. The option's type,
   `(...args: Args) => Effect<Shape, E, R>`, fixes `Args` and `R` once
-  (`repos/effect/packages/effect/src/Context.ts:217-232`), so a generic function
+  (`repos/effect/packages/effect/src/Context.ts:218-233`), so a generic function
   loses its type parameters there and the class has no `make` (TS2339). A
   variant layer keeps a descriptive name, such as `layerAt`, `layerOf` or
   `layerWith`, and builds on `this.make`. A `Context.Service` has no separate
@@ -591,8 +592,8 @@ Domain Api on one path, `/api/onboarding/client`. Commands and one-off reads are
 Effect RPC over HTTP `POST` (NDJSON); a live read (`watch`, `events`) is a
 WebSocket upgrade on `GET` of the same path. Submit's payload is
 `{ target: UserId, commandId?: ClientCommandId, input: {} }`: Domain nests a
-command's own fields under `input` (`@alchemy.run/domain/src/Command.ts:46-51`,
-`:248-252`), and Submit has none. The client names its own `userId`, read from
+command's own fields under `input` (`@alchemy.run/domain/src/Command.ts:47-52`,
+`:249-253`), and Submit has none. The client names its own `userId`, read from
 `GET /api/me`, and mints the id with `makeClientCommandId`. It succeeds with
 `{ reply: Progress, stream, version }`, and a resend under the same `commandId`
 returns that first receipt. It fails with `StepNotAllowed` (carrying the current
@@ -879,7 +880,7 @@ page shows with no command sent. The recheck fires later and records nothing in
 Failures:
 
 - The RPC server answers 200 for every command and read outcome, and carries the
-  result in the encoded `Exit` (`effect/src/rpc/RpcServer.ts:1399-1430` sets no
+  result in the encoded `Exit` (`effect/src/rpc/RpcServer.ts:1398-1429` sets no
   status). Those status codes carry no meaning; clients match tags. The
   exceptions are the gateway's own 503 below, its empty 426 for a `GET` without
   `Upgrade: websocket`, and a live read's upgrade, which answers 400 or 501
@@ -892,12 +893,12 @@ Failures:
   defect, not a typed error (inferred; no test fails the storage).
 - A gateway that cannot reach the Onboarding Worker answers an empty 503, which
   the client sees as `RpcClientError`. The HTTP protocol ignores the status and
-  fails an empty answer (`effect/src/rpc/RpcClient.ts:1116`, `:1157-1167`).
+  fails an empty answer (`effect/src/rpc/RpcClient.ts:1148`, `:1189-1199`).
 - A command or one-off read with no complete answer within 20 seconds fails with
   `OnboardingUnavailable`, as a lost reply does, so the page keeps the intent
   and its command id (`CALL_DEADLINE` in
   `apps/www-app/src/service/Onboarding.ts`, `Effect.timeoutOrElse` at
-  `effect/src/Effect.ts:4862`, which interrupts the call). The www-app's
+  `effect/src/Effect.ts:5054`, which interrupts the call). The www-app's
   `AuthSession` bounds each of its calls the same way, reading the response body
   included, and fails with `AuthenticationUnavailable`. The watch has no
   deadline: a silent open socket stays open
@@ -934,17 +935,17 @@ Live reads drive the onboarding screens. The page's watch of the
 `ClientProgress` View is the only source of progress, so another device's change
 shows up too. beta.86 removed the Api-served aggregate read
 (alchemy-run/alchemy#3078,
-`website/src/content/docs/blog/2026-11-07-beta-86.md:43` in `repos/alchemy`),
-and Alchemy's Foldkit guide follows a View's state the same way, from a watch
-the adapter builds (`website/src/content/docs/domain/foldkit.mdx:84-121` in
-`repos/alchemy`). A command's reply only settles its button or shows its
-rejection. Each `watch` frame is `{ state, cursor }`
-(`@alchemy.run/domain/src/ReadRpcs.ts:27-28`); the adapter turns a missing state
-into `Option.none()` and the page ignores the cursor (`subscription.ts`), so the
-page orders no reply against a frame. One watch never goes backwards. The View
-object pushes after each of its own commits, and the socket skips a snapshot
-whose version is at or below its cursor
-(`@alchemy.run/domain/src/Watch.ts:171-173`, as patched), and a reconnect
+`website/src/content/docs/blog/2026-11-12-beta-87.md:44` in `repos/alchemy`, the
+post that covers beta.86 and beta.87), and Alchemy's Foldkit guide follows a
+View's state the same way, from a watch the adapter builds
+(`website/src/content/docs/domain/foldkit.mdx:84-121` in `repos/alchemy`). A
+command's reply only settles its button or shows its rejection. Each `watch`
+frame is `{ state, cursor }` (`@alchemy.run/domain/src/ReadRpcs.ts:27-28`); the
+adapter turns a missing state into `Option.none()` and the page ignores the
+cursor (`subscription.ts`), so the page orders no reply against a frame. One
+watch never goes backwards. The View object pushes after each of its own
+commits, and the socket skips a snapshot whose version is at or below its cursor
+(`@alchemy.run/domain/src/Watch.ts:176-178`, as patched), and a reconnect
 resumes from that cursor. So no older progress overwrites a newer one. The View
 holds the aggregate's state because it folds every event with the aggregate's
 own `evolve` (`ClientProgress.view.ts`), and
@@ -968,7 +969,7 @@ prediction shows, with the terms accepted for a profile step, the submit
 recorded for the terms, or the workflow completed for a submit. That happens
 when another device saves a different profile and moves on, because a
 reconnecting watch resumes at the current state
-(`@alchemy.run/domain/src/Watch.ts:171-183`, as patched), so the frame carrying
+(`@alchemy.run/domain/src/Watch.ts:176-188`, as patched), so the frame carrying
 this tab's profile may never arrive. A superseded prediction stops deciding the
 screen. `Confirming` settles, and `Predicting` becomes `Sending` with
 `recorded: false`, which keeps the step in flight until its reply. A step runs
@@ -1187,7 +1188,8 @@ as `AuthFlow`. Domain names its own classes after their model and block since
 beta.85, as `<Model>.<Block><Kind>` (`className` and `named` in
 `@alchemy.run/domain/src/DurableObjects.ts:2588-2589` and
 `@alchemy.run/domain/src/Cloudflare/index.ts:270-271`), one class per block, not
-one per model, whatever the beta.86 release note says:
+one per model, whatever the beta.87 release note says
+(`website/src/content/docs/blog/2026-11-12-beta-87.md:59` in `repos/alchemy`):
 `Onboarding.ClientOnboardingAggregate`, `Onboarding.AccountWritePolicy`,
 `Onboarding.RemindersPolicy`, `Onboarding.ReminderDeliveryPolicy`,
 `Onboarding.AccountCaseRetentionPolicy`, `Onboarding.AccountCaseAlertsPolicy`
@@ -1269,7 +1271,7 @@ unchanged.
   Never capture request context at initialization, and never share an
   `RpcClient` or server across requests (see "Effect endpoint composition").
 - A service binding reaches the callee's whole `call`, so it cannot limit which
-  operations a caller runs. Alchemy beta.86 cannot serve a named
+  operations a caller runs. Alchemy beta.87 cannot serve a named
   `WorkerEntrypoint` from an Effect Worker: its generated entry module exports
   only the default bridge and the Durable Object and Workflow classes
   (`@alchemy.run/cloudflare/src/Workers/Sources/Rolldown.ts:190-248`). Give each
@@ -1299,12 +1301,12 @@ unchanged.
   (`apps/backend/src/api/AuthRoutes.ts`, through `makeForward` in `Forward.ts`).
   It hands the incoming `Request` to the binding's raw `fetch` and returns the
   auth Worker's `Response` as is, so status, `Location` and every `Set-Cookie`
-  survive. Do not forward through Alchemy's fetch client. At beta.86 its
+  survive. Do not forward through Alchemy's fetch client. At beta.87 its
   `HttpServerRequest` path forwards the native request
   (`@alchemy.run/cloudflare/src/Fetcher.ts:144-162`), but it wraps the answer in
   `HttpServerResponse.fromWeb` (`:171`), which strips every `Set-Cookie` and
   re-serialises it through `Cookies.fromSetCookie`
-  (`effect/src/http/HttpServerResponse.ts:1520-1529`). Its `HttpClientRequest`
+  (`effect/src/http/HttpServerResponse.ts:1542-1551`). Its `HttpClientRequest`
   path also rebuilds the request (`Fetcher.ts:120-127`). Only the raw `fetch`
   returns Better Auth's `Response` byte for byte (inferred from source, not
   measured).
@@ -1616,38 +1618,40 @@ unchanged.
   section 13). The mail links to the www-app's `/reset-password?token=…`, not to
   Better Auth's `GET reset-password/:token`, which stays closed, because a token
   in a path reaches `url.path` in every span unredacted
-  (`effect/src/http/internal/tracing.ts:24`). The page's `Referrer-Policy` is
-  `strict-origin`, so no request it sends names its address, and its first
-  Command takes the token out of the tab's address and history entry; the
-  browser's history of visited addresses keeps the full link, which works until
-  it is used, a change request with the current password or a reset through
-  another live link ends it, or 30 minutes pass. The `hooks.before` in
-  `packages/auth/src/AuthOptions.ts` forces `revokeOtherSessions: true`, so a
-  change ends every other session and starts a new one, which counts as a fresh
-  sign-in for `DeleteAccount`; `revokeSessionsOnPasswordReset` ends every
-  session on a reset, which starts none. The same hook answers a reset request
-  for an account with no `credential` account, an employee's or a magic-link
-  sign-up's, as Better Auth answers an unknown address, and mails nothing,
-  because Better Auth's reset would create a password for it
-  (`better-auth/dist/utils/password.mjs:35-42` at 1.7.10); whether such accounts
-  may set one is the owner's open decision. A reset link lives 30 minutes
-  (`passwordResetLinkLifetime`). A reset through a live link and a change that
-  carries the right current password delete the user's other pending reset links
-  with one adapter `deleteMany` in that hook, before Better Auth writes
-  anything, so a failed delete refuses a change whole and leaves the password
-  and sessions as they were; a second request leaves the first valid until one
-  is used. The hook checks the current password with Better Auth's own account
-  read and `password.verify`, so a session cookie without the password ends no
-  link, and it answers 401 when it reads no session. Each of Better Auth's
-  grouped writes, a reset's, a change's and a sign-up's, is one transaction:
-  Alchemy's `Drizzle` layer gives the adapter none, so `authDatabase`
-  (`apps/backend/src/auth/authDatabase.ts`) builds it with `transaction: true`,
-  and a failed step undoes its group (measured on local Postgres through
-  node-postgres on a one-connection pool; inferred through Hyperdrive until the
-  owner's cloud session checks it). The hook's link delete commits before the
-  transaction, and a magic-link verify, the email verify and
-  `revokeUnprovenAccountAccess` stay outside one (authentication guide section
-  13). The redacting logger drops Better Auth's
+  (`effect/src/http/internal/tracing.ts:27`): Effect redacts a path only for a
+  route that declares `redactedParams`
+  (`effect/src/http/HttpMiddleware.ts:359`), and no Pourover route does. The
+  page's `Referrer-Policy` is `strict-origin`, so no request it sends names its
+  address, and its first Command takes the token out of the tab's address and
+  history entry; the browser's history of visited addresses keeps the full link,
+  which works until it is used, a change request with the current password or a
+  reset through another live link ends it, or 30 minutes pass. The
+  `hooks.before` in `packages/auth/src/AuthOptions.ts` forces
+  `revokeOtherSessions: true`, so a change ends every other session and starts a
+  new one, which counts as a fresh sign-in for `DeleteAccount`;
+  `revokeSessionsOnPasswordReset` ends every session on a reset, which starts
+  none. The same hook answers a reset request for an account with no
+  `credential` account, an employee's or a magic-link sign-up's, as Better Auth
+  answers an unknown address, and mails nothing, because Better Auth's reset
+  would create a password for it (`better-auth/dist/utils/password.mjs:35-42` at
+  1.7.10); whether such accounts may set one is the owner's open decision. A
+  reset link lives 30 minutes (`passwordResetLinkLifetime`). A reset through a
+  live link and a change that carries the right current password delete the
+  user's other pending reset links with one adapter `deleteMany` in that hook,
+  before Better Auth writes anything, so a failed delete refuses a change whole
+  and leaves the password and sessions as they were; a second request leaves the
+  first valid until one is used. The hook checks the current password with
+  Better Auth's own account read and `password.verify`, so a session cookie
+  without the password ends no link, and it answers 401 when it reads no
+  session. Each of Better Auth's grouped writes, a reset's, a change's and a
+  sign-up's, is one transaction: Alchemy's `Drizzle` layer gives the adapter
+  none, so `authDatabase` (`apps/backend/src/auth/authDatabase.ts`) builds it
+  with `transaction: true`, and a failed step undoes its group (measured on
+  local Postgres through node-postgres on a one-connection pool; inferred
+  through Hyperdrive until the owner's cloud session checks it). The hook's link
+  delete commits before the transaction, and a magic-link verify, the email
+  verify and `revokeUnprovenAccountAccess` stay outside one (authentication
+  guide section 13). The redacting logger drops Better Auth's
   `Reset Password: User not found`, so a request whose mail goes out logs alike
   for every address; a failed send logs a line, without the address, and only a
   held address has one to fail. `apps/backend/test/auth/password.test.ts` and
@@ -1960,7 +1964,7 @@ decisions shape the next changes:
   timing. A failed callback backs off from 30 seconds, doubles for 8 attempts,
   then retries hourly (`AlarmCallback.ts:39-46`). These are retry schedules, not
   delivery deadlines.
-- Keep busy queues scheduled. Unpatched beta.86, as beta.84 and beta.85 did, can
+- Keep busy queues scheduled. Unpatched beta.87, as beta.84 to beta.86 did, can
   delete a backstop while a drain holds its 60-second lease, then lose the only
   wake if the drain fails (`packages/domain/src/DurableObjects.ts:352`, `:359`
   in `repos/alchemy`). The registered `@alchemy.run/domain` patch repairs that
@@ -2348,7 +2352,7 @@ decisions shape the next changes:
   `CaseErasure` erase and auth delete follow, and `Deleted` records nothing. It
   is a second command, not `DeleteAccount` with a second authorisation, because
   a command's middleware is fixed on the command and every Api serving it must
-  provide it (`@alchemy.run/domain/src/Command.ts:33-37`, `:261-265`;
+  provide it (`@alchemy.run/domain/src/Command.ts:34-38`, `:262-266`;
   `Api.ts:454-460`), so `DeleteAccount` on the maintenance Api would need a
   `Session`, and `ownWorkflow` admits only the client. Instead it declares
   `MaintenanceDeletionGate`, and `decide` rejects with
@@ -2397,7 +2401,7 @@ decisions shape the next changes:
   404, `transport`, exit 4. An older Onboarding Worker behind a current ingress
   routes the paths to `ClientOnboardingApi`, which answers the JSON preview with
   415 (`transport`) and an NDJSON deletion with an `Unknown request tag` defect
-  (`effect/src/rpc/RpcServer.ts:992-998`), so the CLI reports
+  (`effect/src/rpc/RpcServer.ts:991-997`), so the CLI reports
   `Unconfirmed (defect)`, exit 4 (traced, not measured). Either way nothing is
   recorded, and only deploying the current release lets a rerun succeed. Proven
   in `DeleteAccount.story.test.ts`, `clientMaintenanceReceiver.test.ts`, the
@@ -2584,11 +2588,12 @@ decisions shape the next changes:
   rollback below it through Alchemy also deletes every ledger row: a Durable
   Object class the previous deploy hosted and the current one does not is
   exported as `{ state: "deleted" }`
-  (`repos/alchemy/packages/cloudflare/src/Workers/WorkerProvider.ts:3597-3607`,
-  `:3726-3728`, `:5941-5943`), and Alchemy's own comment says deleting destroys
-  the namespace's data (`:3632-3636`; not measured). Retire `CaseErasureLedger`
-  only once no case has been erased for 37 days. The retention values are
-  engineering defaults chosen with the owner, not legal deadlines.
+  (`repos/alchemy/packages/cloudflare/src/Workers/WorkerProvider.ts:3601-3611`,
+  `:3714-3717`, `:3742-3744`, `:5965-5967`), and Alchemy's own comment says
+  deleting destroys the namespace's data (`:3636-3640`; not measured). Retire
+  `CaseErasureLedger` only once no case has been erased for 37 days. The
+  retention values are engineering defaults chosen with the owner, not legal
+  deadlines.
 - Count reminders from the last activity, in generations. Each
   `OnboardingStarted`, `ProfileSaved`, `TermsAccepted` and `OnboardingResumed`
   starts one: its `seq` (`generationOf` in
@@ -2790,21 +2795,21 @@ decisions shape the next changes:
   points, not UTF-16 units, so an emoji counts once. Not graphemes either: a
   joined emoji or a combining mark counts per code point, because Effect Schema
   has no grapheme check at the pin (`isMaxCodePoints`,
-  `effect/src/Schema.ts:8751-8766`) and a grapheme count would not bound the
+  `effect/src/Schema.ts:8700-8715`) and a grapheme count would not bound the
   body. A longer name fails the RPC payload decode, so the server answers a
   defect before `Session` or `decide` runs
-  (`effect/src/rpc/RpcServer.ts:1003-1020`). Only a client built before the
-  limit can send one; its call dies (`effect/src/rpc/RpcClient.ts:783-790`,
+  (`effect/src/rpc/RpcServer.ts:1002-1019`). Only a client built before the
+  limit can send one; its call dies (`effect/src/rpc/RpcClient.ts:790-797`,
   inferred for the www-app). `withRequestBounds`
   (`apps/backend/src/onboarding/RequestBounds.ts`) wraps
   `ClientOnboardingApi.fetch` in `onboarding/worker.ts`, because the RPC server
-  reads the whole body (`RpcServer.ts:1327-1329`). Since Effect 4.1 a Web
+  reads the whole body (`RpcServer.ts:1326-1328`). Since Effect 4.1 a Web
   request's `text` honours `MaxBodySize` when it is set
   (`effect/src/http/HttpServerRequest.ts:601-603`, `:661-686`), but it is unset
   by default (`effect/src/http/HttpIncomingMessage.ts:142-145`) and the
   Onboarding Worker sets none. A `POST` without `application/x-ndjson`, the type
   `Domain.protocolHttp` sends (`@alchemy.run/domain/src/Api.ts:1279-1282`,
-  `effect/src/rpc/RpcSerialization.ts:165`), gets an empty 415. One whose body
+  `effect/src/rpc/RpcSerialization.ts:171`), gets an empty 415. One whose body
   passes 2048 bytes gets 413, read no further than the chunk that passes it, and
   one with an empty or missing body gets 400: Effect 4.1 reads a missing body as
   an empty stream, so the two answer alike
@@ -2839,8 +2844,8 @@ decisions shape the next changes:
 - `Session` checks the id because only `Session` knows the actor. Since beta.85
   a Domain Api has no Api-level middleware (`ApiClass`,
   `@alchemy.run/domain/src/Api.ts:367-439`); each command and read declares its
-  own (`Command.ts:261-265`). Effect's RPC server wraps each middleware around
-  the previous ones in insertion order (`effect/src/rpc/RpcServer.ts:621-624`),
+  own (`Command.ts:262-266`). Effect's RPC server wraps each middleware around
+  the previous ones in insertion order (`effect/src/rpc/RpcServer.ts:620-623`),
   so a later entry in a command's `middleware: [...]` runs first, against
   `Middleware.ts:5-7`, which says the first runs first (inferred from the same
   source). The maintenance commands therefore declare `MaintenanceCommandId`
@@ -2880,11 +2885,12 @@ decisions shape the next changes:
   hash and the class names, and the beta.86 upgrade moved the patch to
   `@alchemy.run/domain` with a new hash
   (`docs/guides/domain-jurisdiction-patch.md` section 2). The gate passed again
-  on 2026-11-13, at `8ca6b4b91b`, under the beta.86 patch `45136cf2…`, which
-  `main` still pins (run alone, 1 of 1). Pull request #105 then rewrote the
-  gate's test and helpers without changing the patch, and the gate has not run
-  since. Rerun it whenever that hash changes. It observes the classes its
-  fixture model's host builds
+  on 2026-11-13, at `8ca6b4b91b`, under the beta.86 patch `45136cf2…` (run
+  alone, 1 of 1). Pull request #105 then rewrote the gate's test and helpers
+  without changing the patch, and the gate has not run since. The beta.87
+  upgrade re-created the patch with the same hunks, only shifted in `Watch.ts`,
+  under a new hash, `c18af836…`, so the gate is due again. Rerun it whenever
+  that hash changes. It observes the classes its fixture model's host builds
   (`apps/infra/test/domain-placement/NativeObservation.ts`), the `CounterTotal`
   View's `Counters.CounterTotalView` among them
   (`apps/infra/test/local/domain-jurisdiction/model.ts:178`, `:201`;
@@ -2980,8 +2986,8 @@ Object and its Worker, with or without gradual deployments
   it after the switch (inferred).
 - **The beta.85 upgrade changed the Domain wire, so it deploys whole.** Domain
   beta.85 nests a command's fields under `input`,
-  `{ target, commandId?, input }` (`@alchemy.run/domain/src/Command.ts:46-51`,
-  `:248-252`), sends each `watch` frame as `{ state, cursor }`
+  `{ target, commandId?, input }` (`@alchemy.run/domain/src/Command.ts:47-52`,
+  `:249-253`), sends each `watch` frame as `{ state, cursor }`
   (`ReadRpcs.ts:27-28`), ends an `events` read's history with a `CaughtUp` frame
   (`Read.ts:26-34`) and adds `correlationId` to every envelope
   (`Aggregate.ts:45-61`). It ships no reader for the old forms, so no expand
@@ -3032,7 +3038,7 @@ Object and its Worker, with or without gradual deployments
   `ClientOnboardingApi`, and the page reads the `ClientProgress` View instead. A
   www-app tab from before it names reads the new server does not serve: a
   one-off read gets the RPC server's `Unknown request tag` defect
-  (`effect/src/rpc/RpcServer.ts:992-998`), and a watch's upgrade gets 400
+  (`effect/src/rpc/RpcServer.ts:991-997`), and a watch's upgrade gets 400
   `Unknown live read` (`@alchemy.run/domain/src/Api.ts:846`; both inferred, not
   measured). A new client finds no View on an older server. So the Workers and
   the www-app deploy from one head again, and an open tab must reload.
@@ -3062,6 +3068,31 @@ Object and its Worker, with or without gradual deployments
   is `ClientOnboardingState`, so `mixed-version.test.ts`'s fixtures already
   cover what a tab and the View's snapshot decode, and "a new state case reaches
   an open tab as itself" holds unchanged, now through the View.
+- **The beta.87 upgrade tightens an empty command input and stores nothing
+  new.** Domain beta.87 types a command or query that declares no input fields
+  as an empty JSON object (alchemy-run/alchemy#3291): its RPC payload's `input`
+  is `Schema.Record(Schema.String, Schema.Never)` where it was
+  `Schema.Struct({})` (`inputSchema`,
+  `@alchemy.run/domain/src/internal.ts:19-22`, called at `Command.ts:253` and
+  `Query.ts:326`). The old schema accepted any value but `null`, a string, an
+  array or an object with keys included; the new one refuses all of them and
+  accepts `{}` (measured with a probe on 2026-12-01). Every Pourover sender
+  sends `input: {}` to `StartOnboarding`, `AcceptTerms`, `Submit`,
+  `StopReminders` and `DeleteAccount`, which both forms accept and encode alike,
+  so a tab built on beta.86 and a beta.87 server, or the reverse, converge
+  (traced; `middleware-wire.test.ts` and the byte counts of
+  `RequestBounds.test.ts` pass unchanged, measured). The maintenance Apis
+  declare no command without input. Only the OpenAPI documents change: those
+  five requests' `input` reads
+  `{ "type": "object", "additionalProperties": false }` where it read
+  `{ "not": { "type": "null" } }`
+  (`packages/onboarding/openapi/ClientOnboardingApi.json`). A stored job's input
+  is not decoded through this schema (traced from the two call sites). beta.87
+  leaves `DurableObjects.ts`, `Cloudflare/index.ts`, `Kernel.ts` and `Api.ts` of
+  `@alchemy.run/domain` as beta.86 had them, so no stored form or class name
+  changes and the beta.86 head stays the rollback floor of the Onboarding
+  Worker. The Workers, the www-app and `tools/client-maintenance` still deploy
+  from one head, as every release does.
 - **Domain events are append-only.** Never rename, remove or retag an event, and
   change an event's schema only additively, with a new optional field or a new
   event beside the old ones. Domain decodes each stored or delivered event by
@@ -3100,7 +3131,7 @@ Object and its Worker, with or without gradual deployments
   without a generation, including a `Churned` state's nested `resume`, and no
   running Worker writes one; keep both fixture sets in the test until then. The
   test also shows that a client built before `churned` cannot decode it, so its
-  call dies (`effect/src/rpc/RpcClient.ts:783-790`). `churned` skipped the
+  call dies (`effect/src/rpc/RpcClient.ts:790-797`). `churned` skipped the
   expand step because no client app existed before it; the www-app was built
   with it. Every stage now deploys the www-app, and an open tab keeps the bundle
   it loaded, so a new `ProgressState` value needs the expand step. Reminder mail
@@ -3157,7 +3188,7 @@ Object and its Worker, with or without gradual deployments
   stage without `DeleteAccount`'s freshness rejection,
   `ReauthenticationRequired`, and a www-app that decodes it. Without the
   rejection an old session can delete the account, and a www-app built before
-  the tag gets a defect for it (`effect/src/rpc/RpcClient.ts:783-790`). The
+  the tag gets a defect for it (`effect/src/rpc/RpcClient.ts:790-797`). The
   stack deploys from its head, so the release that first serves `DeleteAccount`
   carries `ReauthenticationRequired` and its www-app reader too. The release
   after it is the churn expiry writer: `Reminders` armed `expire:<g>` from each
@@ -3244,7 +3275,7 @@ Object and its Worker, with or without gradual deployments
 - **`DeleteAuthUser` ships on the auth Worker before any caller.** The callee
   deploys first, as "Readers deploy before writers" orders. An Onboarding Worker
   that calls it before its auth Worker serves it gets the RPC server's
-  `Unknown request tag` defect (`effect/src/rpc/RpcServer.ts:992-998`), so the
+  `Unknown request tag` defect (`effect/src/rpc/RpcServer.ts:991-997`), so the
   delivery dies and the policy redelivers it after the switch (inferred).
 - **Password change and reset ship in one deploy.** The auth Worker opens the
   three routes and the www-app starts calling them in the same release. Every
@@ -3327,7 +3358,7 @@ which would otherwise send every git call to the pushing repository.
 with `pnpm patch` and `pnpm patch-commit`: the Domain patch, below, and the
 Drizzle patch, the last bullet of this section.
 
-- `patches/@alchemy.run__domain@2.0.0-beta.86.patch` patches the Domain host,
+- `patches/@alchemy.run__domain@2.0.0-beta.87.patch` patches the Domain host,
   which beta.86 moved from `@alchemy.run/cloudflare/src/Domain/index.ts` into
   `@alchemy.run/domain/src/DurableObjects.ts`, shared by the Cloudflare, Rivet
   and Effect Cluster adapters, and the Domain package's `Api.ts`, `Watch.ts`,
@@ -3344,7 +3375,7 @@ Drizzle patch, the last bullet of this section.
   ownership before starting each row, before acknowledging it and before
   releasing the lease (`ensureHeld`, `acknowledge` and `release`,
   `DurableObjects.ts:410-428`). No check stops a row already started, so a row
-  can run twice. beta.86 still returns from a busy lease without a wake and
+  can run twice. beta.87 still returns from a busy lease without a wake and
   deletes the lease blindly (`packages/domain/src/DurableObjects.ts:352`, `:359`
   in `repos/alchemy`). It does give the backstop its rows as progress (`:380`),
   and its Cloudflare adapter runs a kick outside the alarm pass that staged it
@@ -3391,12 +3422,15 @@ Drizzle patch, the last bullet of this section.
   (measured on 2026-11-11). On beta.86 with this patch and
   `DomainCloudflare.providers()` in every local stack, both pass alone,
   `redelivery.test.ts` 11 of 11, its overlap case included, and
-  `queue-faults.test.ts` 2 of 2 (measured on 2026-11-13). A full `test:local`
-  run failed some of them on beta.84, with fixture transport errors, and on
-  beta.85, with missed timings that are not explained. On beta.86 it failed the
-  `queue-faults.test.ts` ended-pass case, because the case counted the View
-  catch-up's transactions on the same object; the case no longer counts them
-  ("Scope reliability claims" under "Durable onboarding workflows").
+  `queue-faults.test.ts` 2 of 2 (measured on 2026-11-13). On beta.87 with the
+  re-created patch, both pass alone, `redelivery.test.ts` 4 of 4, its other
+  cases now on the in-process host, and `queue-faults.test.ts` 2 of 2 (measured
+  on 2026-12-01). A full `test:local` run failed some of them on beta.84, with
+  fixture transport errors, and on beta.85, with missed timings that are not
+  explained. On beta.86 it failed the `queue-faults.test.ts` ended-pass case,
+  because the case counted the View catch-up's transactions on the same object;
+  the case no longer counts them ("Scope reliability claims" under "Durable
+  onboarding workflows").
 - Durable Object jurisdictions are upstream since beta.85, so the patch carries
   none: `DomainCloudflare.layerDurableObjects(options?)`
   (`packages/domain/src/Cloudflare/index.ts:505-544`),
@@ -3469,7 +3503,8 @@ Drizzle patch, the last bullet of this section.
   under both the EU and the unrestricted factory, 300 events past the 128-key
   delete limit included; local workerd enforces neither that limit nor
   jurisdictions. It passes on beta.86 with this patch, 21 of 21 run alone on
-  2026-11-12, the unlisting and the four View cases included.
+  2026-11-12, the unlisting and the four View cases included, and on beta.87
+  with the re-created patch, 21 of 21 run alone on 2026-12-01.
   `tools/vendored-repos/test/domain-erasure-patch.test.ts` fails when the
   vendored Domain host (`DurableObjects.ts` and every file under `Cloudflare/`),
   its platform contract or its backfill (`Backfill.ts`) matches any of `erase`,
@@ -3510,7 +3545,7 @@ Drizzle patch, the last bullet of this section.
   forever. That test fails in `pnpm check` instead.
 - The registration hunk lists an aggregate instance in its model's backfill
   directory only for an accepted decision, and never inside its exclusive
-  section. Upstream beta.86's `send` and scheduled-job callback list it before
+  section. Upstream beta.87's `send` and scheduled-job callback list it before
   deciding (`packages/domain/src/DurableObjects.ts:857`, `:885` in
   `repos/alchemy`), so a signed-in client's command naming any id, which
   `ownWorkflow` refuses, stores `registered`, `bf:id` and a `DomainDirectory`
@@ -3586,7 +3621,7 @@ Drizzle patch, the last bullet of this section.
   latest entry for a Stream before streaming
   (`@alchemy.run/domain/src/Api.ts:662`, `:727-735`), and the patched
   `markCaughtUp` puts the key's current state first in a live read's history, as
-  a judged item that sends nothing (`@alchemy.run/domain/src/Watch.ts:131-150`).
+  a judged item that sends nothing (`@alchemy.run/domain/src/Watch.ts:136-155`).
   A `validate` that allows past entries but refuses the current state now
   refuses the read at once. `ClientProgress.test.ts` and
   `apps/infra/test/local/case-erasure-ledger.test.ts` show a foreign `events`
@@ -3627,11 +3662,11 @@ Drizzle patch, the last bullet of this section.
   (`DurableObjects`, `Foldkit` and `Cloudflare/index`). The `lib` files are
   tsrs's emit of the patched `src`, which reproduces the published `lib` from
   the unpatched `src` byte for byte, apart from the trailing `sourceMappingURL`
-  line (measured on 2026-11-12 for each file).
-  `docs/guides/domain-jurisdiction-patch.md` gives the build (section 2), the
-  erasure, registration, read-validation and adapter hunks and the beta.86
-  layout they follow (section 5), each retirement condition (section 6) and the
-  patch hash (section 2).
+  line (measured on 2026-11-12 for each file, and again on beta.87 on
+  2026-12-01). `docs/guides/domain-jurisdiction-patch.md` gives the build
+  (section 2), the erasure, registration, read-validation and adapter hunks and
+  the beta.86 layout they follow (section 5), each retirement condition
+  (section 6) and the patch hash (section 2).
 - The hunk groups retire separately. The Domain patch is keyed by the exact
   version, and pnpm refuses to install an unused patch, so every
   `@alchemy.run/domain` bump must re-create or delete it.
@@ -3646,7 +3681,7 @@ Drizzle patch, the last bullet of this section.
   version, and `@alchemy.run/domain` is compared against `repos/alchemy` like
   every other pin. The retirement tests read `repos/alchemy`, so they rely on
   that check to keep the vendored copy at the installed version.
-- `patches/@alchemy.run__drizzle@2.0.0-beta.86.patch` lets every stack that
+- `patches/@alchemy.run__drizzle@2.0.0-beta.87.patch` lets every stack that
   declares `Drizzle.Schema` over existing migrations plan. Since beta.85,
   `detectDrift` copies `out` into an absolute temporary folder and upgrades the
   copy with `drizzle-kit up` (`makeTempDirectoryScoped` and `upgradeFolder`,
@@ -3960,31 +3995,33 @@ or report a test result.
   records what was taken, what was left off and why. Narrow an `any` from a
   foreign type before it reaches a typed binding; a suppression names the
   foreign type.
-- **Every Effect language service rule is on but four.** `anti-slop`'s own setup
+- **Every Effect language service rule is on but five.** `anti-slop`'s own setup
   turns every `@effect/tsgo` rule to `error` except
   `missing-pipeable-signature`. Here the `strict` preset's 100 rules, but for
-  `unstable-api-usage`, and 50 named ones are on. 42 of the named ones were
+  `unstable-api-usage`, and 51 named ones are on. 42 of the named ones were
   turned on on 2026-11-15: 17 had no finding, and 25 had 1,972 findings, all
-  cleared (`tools/oxlint/anti-slop/UPSTREAM.md:89-91`). Three outside the preset
+  cleared (`tools/oxlint/anti-slop/UPSTREAM.md:89-91`). Four outside the preset
   stay off. `api-stability-leak` reports every exported type that names an
   `effect/unstable/*` API, which the HTTP API, RPC and platform layers here all
   do, 1,262 findings on 2026-11-15; it stays off by the owner's decision.
   `missing-pipeable-signature` stays off, as in the fork. `prefer-barrel-import`
-  is the opposite of namespace imports. `unstable-api-usage`, which the preset
-  holds, stays off in oxlint ("Lint warnings fail" below).
-  `apps/infra/.oxlintrc.json` turns `async-function` off for `test/browser/**`,
-  because Playwright's test, fixture and page callbacks are async functions by
-  its API. The rules ask for these forms:
+  is the opposite of namespace imports. `prefer-schema-over-json` is deprecated
+  for `global-json` and `global-json-in-effect`
+  (`node_modules/@effect/tsgo/README.md`, the rule table), which are on.
+  `unstable-api-usage`, which the preset holds, stays off in oxlint ("Lint
+  warnings fail" below). `apps/infra/.oxlintrc.json` turns `async-function` off
+  for `test/browser/**`, because Playwright's test, fixture and page callbacks
+  are async functions by its API. The rules ask for these forms:
   - Effect's `Array` and `String` functions instead of native array and string
     methods (`prefer-effect-array`, `prefer-effect-string`), data-first, as
     `Array.map(xs, f)`, and a chain as
     `Function.pipe(xs, Array.filter(p), Array.map(f))`. `String`'s functions are
     curried, as `String.includes(token)(text)`
-    (`repos/effect/packages/effect/src/String.ts:494`). A lookup returns an
+    (`repos/effect/packages/effect/src/String.ts:532`). A lookup returns an
     `Option`: `Array.findFirst` and `Array.findFirstIndex`
     (`repos/effect/packages/effect/src/Array.ts:1724-1809`), and
     `String.indexOf`, `String.lastIndexOf`, `String.match` and `String.charAt`
-    (`repos/effect/packages/effect/src/String.ts:615-727`).
+    (`repos/effect/packages/effect/src/String.ts:653-765`).
   - `effect/Function` as a namespace import too,
     `import * as Function from "effect/Function"` (`prefer-namespace-import`).
   - A service key that is its module's path under the workspace's package name,
@@ -3994,8 +4031,8 @@ or report a test result.
   - JSON through Schema:
     `Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))` and its decode,
     with `{ space: 2 }` for indented output (`fromJsonString`,
-    `repos/effect/packages/effect/src/Schema.ts:9918-9927`).
-    `Schema.UnknownFromJsonString` is `@internal` (`:9928-9929`); do not use it.
+    `repos/effect/packages/effect/src/Schema.ts:9832-9841`).
+    `Schema.UnknownFromJsonString` is `@internal` (`:9842-9843`); do not use it.
   - `DateTime` for time; a fixed `Date` that a foreign interface needs is
     `DateTime.toDate(DateTime.makeUnsafe(…))`. A random id is the `SecureRandom`
     service's `uuidV4()` (`effect/crypto/SecureRandom`), which Alchemy's Worker
@@ -4032,10 +4069,11 @@ or report a test result.
     `tools/client-maintenance/test/ClientMaintenance.test.ts` and
     `tools/pr-media/test/PrMedia.test.ts`, because `NodeHttpServer.make` takes
     Node's `createServer`.
-  - `assert(Exit.isFailure(exit))` stays a direct call under a
-    `missed-pipeable-opportunity` suppression, because
+  - `assert(Exit.isFailure(exit))` stays a direct call, because
     `exit.pipe(Exit.isFailure, assert)` drops the assertion signature that
-    narrows `exit` for the lines below.
+    narrows `exit` for the lines below. Since `@effect/tsgo` 0.74.1
+    `missed-pipeable-opportunity` no longer reports such a call, so it takes no
+    suppression (measured: the bump left 24 of them unused).
   - Bind `actual` to a `const` before `assert.deepStrictEqual(actual, expected)`
     when it holds generic calls such as `Array.map`. Both arguments share one
     type parameter (`deepStrictEqual<T>(actual: T, expected: T)` in
@@ -4232,13 +4270,13 @@ is missing.
   `pnpm exec effect-tsgo unpatch --oxlint`, and separately `unpatch --tsrs`,
   each made it miss the cache and fail 53 tests, and after patching again it hit
   the cache and passed (measured). The patch also rewrites oxlint's
-  `dist/index.d.ts`, which only types read, and the `tsgolint` of the
-  `oxlint-tsgolint` that pnpm still installs as oxlint's peer, which oxlint does
-  not start while `tsrs-lint` is there. Cache another task that runs these
-  binaries only on the same evidence. A miss costs time: the rule proof's
-  comparison test starts oxlint, and through it tsrs, 18 times, one at a time,
-  and took 11.6 s at load 6.7, 12.9 s for the file (measured on 2026-11-19), and
-  the whole package task takes about 25 s inside `pnpm check`.
+  `dist/index.d.ts`, which only types read, and the `tsgolint` of an installed
+  `oxlint-tsgolint`, which oxlint does not start while `tsrs-lint` is there.
+  Since the `@effect/tsgo` 0.74.1 bump none is installed (below). Cache another
+  task that runs these binaries only on the same evidence. A miss costs time:
+  the rule proof's comparison test starts oxlint, and through it tsrs, 18 times,
+  one at a time, and took 11.6 s at load 6.7, 12.9 s for the file (measured on
+  2026-11-19), and the whole package task takes about 25 s inside `pnpm check`.
 - Typecheck is one root task, `tsrs --build` over the root project references,
   not a `typecheck` script per package. tsrs (`oxc-project/tsrs`) is a Rust
   drop-in replacement for the TypeScript 7 compiler; `7.1.0-beta.tsrs2` tracks
@@ -4558,7 +4596,7 @@ is missing.
   `tools/oxlint/pourover/` import `node:path` under an
   `effecttsgo/node-builtin-import` suppression, as `effect-tests.ts:7-8` does,
   and `import-boundaries.ts` also imports `node:url`, because oxlint calls a
-  rule's visitors synchronously and Effect 4.1.4 exposes its POSIX `Path`, file
+  rule's visitors synchronously and Effect 4.1.7 exposes its POSIX `Path`, file
   URL conversion included, only through `Path.layer` (`effect/src/Path.ts:931`),
   which needs an Effect runtime.
 - Read environment variables through Effect `Config`, never `process.env`.
@@ -4578,7 +4616,7 @@ is missing.
   also rejects native `Uint8Array` construction, constructor references, and
   `from`/`of` operations. Preserve existing buffers through Effect HTTP
   body/stream helpers and use Effect encoding or Schema codecs for encoded
-  bytes. Effect 4.1.4 has no general `effect/Uint8Array` module; do not invent
+  bytes. Effect 4.1.7 has no general `effect/Uint8Array` module; do not invent
   that import. Byte type annotations remain valid. Where an Effect import
   shadows a native type, write `globalThis.Array<T>`.
   `pourover-effect-globals/shadowed-native-type` fails a bare `Array<T>`,
@@ -4914,28 +4952,33 @@ is missing.
   adds the Effect language service to tsrs and the `effecttsgo` rules to oxlint.
   Bump `oxlint`, `@oxlint/plugins`, `tsrs` and `@effect/tsgo` together; the
   patch only supports the versions in the "Supported Package Versions" table of
-  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.73.2`
-  lists tsrs `7.1.0-beta.tsrs2` and `7.1.0-beta.tsrs3`, and Oxlint `1.91.0` to
-  `1.94.0`. tsrs renamed its versions after `0.25.0-ts7.1.0-beta`, so the newest
-  tsrs on npm may be past the table; pin one the table lists. In a pnpm tree
-  `node_modules/.bin/effect-tsgo` is the locked version, so run `pnpm install`
-  after changing the pin and before patching.
+  `@effect/tsgo`'s README (`node_modules/@effect/tsgo/README.md`). `0.74.1`
+  lists tsrs `7.1.0-beta.tsrs2`, `7.1.0-beta.tsrs4` and `7.1.0-beta.tsrs5`,
+  Oxlint `1.93.0` to `1.95.0`, and `oxlint-tsgolint` `7.0.2006` and `7.0.2009`.
+  It refuses any other installed version of these, `oxlint-tsgolint` included,
+  and fails `pnpm install`. tsrs renamed its versions after
+  `0.25.0-ts7.1.0-beta`, so the newest tsrs on npm may be past the table; pin
+  one the table lists. In a pnpm tree `node_modules/.bin/effect-tsgo` is the
+  locked version, so run `pnpm install` after changing the pin and before
+  patching.
 - tsrs is also oxlint's type-aware backend. Since Oxlint 1.92, oxlint runs
   `node_modules/.bin/tsrs-lint`, the tsrs package's `tsrs --lint`, before the Go
   `tsgolint` (`try_find_tsgolint_executable` in
   `crates/oxc_linter/src/tsgolint.rs` at `oxlint_v1.93.0` in `oxc-project/oxc`),
   and the patched tsrs carries the `effecttsgo` rules. `oxlint-tsgolint` is no
-  dependency of this repository, but pnpm still installs it as oxlint's peer
-  (`oxlint@1.94.0(oxlint-tsgolint@7.0.2007)` in `pnpm-lock.yaml`); oxlint starts
-  `tsrs-lint` and not it (measured on 2026-11-19), and `OXLINT_TSGOLINT_PATH`
-  overrides the choice. Measured on 2026-11-17 on one machine, three runs each
-  of the full `pnpm lint` over 595 files: 5.8 to 6.9 s wall and 1.33 to 1.37 GB
-  peak RSS on tsrs `0.25.0`, against 11.5 to 13.2 s and 2.5 to 2.7 GB on
-  `oxlint-tsgolint` `7.0.2007` under the same Oxlint 1.93.0, and 13.6 to 16.1 s
-  and 2.3 to 2.5 GB before the upgrade (Oxlint 1.88.0, tsgolint `7.0.2004`).
-  Both backends reported the same 9 diagnostics, at the same lines, before they
-  were fixed. A file that trips `no-floating-promises`, `global-json-in-effect`
-  and `missing-return-yield-star` reports all three on either backend. Oxlint's
+  dependency of this repository. pnpm kept it as oxlint's optional peer,
+  `7.0.2007`, until the `@effect/tsgo` 0.74.1 bump, whose patch refused that
+  version; the re-resolved lockfile installs none (`oxlint@1.94.0` in
+  `pnpm-lock.yaml`). oxlint starts `tsrs-lint` and not it (measured on
+  2026-11-19), and `OXLINT_TSGOLINT_PATH` overrides the choice. Measured on
+  2026-11-17 on one machine, three runs each of the full `pnpm lint` over 595
+  files: 5.8 to 6.9 s wall and 1.33 to 1.37 GB peak RSS on tsrs `0.25.0`,
+  against 11.5 to 13.2 s and 2.5 to 2.7 GB on `oxlint-tsgolint` `7.0.2007` under
+  the same Oxlint 1.93.0, and 13.6 to 16.1 s and 2.3 to 2.5 GB before the
+  upgrade (Oxlint 1.88.0, tsgolint `7.0.2004`). Both backends reported the same
+  9 diagnostics, at the same lines, before they were fixed. A file that trips
+  `no-floating-promises`, `global-json-in-effect` and
+  `missing-return-yield-star` reports all three on either backend. Oxlint's
   `--type-check` would fold the type-check into that pass; `pnpm typecheck`
   stays `tsrs --build`, whose incremental build answers in about 0.1 s when
   nothing changed.
@@ -5012,7 +5055,7 @@ Keep Vitest file isolation enabled.
 Allocate mutable fixtures per test or Effect scope. Treat `it.layer` services as
 shared state. Since beta.85 a `Domain.InMemory` platform keeps each model's
 storage when the model is built again on it, as a redeploy
-(`@alchemy.run/domain/src/InMemory.ts:363-370`), so make a platform per test.
+(`@alchemy.run/domain/src/InMemory.ts:364-371`), so make a platform per test.
 Run Effects through `@effect/vitest` and await scoped cleanup of fibers,
 processes, sockets, subscriptions and temporary files. Do not detach work beyond
 its owning test. Cleanup failures fail checks.

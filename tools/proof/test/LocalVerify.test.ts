@@ -132,7 +132,6 @@ describe("verifyCommits", () => {
             verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(error.missing).toEqual([
@@ -214,7 +213,6 @@ describe("verifyCommits", () => {
             verifyCommits({ root, commits: [code], remote: "origin", held: [], refs: [] }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([code]);
@@ -406,7 +404,6 @@ describe("verifyCommits", () => {
               verifyCommits({ root, commits: [lower], remote: "origin", held: [], refs: [] }),
             );
 
-            // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
             assert(Schema.is(ReceiptMissing)(error));
 
             expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([lower]);
@@ -422,7 +419,6 @@ describe("verifyCommits", () => {
             verifyCommits({ root, commits: [lower], remote: "/some/url.git", held: [upper], refs: [] }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([lower]);
@@ -462,7 +458,6 @@ describe("verifyCommits", () => {
             verifyCommits({ root, commits: [failing], remote: "origin", held: [], refs: [] }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([failing]);
@@ -483,7 +478,6 @@ describe("verifyCommits", () => {
             }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.refs)).toEqual([["refs/notes/commits"]]);
@@ -503,7 +497,6 @@ describe("verifyCommits", () => {
             verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
           );
 
-          // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the assertion signature narrows error.
           assert(Schema.is(ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([commit]);
