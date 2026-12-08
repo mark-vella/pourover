@@ -409,6 +409,10 @@ const reminderMail = testsIn("apps/backend/test/onboarding/ReminderMail.test.ts"
 
 const reminderRecorder = testsIn("apps/backend/test/onboarding/ReminderRecorder.test.ts");
 
+const recordingOffsets = testsIn("apps/backend/test/onboarding/recording/ReminderOffsets.test.ts");
+
+const recordingCaseTimings = testsIn("apps/backend/test/onboarding/recording/CaseTimings.test.ts");
+
 const requestBounds = testsIn("apps/backend/test/onboarding/RequestBounds.test.ts");
 
 const ledger = testsIn("apps/backend/test/onboarding/ledger/CaseErasureLedger.test.ts");
@@ -563,7 +567,7 @@ export const promises = {
         modelApi("a client reaches only its own commands and reads, and every one of them runs Session"),
         besides(
           "fails when an error one of the three onboarding Apis can answer, Session's Unauthorized included, has no description; removing Unauthorized's broke it",
-          apiDescriptions("has a description on each error, but Domain's own ConsistencyTimeout"),
+          apiDescriptions("has a description on each error, but Domain's own ConsistencyTimeout and CommandIdReused"),
         ),
         clientProgress("lets only the client the key names read it, and no one without a session"),
         hostedApi("starts the owner's workflow once through the Session middleware and refuses everyone else"),
@@ -1191,9 +1195,8 @@ export const promises = {
           "retries as the next attempt, replies the decision, and the account write completes the workflow",
         ),
         resolveResolution("abandons the attempt, replies the decision, and writes no account"),
-        resolveResolution(
-          "answers a resend with another action or attempt with the first decision, and records nothing",
-        ),
+        resolveResolution("answers a resend of the same request with the first decision, and records nothing"),
+        resolveResolution("refuses a resend under the request id with another action or attempt, recording nothing"),
         resolveResolution("refuses a sender without record authority, records nothing, and reserves no request id"),
         maintenanceApi("the owner reaches only the account resolution, never a scheduled case timer"),
         maintenanceApi("every maintenance request checks its command id before any other middleware runs"),
@@ -1204,7 +1207,7 @@ export const promises = {
         maintenanceInspection("shows an open case's outcome with its clock, and nothing of its profile"),
         maintenanceInspection("shows a pending write without a case as it was, with no clock"),
         receiver(
-          "retries one stuck account write for an admitted request, and a later resend returns that first decision",
+          "retries one stuck account write for an admitted request, a later resend returns that first decision, and one with another action is refused",
         ),
         receiver("abandons one stuck account write for an admitted request, and writes the account no more"),
         receiver(
@@ -1298,6 +1301,10 @@ export const promises = {
         reminderMail("reports every failure that may pass on a later try as unavailable, so the policy redelivers it"),
         reminderMail("gives up on an attempt that has not finished after 8 seconds, as unavailable"),
         reminderRecorder("records each reminder under its recipient and record time, in send order, and sends nothing"),
+        besides(
+          "the test stacks' short reminder offsets, which the local and deployed reminder cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed",
+          recordingOffsets("the recording entry reads REMINDER_OFFSETS as its binding wrote it"),
+        ),
         reminderRecorder("reports a failed KV write as unavailable mail, so the policy redelivers the reminder"),
         hostedApi("mails each due reminder once to the owner's address, and none after the owner stops reminders"),
         hostedApi("fails a reminder the mail service cannot take yet, so the platform redelivers it, without a send"),
@@ -1479,6 +1486,10 @@ export const promises = {
     cells: {
       check: scheduled(
         caseRetentionStory("reviews at 7 days, warns at 28 and expires at 30 from the first permanent failure"),
+        besides(
+          "the test stacks' short case timings, which the local and deployed retention cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed",
+          recordingCaseTimings("the recording entry reads ACCOUNT_CASE_TIMINGS as its binding wrote it"),
+        ),
         caseRetentionStory("keeps every timer at its first time across a retry and a second failure"),
         caseRetentionStory("reviews a case once when a retry fails again after its review"),
         caseRetentionStory("records nothing for a timer that names another case's opening seq"),
@@ -2049,7 +2060,7 @@ export const fileGuards = {
   "apps/www-app/src/pages/onboarding/watchClientProgress.ts": ["liveProgress"],
   "apps/www-app/src/pages/account/update.ts": ["accountDeletionByClient"],
   "tools/client-maintenance/src/main.ts": ["ownerResolution", "accountDeletionByOwner", "restoreReapply"],
-  "patches/@alchemy.run__domain@2.0.0-beta.87.patch": [
+  "patches/@alchemy.run__domain@2.0.0-beta.88.patch": [
     "oneCommandAtATime",
     "queueRecovery",
     "liveProgress",

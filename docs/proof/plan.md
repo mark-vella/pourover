@@ -58,12 +58,12 @@ Their test files need no cell until the area is covered. Every test file of the 
 | [accountWrite](#accountwrite) | 44 tests | not run | not applicable | 1 test | 1 test, part | not run |
 | [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 5 tests, part | not applicable | not run |
 | [accountResolution](#accountresolution) | 26 tests | not applicable | not applicable | 2 tests | 1 test | not run |
-| [ownerResolution](#ownerresolution) | 22 tests | not applicable | not applicable | 3 tests | not applicable | not run |
-| [reminders](#reminders) | 21 tests | not applicable | not applicable | not run | not applicable | not run |
+| [ownerResolution](#ownerresolution) | 23 tests | not applicable | not applicable | 3 tests | not applicable | not run |
+| [reminders](#reminders) | 22 tests | not applicable | not applicable | not run | not applicable | not run |
 | [churn](#churn) | 9 tests | not applicable | not applicable | 1 test, part | not run | not run |
 | [stopReminders](#stopreminders) | 29 tests | not applicable | not applicable | 2 tests, part | not run | not run |
 | [workflowExpiry](#workflowexpiry) | 20 tests | not applicable | not applicable | 1 test | not run | not run |
-| [caseRetention](#caseretention) | 32 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
+| [caseRetention](#caseretention) | 33 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
 | [erasureLedger](#erasureledger) | 7 tests | not applicable | not applicable | 1 test | not applicable | not run |
 | [restoreReapply](#restorereapply) | 31 tests | not applicable | not applicable | 4 tests | not applicable | not run |
 | [accountDeletionByClient](#accountdeletionbyclient) | 42 tests | 3 tests | not applicable | 2 tests | 4 tests | not run |
@@ -114,7 +114,7 @@ Only the signed-in client reads or changes their own workflow; another client, a
   - `packages/onboarding/test/ClientOnboarding.story.test.ts`: refuses a superadmin on their own user id and records nothing
   - `packages/onboarding/test/ClientOnboarding.model.test.ts`: keeps seven laws over generated command sequences (beside the proof: generated command sequences on Domain.InMemory check, after every step, that a step by another client is refused and records nothing (law 5); dropping ownWorkflow from StopReminders broke it)
   - `packages/onboarding/test/ClientOnboardingApi.test.ts`: a client reaches only its own commands and reads, and every one of them runs Session
-  - `packages/onboarding/test/descriptions.test.ts`: has a description on each error, but Domain's own ConsistencyTimeout (beside the proof: fails when an error one of the three onboarding Apis can answer, Session's Unauthorized included, has no description; removing Unauthorized's broke it)
+  - `packages/onboarding/test/descriptions.test.ts`: has a description on each error, but Domain's own ConsistencyTimeout and CommandIdReused (beside the proof: fails when an error one of the three onboarding Apis can answer, Session's Unauthorized included, has no description; removing Unauthorized's broke it)
   - `packages/onboarding/test/ClientProgress.test.ts`: lets only the client the key names read it, and no one without a session
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: starts the owner's workflow once through the Session middleware and refuses everyone else
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: answers every call without a session with Unauthorized
@@ -434,7 +434,8 @@ The owner inspects, retries or abandons one stuck account write with pnpm client
 - **check**, scheduled:
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: retries as the next attempt, replies the decision, and the account write completes the workflow
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: abandons the attempt, replies the decision, and writes no account
-  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: answers a resend with another action or attempt with the first decision, and records nothing
+  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: answers a resend of the same request with the first decision, and records nothing
+  - `packages/onboarding/test/ResolveAccountResolution.test.ts`: refuses a resend under the request id with another action or attempt, recording nothing
   - `packages/onboarding/test/ResolveAccountResolution.test.ts`: refuses a sender without record authority, records nothing, and reserves no request id
   - `packages/onboarding/test/ClientMaintenanceApi.test.ts`: the owner reaches only the account resolution, never a scheduled case timer
   - `packages/onboarding/test/ClientMaintenanceApi.test.ts`: every maintenance request checks its command id before any other middleware runs
@@ -442,7 +443,7 @@ The owner inspects, retries or abandons one stuck account write with pnpm client
   - `packages/onboarding/test/MaintenanceRequestId.test.ts`: accepts only a lowercase UUID v4 as a request id
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows an open case's outcome with its clock, and nothing of its profile
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows a pending write without a case as it was, with no clock
-  - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: retries one stuck account write for an admitted request, and a later resend returns that first decision
+  - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: retries one stuck account write for an admitted request, a later resend returns that first decision, and one with another action is refused
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: abandons one stuck account write for an admitted request, and writes the account no more
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: refuses a request without the current capability before Domain looks up a receipt, so its id later records once
   - `apps/backend/test/onboarding/maintenance/clientMaintenanceReceiver.test.ts`: inspects one target's account write for an admitted request, and reads nothing for a refused one
@@ -491,6 +492,7 @@ An incomplete workflow is reminded 12 hours, one week and one month after its la
   - `apps/backend/test/onboarding/ReminderMail.test.ts`: reports every failure that may pass on a later try as unavailable, so the policy redelivers it
   - `apps/backend/test/onboarding/ReminderMail.test.ts`: gives up on an attempt that has not finished after 8 seconds, as unavailable
   - `apps/backend/test/onboarding/ReminderRecorder.test.ts`: records each reminder under its recipient and record time, in send order, and sends nothing
+  - `apps/backend/test/onboarding/recording/ReminderOffsets.test.ts`: the recording entry reads REMINDER_OFFSETS as its binding wrote it (beside the proof: the test stacks' short reminder offsets, which the local and deployed reminder cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed)
   - `apps/backend/test/onboarding/ReminderRecorder.test.ts`: reports a failed KV write as unavailable mail, so the policy redelivers the reminder
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: mails each due reminder once to the owner's address, and none after the owner stops reminders
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: fails a reminder the mail service cannot take yet, so the platform redelivers it, without a send
@@ -607,6 +609,7 @@ An unresolved account case is reviewed at 7 days, warned at 28 and expired at 30
 
 - **check**, scheduled:
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: reviews at 7 days, warns at 28 and expires at 30 from the first permanent failure
+  - `apps/backend/test/onboarding/recording/CaseTimings.test.ts`: the recording entry reads ACCOUNT_CASE_TIMINGS as its binding wrote it (beside the proof: the test stacks' short case timings, which the local and deployed retention cases run on, reach the recording entry as bound; bound as a quoted JSON string, the read failed)
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: keeps every timer at its first time across a retry and a second failure
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: reviews a case once when a retry fails again after its review
   - `packages/onboarding/test/AccountCaseRetention.story.test.ts`: records nothing for a timer that names another case's opening seq
