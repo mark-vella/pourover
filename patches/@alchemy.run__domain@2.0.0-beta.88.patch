@@ -1,0 +1,2404 @@
+diff --git a/lib/Cloudflare/index.d.ts b/lib/Cloudflare/index.d.ts
+index 4da27ca1fc913eb0c08bc228d88fa0e29c3ab276..b353685132d662bf73f783abb3a471250d2e9816 100644
+--- a/lib/Cloudflare/index.d.ts
++++ b/lib/Cloudflare/index.d.ts
+@@ -11,6 +11,7 @@ export type { Retention } from "../DurableObjects.ts";
+ export { Backfill, BackfillFailed, BackfillStillRunning } from "./Backfill.ts";
+ export { D1KeyStore, type D1KeyStoreOptions } from "./D1KeyStore.ts";
+ export { providers, Providers, type ProviderRequirements } from "./Providers.ts";
++export { type AdvanceVersionResult, DomainErasure, type EraseHistory, type EraseHistoryResult, type EraseView, type EraseViewResult, type LastEventThroughResult, layerErasure, type PurgeInboxResult, type SeedViewResult, } from "../DurableObjects.ts";
+ export { SecretKeyWrap } from "./SecretKeyWrap.ts";
+ /**
+  * Host a domain model on Cloudflare Durable Objects. Every aggregate, view
+diff --git a/lib/Cloudflare/index.js b/lib/Cloudflare/index.js
+index ad792a7fd4857bcd965cf59a9a424987b6d25820..9d1a5e77e8cc643870792dd2d236f48b37b13516 100644
+--- a/lib/Cloudflare/index.js
++++ b/lib/Cloudflare/index.js
+@@ -31,6 +31,7 @@ import { DeployVersion, migrationWorkflowClass } from "./Version.js";
+ export { Backfill, BackfillFailed, BackfillStillRunning } from "./Backfill.js";
+ export { D1KeyStore } from "./D1KeyStore.js";
+ export { providers, Providers } from "./Providers.js";
++export { DomainErasure, layerErasure, } from "../DurableObjects.js";
+ export { SecretKeyWrap } from "./SecretKeyWrap.js";
+ const placed = placeObjects;
+ /**
+diff --git a/lib/DurableObjects.d.ts b/lib/DurableObjects.d.ts
+index e05728e6680a1ada3621bda924c480f3896c3e90..fd560dcad5aef37fd5c39e39ed3a594c44713422 100644
+--- a/lib/DurableObjects.d.ts
++++ b/lib/DurableObjects.d.ts
+@@ -12,13 +12,17 @@
+ import type { HttpEffect } from "alchemy/Http";
+ import { RuntimeContext } from "alchemy/RuntimeContext";
+ import { type ObjectImpl, ObjectState, type Namespace } from "alchemy/Workers/ObjectHost";
++import * as Context from "effect/Context";
+ import * as SecureRandom from "effect/crypto/SecureRandom";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+ import * as Schema from "effect/Schema";
++import type * as Aggregate from "./Aggregate.ts";
+ import * as Backfill from "./Backfill.ts";
+-import { type Delivery, type HostedModel, Platform, Subscription } from "./Platform.ts";
++import type * as Policy from "./Policy.ts";
++import type * as View from "./View.ts";
++import { type Delivery, type HostedModel, type Json, Platform, Subscription } from "./Platform.ts";
+ export { type InstanceServices, type ListOptions, type Namespace, type ObjectImpl, type ObjectSocket, ObjectState, type ObjectStateShape, type ObjectStorage, type Stub, TRANSIT_RETRY, unwrapDefects, } from "alchemy/Workers/ObjectHost";
+ /** Split a {@link multiplexedName} back into its class and key. */
+ export declare const parseMultiplexedName: (name: string) => {
+@@ -262,4 +266,177 @@ export declare const makePlatform: <R>(host: Host<R>, options?: PlatformOptions)
+ export declare const multiplexedName: (model: string, name: string, key: string) => string;
+ /** A model's class name: `Billing.AccountAggregate`. */
+ export declare const className: (modelName: string, name: string) => string;
++type StateTag<A extends Aggregate.Any> = unknown extends Aggregate.StateOf<A> ? string : Aggregate.StateOf<A> extends {
++    readonly _tag: infer Tag extends string;
++} ? Tag : never;
++/** What {@link DomainErasure} erases from one aggregate instance. */
++export interface EraseHistory<A extends Aggregate.Any = Aggregate.Any> {
++    /** Erase events, receipts and undelivered outbox rows with a `seq` at or below this. Seqs count from 1. */
++    readonly through: number;
++    /** Cancel every scheduled command when the stored state's `_tag` is this. Absent, never. */
++    readonly cancelAllScheduledInState?: StateTag<A>;
++    /** Otherwise cancel only the scheduled commands with exactly these names. */
++    readonly cancelScheduledIds: ReadonlyArray<string>;
++    /**
++     * Take the instance out of its model's backfill directory, and forget the
++     * id it was listed under, when the stored state's `_tag` is this. Absent,
++     * never. It is marked unlisted and never listed again: a listing still in
++     * flight takes back the row it wrote, and no later commit or delivery lists
++     * it. A consumer added later reaches it only through a later commit, which
++     * asks that consumer for a reader (`Backfill.routeCommit`).
++     */
++    readonly unlistInState?: StateTag<A>;
++}
++export type EraseHistoryResult = {
++    readonly _tag: "Erased";
++    readonly counts: {
++        readonly events: number;
++        readonly receipts: number;
++        readonly outbox: number;
++        readonly scheduled: number;
++    };
++} | {
++    readonly _tag: "Behind";
++    readonly version: number;
++};
++export interface PurgeInboxResult {
++    readonly purged: number;
++}
++export interface AdvanceVersionResult {
++    readonly before: number;
++    readonly after: number;
++}
++export type LastEventThroughResult = {
++    readonly _tag: "Stored";
++    readonly seq: number;
++    readonly event: Json;
++} | {
++    readonly _tag: "None";
++};
++type ViewStateTag<V extends View.Any> = unknown extends View.StateOf<V> ? string : View.StateOf<V> extends {
++    readonly _tag: infer Tag extends string;
++} ? Tag : never;
++/** What {@link DomainErasure} erases from the key of a view that one aggregate instance keys. */
++export interface EraseView<V extends View.Any = View.Any> {
++    /** Erase the key's input log rows from the instance with a `seq` at or below this. */
++    readonly through: number;
++    /**
++     * Take the key out of its model's backfill directory, forget the id it was
++     * listed under and close its live reads, when the key's stored state's
++     * `_tag` is this. Absent, never.
++     */
++    readonly unlistInState?: ViewStateTag<V>;
++}
++export type EraseViewResult = {
++    readonly _tag: "Erased";
++    readonly inputs: number;
++} | {
++    readonly _tag: "Behind";
++    readonly checkpoint: number;
++};
++/** What a view key's seed answers: `before` and `after` are its checkpoint of the instance. */
++export interface SeedViewResult {
++    readonly before: number;
++    readonly after: number;
++}
++declare const DomainErasure_base: Context.ServiceClass<DomainErasure, "alchemy/Domain/DomainErasure", {
++    readonly eraseHistory: <A extends Aggregate.Any>(target: Aggregate.Ref<A>, request: NoInfer<EraseHistory<A>>) => Effect.Effect<EraseHistoryResult>;
++    readonly purgeInbox: (policy: Policy.Any, source: Aggregate.Ref, through: number) => Effect.Effect<PurgeInboxResult>;
++    readonly seenThrough: (source: Aggregate.Ref) => Effect.Effect<number>;
++    readonly advanceVersion: (target: Aggregate.Ref, to: number) => Effect.Effect<AdvanceVersionResult>;
++    readonly lastEventThrough: (target: Aggregate.Ref, through: number) => Effect.Effect<LastEventThroughResult>;
++    readonly eraseView: <V extends View.Any>(view: V, source: Aggregate.Ref, request: NoInfer<EraseView<V>>) => Effect.Effect<EraseViewResult>;
++    readonly seedView: (view: View.Any, source: Aggregate.Ref) => Effect.Effect<SeedViewResult>;
++}>;
++/**
++ * Pourover patch, not upstream. Erase stored history from the objects that
++ * the provided {@link makePlatform} platform declared, through the same
++ * namespaces, and so the same jurisdiction, it routes with. Each call names
++ * an aggregate or policy by its name, and reaches the one model on the
++ * platform that hosts it; a name that several hosted models declare is a
++ * defect.
++ *
++ * `eraseHistory` runs in one storage transaction on the aggregate instance.
++ * It answers `Behind` and changes nothing when the instance's version is
++ * below `through`. Otherwise it deletes the events, receipts and undelivered
++ * outbox rows at or below `through`, cancels scheduled commands, and keeps
++ * the state and version, so the next event is numbered `version + 1`.
++ * A cancel deletes each job with its `scheduled:<name>` token and its
++ * `armed:<name>` arming, so a job an alarm pass already claimed records
++ * nothing, and a later arming under that name arms it again.
++ * A command resent under an erased receipt's id is decided again. Rows at
++ * `through` are erased too, including the triggering event's undelivered
++ * deliveries to other targets. A drain that listed an outbox row before the
++ * erase may still deliver it. In the state `unlistInState` names, it also
++ * forgets the id the instance's backfill registration stored, marks it
++ * unlisted and, after the transaction, deletes the instance's row in its
++ * model's directory. It then does the same for each unkeyed policy of the
++ * model that reads the aggregate: each lists its object for the instance
++ * under the instance's stream, and a late delivery lists it no more. The
++ * erase also deletes the retention index row (`aged:`, `aged-at:`) of each
++ * receipt and cancelled name it deletes. It waits, as a command does,
++ * while a decision or a rewrite holds the instance.
++ *
++ * `purgeInbox` deletes, in one transaction, the undelivered inbox rows of an
++ * unkeyed policy for one source at or below `through`. It keeps the `seen`
++ * markers, so a late redelivery of a purged event is still dropped. A drain
++ * that listed a row before the purge may still run it.
++ *
++ * `seenThrough` answers the highest seq of one aggregate instance that any
++ * policy or view of its model reading that aggregate has accepted, or 0. A
++ * policy reads it when its `from` is that aggregate or an array that lists
++ * it. It reads the `seen` markers of each such policy's object for that
++ * source, and dies when one of them is keyed, whose markers no source names.
++ * It reads the checkpoint of each such view's key named by the instance's id,
++ * and dies when one of them is not keyed by that aggregate. Projections and
++ * streams keep their own checkpoints, which it does not read.
++ *
++ * `eraseView` and `seedView` take a view that reads only one aggregate and
++ * is keyed by it, and die for any other. `eraseView` deletes, in one
++ * transaction, the input log rows of the key the instance names, from that
++ * instance, at or below `through`, and keeps the key's state and checkpoint.
++ * It answers `Behind` and changes nothing while the key's checkpoint is
++ * below `through`. It dies for a view that emits events, whose entries it
++ * would leave. In the state `unlistInState` names, it also forgets the id the
++ * key's backfill registration stored, marks it unlisted, closes its live
++ * reads and, after the transaction, deletes its row in its model's directory.
++ * `seedView` sets that key's state to the instance's current state and its
++ * checkpoint to the instance's version, as after a point-in-time restore of
++ * the instance, for a view whose state schema is the aggregate's own. It
++ * reads the instance again while the key has applied a later seq, and dies
++ * after a few reads. The key's version rises, so open live reads get a push.
++ *
++ * `advanceVersion` raises the instance's version to `to` in one storage
++ * transaction and keeps its state, so its next event is numbered `to + 1`.
++ * It waits, as a command does, while a decision or a rewrite holds the
++ * instance.
++ * A view or projection that was live at the old version stays live. It never
++ * lowers a version and touches no event, receipt, outbox or scheduled row.
++ * After a point-in-time restore rewinds an instance, advancing it past
++ * `seenThrough` keeps its new events from reusing seqs that policies already
++ * accepted and would drop.
++ *
++ * `lastEventThrough` answers the stored event with the highest seq at or
++ * below `through`, still encoded, or `None` when no event at or below it is
++ * stored. It reads one row. An erase removes every event through its seq,
++ * and an advance leaves seqs with no event, so an answer whose `seq` is
++ * below `through` means the instance never stored an event at `through`.
++ *
++ * Each call converges when repeated. `seenThrough` reads policies' `seen`
++ * markers, so it answers only what their retention keeps: run the platform
++ * with `retention: { deliveries: "forever" }` where it must see every one. A call that keeps failing in transit is a
++ * defect, like every other platform call.
++ */
++export declare class DomainErasure extends DomainErasure_base {
++}
++/**
++ * Pourover patch, not upstream. {@link DomainErasure} over the provided
++ * platform, which must come from {@link makePlatform}, such as the one
++ * `Cloudflare.layerDurableObjects` builds, directly or through a wrapper that
++ * spreads it, such as `Platform.of({ ...platform })`.
++ *
++ * @layer
++ * @provides DomainErasure
++ */
++export declare const layerErasure: Layer.Layer<DomainErasure, never, Platform>;
+ //# sourceMappingURL=DurableObjects.d.ts.map
+\ No newline at end of file
+diff --git a/lib/DurableObjects.js b/lib/DurableObjects.js
+index c34ced0c5d012a99a3b98f517c44bd1321f9989f..174a954fd28da049d4ba8204976beb5a2916652a 100644
+--- a/lib/DurableObjects.js
++++ b/lib/DurableObjects.js
+@@ -12,6 +12,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
+ import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
++import * as Predicate from "effect/Predicate";
+ import * as Random from "effect/Random";
+ import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+@@ -221,6 +222,34 @@ const makeAging = (retention) => {
+ };
+ /** How long a queue drain may hold its lease before another drain may take over. */
+ const LEASE_MS = 60_000;
++/**
++ * Pourover patch, not upstream. A queue's stored lease. Unpatched Domain
++ * writes the expiry as a number, which also names its holder: a drain takes
++ * the lease only after the previous expiry passed.
++ */
++const StoredLease = Schema.Union([
++    Schema.Finite,
++    Schema.Struct({ owner: Schema.String, expiresAt: Schema.Finite }),
++]);
++/**
++ * Pourover patch, not upstream. Off until no running version deletes a lease
++ * without checking its holder. Such a version still deletes a structured
++ * lease, so enable this only in a deploy after every pre-patch drain has
++ * finished.
++ */
++const WRITE_OWNER_LEASES = false;
++/** Pourover patch, not upstream. A stored lease that does not decode. */
++class QueueLeaseCorrupt extends Data.TaggedError("QueueLeaseCorrupt") {
++    get message() {
++        return `${this.queue} queue lease corrupt`;
++    }
++}
++const expiryOf = (lease) => (typeof lease === "number" ? lease : lease.expiresAt);
++const isSameLease = (held, mine) => typeof held === "number" || typeof mine === "number" ? held === mine : held.owner === mine.owner;
++/** Pourover patch, not upstream. The lease as stored, or `undefined`; a corrupt one dies. */
++const readLease = (state, name, lease) => state.storage.get(lease).pipe(Effect.flatMap((stored) => stored === undefined
++    ? Effect.succeed(undefined)
++    : Schema.decodeUnknownEffect(StoredLease)(stored).pipe(Effect.mapError((cause) => new QueueLeaseCorrupt({ queue: name, cause })), Effect.orDie)));
+ /**
+  * Take a drain's lease: `undefined` once taken, or when the lease another
+  * drain holds ends. That drain may have died with an earlier instance and
+@@ -237,6 +266,26 @@ state.storage.transaction(Effect.gen(function* () {
+     yield* state.storage.put(lease, now + LEASE_MS);
+     return undefined;
+ }));
++/**
++ * Pourover patch, not upstream. Take a queue drain's lease, as
++ * {@link acquireLease} does: `Acquired` with the lease this drain now holds,
++ * or `Busy` until the lease another drain holds ends. Run it exclusively.
++ */
++const takeLease = (state, name, lease) => 
++// One transaction: two copies of an instance never both take it.
++state.storage.transaction(Effect.gen(function* () {
++    const now = yield* Clock.currentTimeMillis;
++    const held = yield* readLease(state, name, lease);
++    if (held !== undefined && expiryOf(held) > now) {
++        return { _tag: "Busy", until: expiryOf(held) };
++    }
++    const expiresAt = now + LEASE_MS;
++    const mine = WRITE_OWNER_LEASES
++        ? { owner: crypto.randomUUID(), expiresAt }
++        : expiresAt;
++    yield* state.storage.put(lease, mine);
++    return { _tag: "Acquired", mine };
++}));
+ /**
+  * How long one run of a drain's callback works before it hands the rest on to
+  * a new run. Kept well inside a lease, so a lease never runs out under a live
+@@ -258,12 +307,30 @@ const PASS_MS = 5_000;
+  * aggregate chain that drained each hop inline would nest one level deeper
+  * per hop until the host refuses the call (Cloudflare limits how deep a
+  * chain of calls may go).
++ *
++ * Pourover patch: a drain checks that it still holds the lease before it
++ * starts each row, before it deletes one and before it releases the lease,
++ * and stops once another drain has taken it. No check stops a row already
++ * started, so `process` must stay safe to repeat.
+  */
+ const queue = Effect.fn(function* (name, process) {
+     const state = yield* ObjectState;
+     const prefix = `${name}:`;
+     const lease = `${name}-lease`;
+-    const acquire = exclusively(acquireLease(state, lease));
++    const acquire = exclusively(takeLease(state, name, lease));
++    const isHeldBy = (mine) => Effect.map(readLease(state, name, lease), (held) => held !== undefined && isSameLease(held, mine));
++    /** Delete a processed row, only while this drain holds the lease. */
++    const acknowledge = (key, mine) => exclusively(Effect.gen(function* () {
++        if (!(yield* isHeldBy(mine)))
++            return false;
++        yield* state.storage.delete(key);
++        return true;
++    }));
++    /** Let go of the lease, only while this drain holds it. */
++    const release = (mine) => exclusively(Effect.gen(function* () {
++        if (yield* isHeldBy(mine))
++            yield* state.storage.delete(lease);
++    }));
+     // A callback ignores a schedule whose progress isn't past the pending
+     // one's, so each staging and each hand-on counts one past both the last
+     // and every row staged (schedules once carried the staged count).
+@@ -278,30 +345,35 @@ const queue = Effect.fn(function* (name, process) {
+         // Nothing staged: nothing to do, and no lease to take.
+         if ((yield* state.storage.list({ prefix, limit: 1 })).size === 0)
+             return;
+-        const held = yield* acquire;
+-        if (held !== undefined) {
++        const acquired = yield* acquire;
++        if (acquired._tag === "Busy") {
+             // Another drain holds the lease, or held it when its instance died
+             // (its rows are still here). Look again once the lease expires:
+             // nothing else may, if no more rows are staged.
+-            yield* callback.schedule("drain", { at: held, payload: {} }).pipe(Effect.orDie);
++            yield* callback.schedule("drain", { at: acquired.until, payload: {} }).pipe(Effect.orDie);
+             return;
+         }
++        const { mine } = acquired;
+         const started = yield* Clock.currentTimeMillis;
+-        const more = yield* Effect.gen(function* () {
++        const outcome = yield* Effect.gen(function* () {
+             while (true) {
+                 const rows = yield* state.storage.list({ prefix, limit: 128 });
+                 if (rows.size === 0)
+-                    return false;
++                    return "done";
+                 for (const [key, row] of rows) {
+                     if ((yield* Clock.currentTimeMillis) - started >= PASS_MS)
+-                        return true;
++                        return "more";
++                    // Another drain took the lease: the rows are its own now.
++                    if (!(yield* isHeldBy(mine)))
++                        return "lost";
+                     yield* process(row);
+-                    yield* state.storage.delete(key);
++                    if (!(yield* acknowledge(key, mine)))
++                        return "lost";
+                 }
+             }
+-        }).pipe(Effect.ensuring(state.storage.delete(lease).pipe(Effect.ignore)));
++        }).pipe(Effect.ensuring(release(mine)));
+         // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
+-        if (more) {
++        if (outcome === "more") {
+             yield* callback
+                 .schedule("drain", { after: 0, payload: {}, progress: yield* exclusively(advance) })
+                 .pipe(Effect.orDie);
+@@ -459,6 +531,32 @@ const socketHandlers = {
+     webSocketClose: (socket) => socket.close(1000, "").pipe(Effect.ignoreCause),
+     webSocketError: (socket) => socket.close(1011, "").pipe(Effect.ignoreCause),
+ };
++// Native storage deletes at most 128 keys per call.
++const DELETE_BATCH = 128;
++const deleteKeys = Effect.fn(function* (keys) {
++    const state = yield* ObjectState;
++    for (const batch of Arr.chunksOf(keys, DELETE_BATCH))
++        yield* state.storage.delete(batch);
++});
++/**
++ * Pourover patch, not upstream. The retention index rows (`aged:<kind>:…`)
++ * of these keys: an erase deletes each row it erases with its index row.
++ */
++const agedIndexRows = Effect.fn(function* (kind, keys) {
++    const state = yield* ObjectState;
++    if (keys.size === 0)
++        return [];
++    const prefix = `aged:${kind}:`;
++    const rows = yield* state.storage.list({ prefix });
++    // An index row is `aged:<kind>:<16-digit stamp>:<key>`.
++    return [...rows.keys()].filter((index) => keys.has(index.slice(prefix.length + 17)));
++});
++/** Pourover patch, not upstream. The version an accepted command's stored result committed. */
++const receiptVersion = (sent) => sent._tag === "Rejected"
++    ? Number.POSITIVE_INFINITY
++    : "stored" in sent
++        ? sent.stored.version
++        : sent.receipt.version;
+ // ---------------------------------------------------------------- backfill
+ /** Delete every stored key under these prefixes, a batch at a time. */
+ const clearPrefixes = Effect.fn(function* (prefixes) {
+@@ -618,8 +716,19 @@ const directoryObject = (net, random) => Effect.gen(function* () {
+         register: (path, ref) => reportDefects(role.register(path, ref)),
+         child: (path, child) => reportDefects(role.child(path, child)),
+         list: (path, after) => reportDefects(role.list(path, after)),
++        unlist: (path, ref) => reportDefects(runtime.storage.exclusive(Effect.gen(function* () {
++            yield* runtime.storage.delete([listedKey(ref)]);
++            return (yield* runtime.storage.get("split")) ? childOf(path, ref) : null;
++        }))),
+     };
+ });
++/**
++ * Pourover patch, not upstream. The row a directory node lists an instance
++ * under, and the child a split node forwards it to: `Backfill.ts` keeps both
++ * private (`refKey`, `childFor` and `register`).
++ */
++const listedKey = (ref) => `i:${encodeURIComponent(ref.source)}:${encodeURIComponent(ref.id)}`;
++const childOf = (path, ref) => Backfill.leafOf(ref, path.length - path.indexOf(":"));
+ /**
+  * The object of a consumer's class that scans one source instance for it: one
+  * per instance and consumer generation, new with the deploy.
+@@ -662,16 +771,54 @@ const REGISTER_RETRY_MS = 2_000;
+ const ID_KEY = "bf:id";
+ /** The job that lists an instance in the directory, after its first commit. */
+ const REGISTER_JOB = "bf-register";
++/**
++ * Pourover patch, not upstream. Set by an erase that took an object out of
++ * the directory, with `registered`: it is never listed again, and stores the
++ * id it was listed under no more. Holds no id.
++ */
++const UNLISTED_KEY = "bf:unlisted";
++/**
++ * Pourover patch, not upstream. Forget the id an object was listed under and
++ * mark it unlisted, so no listing stores it again. Call inside a transaction.
++ */
++const markUnlisted = Effect.gen(function* () {
++    const state = yield* ObjectState;
++    yield* state.storage.delete(ID_KEY);
++    yield* state.storage.put({ registered: true, [UNLISTED_KEY]: true });
++});
++/**
++ * Pourover patch, not upstream. Store the id an object is listed under,
++ * unless an erase unlisted it. Every write of the id but the listing's own
++ * goes through here.
++ */
++const keepId = Effect.fn(function* (id) {
++    const state = yield* ObjectState;
++    if (yield* state.storage.get(UNLISTED_KEY))
++        return;
++    yield* state.storage.put({ [ID_KEY]: id });
++});
+ /**
+  * List an instance in the directory, so every instance with an event can be
+  * reached when a consumer is added later.
++ *
++ * Pourover patch: an erase can unlist the object while the directory call is
++ * in flight. The listing then stores nothing and takes back the row it wrote.
+  */
+ const ensureRegistered = Effect.fn(function* (net, ref) {
+     const state = yield* ObjectState;
+     if (yield* state.storage.get("registered"))
+         return;
+     yield* net.node.register(Backfill.leafOf(ref), ref);
+-    yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++    // Checked and stored in one transaction, as the erase writes the mark. Not
++    // exclusively: a stream lists itself inside its own exclusive section.
++    const unlisted = yield* state.storage.transaction(Effect.gen(function* () {
++        if (yield* state.storage.get(UNLISTED_KEY))
++            return true;
++        yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++        return false;
++    }));
++    if (unlisted)
++        yield* net.unlist(ref);
+ });
+ /**
+  * Note, in the storage write of an instance's commit, that it still has to be
+@@ -687,7 +834,7 @@ const listAfterCommit = Effect.fn(function* (jobs, id) {
+     const state = yield* ObjectState;
+     if (yield* state.storage.get("registered"))
+         return;
+-    yield* state.storage.put({ [ID_KEY]: id });
++    yield* keepId(id);
+     yield* jobs.schedule(REGISTER_JOB, 0);
+ });
+ /**
+@@ -1543,6 +1690,114 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
+         }));
+         // A failure is a defect here: the job is redelivered.
+     }).pipe(Effect.orDie));
++    // ------------------------------------------------ erasure (Pourover patch, not upstream)
++    const lastEventThrough = (through) => state.storage
++        .list({
++        prefix: "event:",
++        end: `event:${pad(through + 1)}`,
++        reverse: true,
++        limit: 1,
++    })
++        .pipe(Effect.map((rows) => {
++        const [stored] = rows.values();
++        return stored === undefined
++            ? { _tag: "None" }
++            : { _tag: "Stored", seq: stored.envelope.seq, event: stored.event };
++    }));
++    /**
++     * Cancel scheduled commands by name with their `scheduled:<name>` token,
++     * `armed:<name>` arming and the retention index rows of a cancelled name,
++     * so a job an alarm pass already claimed records nothing, and a repeated
++     * arming arms it afresh. Joins the caller's storage transaction. Answers
++     * how many jobs were pending.
++     */
++    const cancelScheduled = (cancel) => Effect.gen(function* () {
++        const stored = "all" in cancel
++            ? [
++                ...(yield* state.storage.list({ prefix: "scheduled:" })).keys(),
++                ...(yield* state.storage.list({ prefix: "armed:" })).keys(),
++            ].map((key) => key.slice(key.indexOf(":") + 1))
++            : cancel.names;
++        const names = [...new Set(stored)];
++        let pending = 0;
++        for (const name of names) {
++            if ((yield* timers.getStatus(name)) === undefined)
++                continue;
++            yield* timers.cancel(name);
++            pending += 1;
++        }
++        const tokens = new Set(names.map((name) => `scheduled:${name}`));
++        yield* deleteKeys([
++            ...names.flatMap((name) => [`scheduled:${name}`, `armed:${name}`]),
++            ...[...tokens].map(agedAtKey),
++            ...(yield* agedIndexRows("cancelled", tokens)),
++        ]);
++        return pending;
++    });
++    const eraseHistory = (id, request) => whenFree(id, state.storage.transaction(Effect.gen(function* () {
++        const { state: current, version, held } = yield* storedMeta;
++        if (held)
++            return yield* new InstanceHeld();
++        if (version < request.through) {
++            return { result: { _tag: "Behind", version }, unlist: false };
++        }
++        const events = yield* state.storage.list({
++            prefix: "event:",
++            end: `event:${pad(request.through + 1)}`,
++        });
++        const receipts = yield* state.storage.list({ prefix: "receipt:" });
++        const deliveries = yield* state.storage.list({ prefix: "outbox:" });
++        const erasedReceipts = new Set([...receipts]
++            .filter(([, sent]) => receiptVersion(sent) <= request.through)
++            .map(([key]) => key));
++        const erasedDeliveries = [...deliveries]
++            .filter(([, delivery]) => delivery.seq <= request.through)
++            .map(([key]) => key);
++        yield* deleteKeys([
++            ...events.keys(),
++            ...erasedReceipts,
++            ...(yield* agedIndexRows("receipts", erasedReceipts)),
++            ...erasedDeliveries,
++        ]);
++        const scheduled = yield* cancelScheduled(request.cancelAllScheduledInState !== undefined &&
++            Predicate.isTagged(current, request.cancelAllScheduledInState)
++            ? { all: true }
++            : { names: request.cancelScheduledIds });
++        // Marked unlisted, so neither a later commit nor a listing this
++        // erase overlapped lists it again.
++        const unlist = request.unlistInState !== undefined &&
++            Predicate.isTagged(current, request.unlistInState);
++        if (unlist)
++            yield* markUnlisted;
++        return {
++            result: {
++                _tag: "Erased",
++                counts: {
++                    events: events.size,
++                    receipts: erasedReceipts.size,
++                    outbox: erasedDeliveries.length,
++                    scheduled,
++                },
++            },
++            unlist,
++        };
++    })));
++    const advanceVersion = (id, to) => whenFree(id, state.storage.transaction(Effect.gen(function* () {
++        const { state: current, version, held } = yield* storedMeta;
++        if (held)
++            return yield* new InstanceHeld();
++        if (version >= to) {
++            return { before: version, after: version };
++        }
++        yield* state.storage.put("meta", { state: current, version: to });
++        // A consumer that was live at `version` stays live at `to`: the
++        // seqs in between hold no event for it to read.
++        const routed = yield* state.storage.get("routed");
++        if (routed !== undefined) {
++            yield* state.storage.put("routed", Object.fromEntries(Object.entries(routed).map(([target, at]) => [target, at === version ? to : at])));
++        }
++        return { before: version, after: to };
++    })));
+     return {
+         send: (id, command, meta) => reportDefects(send(id, command, meta)),
+         schedule: (id, name, command, meta, due) => Effect.gen(function* () {
+@@ -1598,6 +1853,9 @@ const aggregateObject = Effect.fn(function* (kit, net, model, planOf, random, pe
+         importEvents: (id, events, meta) => whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
+         state: () => reportDefects(currentMeta),
+         after: (after) => reportDefects(eventsAfter(after)),
++        eraseHistory: (id, request) => reportDefects(eraseHistory(id, request)),
++        advanceVersion: (id, to) => reportDefects(advanceVersion(id, to)),
++        lastEventThrough: (through) => reportDefects(lastEventThrough(through)),
+         eventsAt: (seqs) => reportDefects(eventsAt(seqs)),
+         rewrite: (id, input) => reportDefects(rewrite(id, input)),
+         rewriteStatus: (rewriteId) => reportDefects(rewriteStatus(rewriteId)),
+@@ -1967,17 +2225,83 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+         if (catchUp === undefined)
+             return Effect.void;
+         return Effect.gen(function* () {
+-            yield* state.storage.put(ID_KEY, key);
++            yield* keepId(key);
+             yield* consumerFor(key)
+                 .start(target, { source: catchUp.source, id: key }, 20_000)
+                 .pipe(Effect.repeat({ until: (started) => started === "settled", times: 5 }));
+         });
+     });
++    /**
++     * Pourover patch, not upstream. Delete the key's input log rows from one
++     * source stream through `through`, in one transaction, keeping the
++     * snapshot: its checkpoint still drops a late redelivery of an erased
++     * seq. Behind, changing nothing, while the key has not applied `through`.
++     * In the state `unlistInState` names, it also forgets the id it was
++     * listed under, marks it unlisted, and closes its live reads.
++     */
++    const eraseInputs = (stream, through, unlistInState) => Effect.gen(function* () {
++        const erased = yield* exclusively(state.storage.transaction(Effect.gen(function* () {
++            const snapshot = yield* stored;
++            const checkpoint = snapshot.checkpoints[stream] ?? 0;
++            if (checkpoint < through) {
++                return { result: { _tag: "Behind", checkpoint }, unlist: false };
++            }
++            const inputs = yield* state.storage.list({ prefix: "in:" });
++            const erasedInputs = [...inputs]
++                .filter(([, row]) => {
++                const { delivery } = viewInputOf(row);
++                return delivery.source === stream && delivery.seq <= through;
++            })
++                .map(([key]) => key);
++            yield* deleteKeys(erasedInputs);
++            const unlist = unlistInState !== undefined && Predicate.isTagged(snapshot.state, unlistInState);
++            if (unlist)
++                yield* markUnlisted;
++            return {
++                result: { _tag: "Erased", inputs: erasedInputs.length },
++                unlist,
++            };
++        })));
++        if (erased.unlist && state.sockets !== undefined) {
++            for (const socket of yield* state.sockets.all()) {
++                yield* socket.close(1000, "").pipe(Effect.ignoreCause);
++            }
++        }
++        return erased;
++    });
++    /**
++     * Pourover patch, not upstream. Set the key's state to its one source's
++     * encoded state at that source's `version`, for a view whose state is the
++     * source's own. Ahead, changing nothing, while the key has applied a later
++     * seq of the stream. Raises the key's version, so live reads take the push.
++     */
++    const seed = (stream, seeded, version) => Effect.gen(function* () {
++        const outcome = yield* exclusively(state.storage.transaction(Effect.gen(function* () {
++            yield* reset;
++            const before = yield* read;
++            const checkpoint = before.checkpoints[stream] ?? 0;
++            if (checkpoint > version)
++                return { _tag: "Ahead", checkpoint };
++            const snapshot = {
++                ...before,
++                state: seeded,
++                version: before.version + 1,
++                checkpoints: { ...before.checkpoints, [stream]: version },
++                last: { stream, seq: version },
++                ...(kit.generation > 0 ? { generation: kit.generation } : {}),
++            };
++            yield* state.storage.put("snapshot", snapshot);
++            after.push(broadcast(({ key, subscription }) => kit.push(key, subscription, snapshot, [])));
++            return { _tag: "Seeded", before: checkpoint, after: version };
++        })));
++        yield* flushAfter;
++        return outcome;
++    });
+     return {
+         receive: (key, arrived) => reportDefects(Effect.gen(function* () {
+             // Saved before anything else: the key's backfill jobs find it by this id.
+             if ((yield* state.storage.get(ID_KEY)) === undefined)
+-                yield* state.storage.put({ [ID_KEY]: key });
++                yield* keepId(key);
+             // A rewrite's revisions are taken apart from the key's other inputs.
+             const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
+             if (revisions.length > 0) {
+@@ -1997,6 +2321,9 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+         read: () => reportDefects(read),
+         after: (after) => reportDefects(entriesAfter(after)),
+         page: (range) => reportDefects(entriesIn(range)),
++        checkpoint: (stream) => reportDefects(Effect.map(stored, (snapshot) => snapshot.checkpoints[stream] ?? 0)),
++        eraseInputs: (stream, through, unlistInState) => reportDefects(eraseInputs(stream, through, unlistInState)),
++        seed: (stream, seeded, version) => reportDefects(seed(stream, seeded, version)),
+         revised: (root, source) => reportDefects(state.storage
+             .get(`revised:${root}|${source}`)
+             .pipe(Effect.map((sent) => sent ?? null))),
+@@ -2012,16 +2339,16 @@ const viewObject = Effect.fn(function* (kit, net, model, planOf, random) {
+         bfRead: (key, target, reader, after, limit) => reportDefects(Effect.andThen(filled(key), sourceFor(key).read(target, reader, after, limit))),
+         bfHandoff: (key, target, consumerKey, through) => reportDefects(Effect.andThen(filled(key), sourceFor(key).handoff(target, consumerKey, through))),
+         bfStart: (key, target, ref, waitMillis) => reportDefects(Effect.gen(function* () {
+-            yield* state.storage.put(ID_KEY, key);
++            yield* keepId(key);
+             return yield* consumerFor(key).start(target, ref, waitMillis);
+         })),
+         // The key lists itself in its merge job, before its first entry.
+         bfPush: (key, target, deliveries) => reportDefects(Effect.gen(function* () {
+-            yield* state.storage.put(ID_KEY, key);
++            yield* keepId(key);
+             yield* consumerFor(key).push(target, deliveries);
+         })),
+         bfConsumerReady: (key, target, waitMillis) => reportDefects(Effect.gen(function* () {
+-            yield* state.storage.put(ID_KEY, key);
++            yield* keepId(key);
+             return yield* consumerFor(key).ready(target, waitMillis);
+         })),
+         // A live read of this key: accept its WebSocket, then push on every commit.
+@@ -2057,6 +2384,28 @@ const policyObject = Effect.fn(function* (kit, aging, net) {
+                 yield* inbox.stage([delivery]);
+             })));
+         })),
++        // Pourover patch, not upstream: see `DomainErasure`.
++        purgeInbox: (source, through) => reportDefects(exclusively(state.storage.transaction(Effect.gen(function* () {
++            const rows = yield* state.storage.list({ prefix: "inbox:" });
++            const purged = [...rows]
++                .filter(([, delivery]) => delivery.source === source && delivery.seq <= through)
++                .map(([key]) => key);
++            yield* deleteKeys(purged);
++            return { purged: purged.length };
++        })))),
++        seenThrough: (source) => reportDefects(Effect.gen(function* () {
++            const prefix = `seen:${source}:`;
++            const seen = yield* state.storage.list({ prefix });
++            let through = 0;
++            for (const key of seen.keys()) {
++                const seq = key.slice(prefix.length);
++                if (/^\d+$/.test(seq))
++                    through = Math.max(through, Number(seq));
++            }
++            return through;
++        })),
++        // Marked unlisted, so no later delivery lists it again.
++        unlist: () => reportDefects(exclusively(state.storage.transaction(markUnlisted))),
+     };
+ });
+ const emptyProjectionMeta = {
+@@ -2592,6 +2941,18 @@ const claimsOf = (key) => {
+         claims.set(key, (claim = hostedModels({ release: false })));
+     return claim;
+ };
++/** Pourover patch, not upstream. The namespaces each model on one platform declared, by model name. */
++class Hosted {
++    models = new Map();
++    model(modelName) {
++        let hosted = this.models.get(modelName);
++        if (hosted === undefined)
++            this.models.set(modelName, (hosted = { aggregates: new Map(), policies: new Map(), views: new Map(), unlist: undefined }));
++        return hosted;
++    }
++}
++const hostedKey = Symbol("alchemy/Domain/DurableObjects/hosted");
++const aggregateSources = (from) => (Array.isArray(from) ? from : [from]).flatMap((source) => Predicate.hasProperty(source, "aggregateName") ? [String(source.aggregateName)] : []);
+ /**
+  * The Domain {@link Platform} over a host's Durable Objects. Every aggregate,
+  * view, policy, projection and stream becomes a class of objects, declared
+@@ -2622,11 +2983,13 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+     // hosted twice declares them again, which is harmless.
+     const claim = claimsOf(yield* host.claimKey);
+     const hosts = new Map();
++    const erasable = new Hosted();
+     // Everything of a model is its own: its objects, and its backfill's
+     // directory and runs. Models that share a definition never share data.
+     const hostFor = Effect.fn(function* (hosted) {
+         /** Every class this code declares for the model. */
+         const declared = new Set();
++        const hostedNamespaces = erasable.model(hosted.modelName);
+         const object = (name, impl, runs) => Effect.andThen(Effect.sync(() => declared.add(name)), host.declare(hosted, name, bindState(impl), runs));
+         /** The stream classes each projection writes, and each projection's keys' class. */
+         const projectionStreams = new Map();
+@@ -2688,6 +3051,12 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+                 child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),
+                 list: (path, after) => callOnce(nodeStub(path).list(path, after)),
+             },
++            unlist: (ref) => Effect.gen(function* () {
++                let path = Backfill.leafOf(ref);
++                while (path !== null) {
++                    path = yield* unwrapDefects(nodeStub(path).unlist(path, ref));
++                }
++            }),
+             source: {
+                 // A source no longer in the model has nothing to give.
+                 read: (ref, target, key, after, limit) => {
+@@ -2779,6 +3148,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+                 register: (_, name, id) => ensureRegistered(net, { source: registryName("Workflow", name), id }),
+             }));
+         directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
++        hostedNamespaces.unlist = net.unlist;
+         // A deploy's backfill: the host starts each new consumer's run and waits.
+         const deployBackfill = host.backfill === undefined
+             ? undefined
+@@ -2815,6 +3185,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+                 const namespace = yield* object(name, aggregateObject(kit, net, current, consumerPlans, random, (address) => (sources.get(`${address.aggregate}Aggregate`) ??
+                     bound(`${address.aggregate}Aggregate`))?.getByName(address.id), (name) => decisions.get(name), aging));
+                 sources.set(name, namespace);
++                hostedNamespaces.aggregates.set(aggregate.aggregateName, namespace);
+                 return {
+                     send: (id, command, meta) => announce.pipe(Effect.andThen(unwrapDefects(namespace.getByName(id).send(id, command, meta)))),
+                     schedule: (id, name, command, meta, due) => unwrapDefects(namespace.getByName(id).schedule(id, name, command, meta, due)).pipe(Effect.map((outcome) => outcome.at)),
+@@ -2870,6 +3241,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+                 const namespace = yield* object(cls, viewObject(kit, net, current, consumerPlans, random));
+                 sources.set(cls, namespace);
+                 viewGenerations.set(view.viewName, kit.classGeneration);
++                hostedNamespaces.views.set(view.viewName, { namespace, view });
+                 consumers.set(cls, namespace);
+                 consumers.set(runClass(cls), yield* object(runClass(cls), viewObject(kit, net, current, consumerPlans, random)));
+                 const target = kit.target;
+@@ -2983,6 +3355,11 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+             }))),
+             policy: (policy, kit) => inInit(Effect.gen(function* () {
+                 const namespace = yield* object(`${policy.policyName}Policy`, policyObject(kit, aging, net), { kind: "Policy", name: policy.policyName });
++                hostedNamespaces.policies.set(policy.policyName, {
++                    namespace,
++                    keyed: policy.definition.key !== undefined,
++                    from: aggregateSources(policy.definition.from),
++                });
+                 return {
+                     receive: (delivery) => unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
+                 };
+@@ -2990,7 +3367,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+         };
+         return modelHost;
+     });
+-    return Platform.of({
++    const platform = Platform.of({
+         keys: Effect.map(inInit(host.declare(VAULT, "VaultKeys", bindState(keyObject))), (namespace) => ({
+             get: (subject) => Effect.map(unwrapDefects(namespace.getByName(subject).keyGet()), Option.fromNullishOr),
+             create: (subject, key) => unwrapDefects(namespace.getByName(subject).keyCreate(key)),
+@@ -3008,6 +3385,7 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+             return built;
+         }),
+     });
++    return Object.assign(platform, { [hostedKey]: erasable });
+ }));
+ // ---------------------------------------------------------------- shared host pieces
+ /**
+@@ -3017,4 +3395,245 @@ export const makePlatform = (host, options = {}) => Layer.effect(Platform, Effec
+ export const multiplexedName = (model, name, key) => `${className(model, name)}/${key}`;
+ /** A model's class name: `Billing.AccountAggregate`. */
+ export const className = (modelName, name) => `${modelName}.${name}`.replace(/[^A-Za-z0-9_.]/g, "_");
++/** How often `seedView` reads the instance again while the key is ahead of it. */
++const SEED_ATTEMPTS = 5;
++/**
++ * Pourover patch, not upstream. Erase stored history from the objects that
++ * the provided {@link makePlatform} platform declared, through the same
++ * namespaces, and so the same jurisdiction, it routes with. Each call names
++ * an aggregate or policy by its name, and reaches the one model on the
++ * platform that hosts it; a name that several hosted models declare is a
++ * defect.
++ *
++ * `eraseHistory` runs in one storage transaction on the aggregate instance.
++ * It answers `Behind` and changes nothing when the instance's version is
++ * below `through`. Otherwise it deletes the events, receipts and undelivered
++ * outbox rows at or below `through`, cancels scheduled commands, and keeps
++ * the state and version, so the next event is numbered `version + 1`.
++ * A cancel deletes each job with its `scheduled:<name>` token and its
++ * `armed:<name>` arming, so a job an alarm pass already claimed records
++ * nothing, and a later arming under that name arms it again.
++ * A command resent under an erased receipt's id is decided again. Rows at
++ * `through` are erased too, including the triggering event's undelivered
++ * deliveries to other targets. A drain that listed an outbox row before the
++ * erase may still deliver it. In the state `unlistInState` names, it also
++ * forgets the id the instance's backfill registration stored, marks it
++ * unlisted and, after the transaction, deletes the instance's row in its
++ * model's directory. It then does the same for each unkeyed policy of the
++ * model that reads the aggregate: each lists its object for the instance
++ * under the instance's stream, and a late delivery lists it no more. The
++ * erase also deletes the retention index row (`aged:`, `aged-at:`) of each
++ * receipt and cancelled name it deletes. It waits, as a command does,
++ * while a decision or a rewrite holds the instance.
++ *
++ * `purgeInbox` deletes, in one transaction, the undelivered inbox rows of an
++ * unkeyed policy for one source at or below `through`. It keeps the `seen`
++ * markers, so a late redelivery of a purged event is still dropped. A drain
++ * that listed a row before the purge may still run it.
++ *
++ * `seenThrough` answers the highest seq of one aggregate instance that any
++ * policy or view of its model reading that aggregate has accepted, or 0. A
++ * policy reads it when its `from` is that aggregate or an array that lists
++ * it. It reads the `seen` markers of each such policy's object for that
++ * source, and dies when one of them is keyed, whose markers no source names.
++ * It reads the checkpoint of each such view's key named by the instance's id,
++ * and dies when one of them is not keyed by that aggregate. Projections and
++ * streams keep their own checkpoints, which it does not read.
++ *
++ * `eraseView` and `seedView` take a view that reads only one aggregate and
++ * is keyed by it, and die for any other. `eraseView` deletes, in one
++ * transaction, the input log rows of the key the instance names, from that
++ * instance, at or below `through`, and keeps the key's state and checkpoint.
++ * It answers `Behind` and changes nothing while the key's checkpoint is
++ * below `through`. It dies for a view that emits events, whose entries it
++ * would leave. In the state `unlistInState` names, it also forgets the id the
++ * key's backfill registration stored, marks it unlisted, closes its live
++ * reads and, after the transaction, deletes its row in its model's directory.
++ * `seedView` sets that key's state to the instance's current state and its
++ * checkpoint to the instance's version, as after a point-in-time restore of
++ * the instance, for a view whose state schema is the aggregate's own. It
++ * reads the instance again while the key has applied a later seq, and dies
++ * after a few reads. The key's version rises, so open live reads get a push.
++ *
++ * `advanceVersion` raises the instance's version to `to` in one storage
++ * transaction and keeps its state, so its next event is numbered `to + 1`.
++ * It waits, as a command does, while a decision or a rewrite holds the
++ * instance.
++ * A view or projection that was live at the old version stays live. It never
++ * lowers a version and touches no event, receipt, outbox or scheduled row.
++ * After a point-in-time restore rewinds an instance, advancing it past
++ * `seenThrough` keeps its new events from reusing seqs that policies already
++ * accepted and would drop.
++ *
++ * `lastEventThrough` answers the stored event with the highest seq at or
++ * below `through`, still encoded, or `None` when no event at or below it is
++ * stored. It reads one row. An erase removes every event through its seq,
++ * and an advance leaves seqs with no event, so an answer whose `seq` is
++ * below `through` means the instance never stored an event at `through`.
++ *
++ * Each call converges when repeated. `seenThrough` reads policies' `seen`
++ * markers, so it answers only what their retention keeps: run the platform
++ * with `retention: { deliveries: "forever" }` where it must see every one. A call that keeps failing in transit is a
++ * defect, like every other platform call.
++ */
++export class DomainErasure extends Context.Service()("alchemy/Domain/DomainErasure") {
++}
++/** Delete an object's directory row through the model's directory. */
++const unlistIn = (model, ref) => model.unlist === undefined
++    ? Effect.die(new Error(`${ref.source} has no backfill directory here`))
++    : model.unlist(ref);
++/** The aggregate a view reads alone and is keyed by, if it is `aggregate`. */
++const mirroredAggregate = (view, aggregate) => {
++    const [source, ...others] = view.definition.from;
++    return others.length === 0 &&
++        source !== undefined &&
++        source === view.definition.key &&
++        "aggregateName" in source &&
++        source.aggregateName === aggregate
++        ? source
++        : undefined;
++};
++const isKeyedBy = (view, aggregate) => Predicate.hasProperty(view.definition.key, "aggregateName") &&
++    view.definition.key.aggregateName === aggregate;
++const readsAggregate = (view, aggregate) => view.definition.from.some((source) => Predicate.hasProperty(source, "aggregateName") && source.aggregateName === aggregate);
++const checkThrough = (through) => Number.isSafeInteger(through) && through >= 1
++    ? Effect.void
++    : Effect.die(new Error(`Erasure needs a positive integer seq, got ${through}`));
++/**
++ * Pourover patch, not upstream. {@link DomainErasure} over the provided
++ * platform, which must come from {@link makePlatform}, such as the one
++ * `Cloudflare.layerDurableObjects` builds, directly or through a wrapper that
++ * spreads it, such as `Platform.of({ ...platform })`.
++ *
++ * @layer
++ * @provides DomainErasure
++ */
++export const layerErasure = Layer.effect(DomainErasure, Effect.gen(function* () {
++    const platform = yield* Platform;
++    const hosted = Predicate.hasProperty(platform, hostedKey) ? platform[hostedKey] : undefined;
++    if (!(hosted instanceof Hosted)) {
++        return yield* Effect.die(new Error("DomainErasure needs the platform from layerDurableObjects"));
++    }
++    /** What the one hosted model that declares the `kind` `name` holds for it. */
++    const hostedOnce = (kind, name, find) => {
++        const found = [...hosted.models].flatMap(([modelName, model]) => {
++            const value = find(model);
++            return value === undefined ? [] : [{ modelName, value }];
++        });
++        const [only, ...others] = found;
++        if (only === undefined)
++            return Effect.die(new Error(`${kind} ${name} is not hosted here`));
++        if (others.length > 0) {
++            const models = found.map(({ modelName }) => modelName).join(", ");
++            return Effect.die(new Error(`${kind} ${name} is hosted by several models (${models}); erasure cannot tell them apart`));
++        }
++        return Effect.succeed(only.value);
++    };
++    const aggregateNamespace = (aggregate) => hostedOnce("Aggregate", aggregate, (model) => model.aggregates.get(aggregate));
++    return DomainErasure.of({
++        eraseHistory: (target, request) => Effect.gen(function* () {
++            yield* checkThrough(request.through);
++            const { model, namespace } = yield* hostedOnce("Aggregate", target.aggregate, (model) => {
++                const namespace = model.aggregates.get(target.aggregate);
++                return namespace === undefined ? undefined : { model, namespace };
++            });
++            const id = String(target.id);
++            const { result, unlist } = yield* unwrapDefects(namespace.getByName(id).eraseHistory(id, request));
++            if (unlist) {
++                yield* unlistIn(model, { source: target.aggregate, id });
++                // Each unkeyed policy reading the aggregate listed its object for
++                // the instance under the instance's stream.
++                const stream = `${target.aggregate}/${id}`;
++                for (const [name, host] of model.policies) {
++                    if (host.keyed || !host.from.includes(target.aggregate))
++                        continue;
++                    yield* unwrapDefects(host.namespace.getByName(stream).unlist());
++                    yield* unlistIn(model, { source: registryName("Policy", name), id: stream });
++                }
++            }
++            return result;
++        }),
++        purgeInbox: (policy, source, through) => Effect.gen(function* () {
++            yield* checkThrough(through);
++            const host = yield* hostedOnce("Policy", policy.policyName, (model) => model.policies.get(policy.policyName));
++            if (host.keyed) {
++                return yield* Effect.die(new Error(`Policy ${policy.policyName} is keyed; only unkeyed policies purge by source`));
++            }
++            const stream = `${source.aggregate}/${String(source.id)}`;
++            return yield* unwrapDefects(host.namespace.getByName(stream).purgeInbox(stream, through));
++        }),
++        seenThrough: (source) => Effect.gen(function* () {
++            const model = yield* hostedOnce("Aggregate", source.aggregate, (model) => model.aggregates.has(source.aggregate) ? model : undefined);
++            const readers = [...model.policies].filter(([, host]) => host.from.includes(source.aggregate));
++            const keyed = readers.find(([, host]) => host.keyed);
++            if (keyed !== undefined) {
++                return yield* Effect.die(new Error(`Policy ${keyed[0]} is keyed; its seen markers cannot be read by source`));
++            }
++            const viewReaders = [...model.views].filter(([, host]) => readsAggregate(host.view, source.aggregate));
++            const unkeyedView = viewReaders.find(([, host]) => !isKeyedBy(host.view, source.aggregate));
++            if (unkeyedView !== undefined) {
++                return yield* Effect.die(new Error(`View ${unkeyedView[0]} is not keyed by ${source.aggregate}; its checkpoints cannot be read by source`));
++            }
++            const id = String(source.id);
++            const stream = `${source.aggregate}/${id}`;
++            const seen = yield* Effect.forEach(readers, ([, host]) => unwrapDefects(host.namespace.getByName(stream).seenThrough(stream)), { concurrency: "unbounded" });
++            const checkpoints = yield* Effect.forEach(viewReaders, ([, host]) => unwrapDefects(host.namespace.getByName(id).checkpoint(stream)), { concurrency: "unbounded" });
++            return Math.max(0, ...seen, ...checkpoints);
++        }),
++        advanceVersion: (target, to) => Effect.gen(function* () {
++            if (!Number.isSafeInteger(to) || to < 0) {
++                return yield* Effect.die(new Error(`A version is a non-negative integer, got ${to}`));
++            }
++            const namespace = yield* aggregateNamespace(target.aggregate);
++            return yield* unwrapDefects(namespace.getByName(String(target.id)).advanceVersion(String(target.id), to));
++        }),
++        lastEventThrough: (target, through) => Effect.gen(function* () {
++            yield* checkThrough(through);
++            const namespace = yield* aggregateNamespace(target.aggregate);
++            return yield* unwrapDefects(namespace.getByName(String(target.id)).lastEventThrough(through));
++        }),
++        eraseView: (view, source, request) => Effect.gen(function* () {
++            yield* checkThrough(request.through);
++            if (mirroredAggregate(view, source.aggregate) === undefined) {
++                return yield* Effect.die(new Error(`View ${view.viewName} must read only ${source.aggregate} and be keyed by it to be erased`));
++            }
++            if (view.definition.events?.length !== 0) {
++                return yield* Effect.die(new Error(`View ${view.viewName} emits events; erasure erases only a view that emits none`));
++            }
++            const { model, namespace } = yield* hostedOnce("View", view.viewName, (model) => {
++                const host = model.views.get(view.viewName);
++                return host === undefined ? undefined : { model, namespace: host.namespace };
++            });
++            const id = String(source.id);
++            const { result, unlist } = yield* unwrapDefects(namespace
++                .getByName(id)
++                .eraseInputs(`${source.aggregate}/${id}`, request.through, request.unlistInState));
++            if (unlist)
++                yield* unlistIn(model, { source: view.viewName, id });
++            return result;
++        }),
++        seedView: (view, source) => Effect.gen(function* () {
++            const aggregate = mirroredAggregate(view, source.aggregate);
++            if (aggregate === undefined || view.definition.state !== aggregate.definition.state) {
++                return yield* Effect.die(new Error(`View ${view.viewName} must hold the state of ${source.aggregate} alone to be seeded`));
++            }
++            const { views, aggregates } = yield* hostedOnce("View", view.viewName, (model) => {
++                const views = model.views.get(view.viewName)?.namespace;
++                const aggregates = model.aggregates.get(source.aggregate);
++                return views === undefined || aggregates === undefined
++                    ? undefined
++                    : { views, aggregates };
++            });
++            const id = String(source.id);
++            const stream = `${source.aggregate}/${id}`;
++            for (let attempt = 0; attempt < SEED_ATTEMPTS; attempt++) {
++                const current = yield* unwrapDefects(aggregates.getByName(id).state());
++                const outcome = yield* unwrapDefects(views.getByName(id).seed(stream, current.state, current.version));
++                if (outcome._tag === "Seeded")
++                    return { before: outcome.before, after: outcome.after };
++            }
++            return yield* Effect.die(new Error(`View ${view.viewName} stays ahead of ${stream}`));
++        }),
++    });
++}));
+ //# sourceMappingURL=DurableObjects.js.map
+\ No newline at end of file
+diff --git a/src/Cloudflare/index.ts b/src/Cloudflare/index.ts
+index ea748819b1f974514f8a664c71c47345be5f5d4f..c7f91929076eabe693ce0c54565c52da58df3b3c 100644
+--- a/src/Cloudflare/index.ts
++++ b/src/Cloudflare/index.ts
+@@ -83,6 +83,18 @@ export type { Retention } from "../DurableObjects.ts";
+ export { Backfill, BackfillFailed, BackfillStillRunning } from "./Backfill.ts";
+ export { D1KeyStore, type D1KeyStoreOptions } from "./D1KeyStore.ts";
+ export { providers, Providers, type ProviderRequirements } from "./Providers.ts";
++export {
++  type AdvanceVersionResult,
++  DomainErasure,
++  type EraseHistory,
++  type EraseHistoryResult,
++  type EraseView,
++  type EraseViewResult,
++  type LastEventThroughResult,
++  layerErasure,
++  type PurgeInboxResult,
++  type SeedViewResult,
++} from "../DurableObjects.ts";
+ export { SecretKeyWrap } from "./SecretKeyWrap.ts";
+ 
+ type Placement = ObjectPlacement;
+diff --git a/src/DurableObjects.ts b/src/DurableObjects.ts
+index 630d1bfed1ace6dfb849f70e8e441fc2428f2586..2b6c8531ca842220b00da82078521e10a5607a30 100644
+--- a/src/DurableObjects.ts
++++ b/src/DurableObjects.ts
+@@ -39,6 +39,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
+ import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ import * as Layer from "effect/Layer";
+ import * as Option from "effect/Option";
++import * as Predicate from "effect/Predicate";
+ import * as Random from "effect/Random";
+ import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+@@ -47,6 +48,8 @@ import * as Stream from "effect/Stream";
+ import type * as Aggregate from "./Aggregate.ts";
+ import { AlreadyCancelled, AlreadyExecuted, NotScheduled } from "./Aggregate.ts";
+ import * as Backfill from "./Backfill.ts";
++import type * as Policy from "./Policy.ts";
++import type * as View from "./View.ts";
+ import { type Routed, targetId } from "./CatchUp.ts";
+ import { DecisionsUnsupported, DefinitionError } from "./DefinitionError.ts";
+ import { admitStreamWrite, advanceStreamMeta } from "./InMemory.ts";
+@@ -527,6 +530,53 @@ const makeAging = (retention: Retention | false): Aging => {
+ /** How long a queue drain may hold its lease before another drain may take over. */
+ const LEASE_MS = 60_000;
+ 
++/**
++ * Pourover patch, not upstream. A queue's stored lease. Unpatched Domain
++ * writes the expiry as a number, which also names its holder: a drain takes
++ * the lease only after the previous expiry passed.
++ */
++const StoredLease = Schema.Union([
++  Schema.Finite,
++  Schema.Struct({ owner: Schema.String, expiresAt: Schema.Finite }),
++]);
++type StoredLease = typeof StoredLease.Type;
++
++/**
++ * Pourover patch, not upstream. Off until no running version deletes a lease
++ * without checking its holder. Such a version still deletes a structured
++ * lease, so enable this only in a deploy after every pre-patch drain has
++ * finished.
++ */
++const WRITE_OWNER_LEASES = false;
++
++/** Pourover patch, not upstream. A stored lease that does not decode. */
++class QueueLeaseCorrupt extends Data.TaggedError("QueueLeaseCorrupt")<{
++  readonly queue: string;
++  readonly cause: unknown;
++}> {
++  override get message(): string {
++    return `${this.queue} queue lease corrupt`;
++  }
++}
++
++const expiryOf = (lease: StoredLease) => (typeof lease === "number" ? lease : lease.expiresAt);
++
++const isSameLease = (held: StoredLease, mine: StoredLease) =>
++  typeof held === "number" || typeof mine === "number" ? held === mine : held.owner === mine.owner;
++
++/** Pourover patch, not upstream. The lease as stored, or `undefined`; a corrupt one dies. */
++const readLease = (state: ObjectStateShape, name: string, lease: string) =>
++  state.storage.get<unknown>(lease).pipe(
++    Effect.flatMap((stored) =>
++      stored === undefined
++        ? Effect.succeed(undefined)
++        : Schema.decodeUnknownEffect(StoredLease)(stored).pipe(
++            Effect.mapError((cause) => new QueueLeaseCorrupt({ queue: name, cause })),
++            Effect.orDie,
++          ),
++    ),
++  );
++
+ /**
+  * Take a drain's lease: `undefined` once taken, or when the lease another
+  * drain holds ends. That drain may have died with an earlier instance and
+@@ -545,6 +595,29 @@ const acquireLease = (state: ObjectStateShape, lease: string) =>
+     }),
+   );
+ 
++/**
++ * Pourover patch, not upstream. Take a queue drain's lease, as
++ * {@link acquireLease} does: `Acquired` with the lease this drain now holds,
++ * or `Busy` until the lease another drain holds ends. Run it exclusively.
++ */
++const takeLease = (state: ObjectStateShape, name: string, lease: string) =>
++  // One transaction: two copies of an instance never both take it.
++  state.storage.transaction(
++    Effect.gen(function* () {
++      const now = yield* Clock.currentTimeMillis;
++      const held = yield* readLease(state, name, lease);
++      if (held !== undefined && expiryOf(held) > now) {
++        return { _tag: "Busy", until: expiryOf(held) } as const;
++      }
++      const expiresAt = now + LEASE_MS;
++      const mine: StoredLease = WRITE_OWNER_LEASES
++        ? { owner: crypto.randomUUID(), expiresAt }
++        : expiresAt;
++      yield* state.storage.put(lease, mine);
++      return { _tag: "Acquired", mine } as const;
++    }),
++  );
++
+ /**
+  * How long one run of a drain's callback works before it hands the rest on to
+  * a new run. Kept well inside a lease, so a lease never runs out under a live
+@@ -567,12 +640,35 @@ const PASS_MS = 5_000;
+  * aggregate chain that drained each hop inline would nest one level deeper
+  * per hop until the host refuses the call (Cloudflare limits how deep a
+  * chain of calls may go).
++ *
++ * Pourover patch: a drain checks that it still holds the lease before it
++ * starts each row, before it deletes one and before it releases the lease,
++ * and stops once another drain has taken it. No check stops a row already
++ * started, so `process` must stay safe to repeat.
+  */
+ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Effect.Effect<void>) {
+   const state = yield* ObjectState;
+   const prefix = `${name}:`;
+   const lease = `${name}-lease`;
+-  const acquire = exclusively(acquireLease(state, lease));
++  const acquire = exclusively(takeLease(state, name, lease));
++  const isHeldBy = (mine: StoredLease) =>
++    Effect.map(readLease(state, name, lease), (held) => held !== undefined && isSameLease(held, mine));
++  /** Delete a processed row, only while this drain holds the lease. */
++  const acknowledge = (key: string, mine: StoredLease) =>
++    exclusively(
++      Effect.gen(function* () {
++        if (!(yield* isHeldBy(mine))) return false;
++        yield* state.storage.delete(key);
++        return true;
++      }),
++    );
++  /** Let go of the lease, only while this drain holds it. */
++  const release = (mine: StoredLease) =>
++    exclusively(
++      Effect.gen(function* () {
++        if (yield* isHeldBy(mine)) yield* state.storage.delete(lease);
++      }),
++    );
+   // A callback ignores a schedule whose progress isn't past the pending
+   // one's, so each staging and each hand-on counts one past both the last
+   // and every row staged (schedules once carried the staged count).
+@@ -587,28 +683,31 @@ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Eff
+   const drain: Effect.Effect<void> = Effect.gen(function* () {
+     // Nothing staged: nothing to do, and no lease to take.
+     if ((yield* state.storage.list({ prefix, limit: 1 })).size === 0) return;
+-    const held = yield* acquire;
+-    if (held !== undefined) {
++    const acquired = yield* acquire;
++    if (acquired._tag === "Busy") {
+       // Another drain holds the lease, or held it when its instance died
+       // (its rows are still here). Look again once the lease expires:
+       // nothing else may, if no more rows are staged.
+-      yield* callback.schedule("drain", { at: held, payload: {} }).pipe(Effect.orDie);
++      yield* callback.schedule("drain", { at: acquired.until, payload: {} }).pipe(Effect.orDie);
+       return;
+     }
++    const { mine } = acquired;
+     const started = yield* Clock.currentTimeMillis;
+-    const more = yield* Effect.gen(function* () {
++    const outcome = yield* Effect.gen(function* () {
+       while (true) {
+         const rows = yield* state.storage.list<Row>({ prefix, limit: 128 });
+-        if (rows.size === 0) return false;
++        if (rows.size === 0) return "done" as const;
+         for (const [key, row] of rows) {
+-          if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return true;
++          if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return "more" as const;
++          // Another drain took the lease: the rows are its own now.
++          if (!(yield* isHeldBy(mine))) return "lost" as const;
+           yield* process(row);
+-          yield* state.storage.delete(key);
++          if (!(yield* acknowledge(key, mine))) return "lost" as const;
+         }
+       }
+-    }).pipe(Effect.ensuring(state.storage.delete(lease).pipe(Effect.ignore)));
++    }).pipe(Effect.ensuring(release(mine)));
+     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
+-    if (more) {
++    if (outcome === "more") {
+       yield* callback
+         .schedule("drain", { after: 0, payload: {}, progress: yield* exclusively(advance) })
+         .pipe(Effect.orDie);
+@@ -800,6 +899,35 @@ const socketHandlers = {
+   webSocketError: (socket: ObjectSocket) => socket.close(1011, "").pipe(Effect.ignoreCause),
+ };
+ 
++// Native storage deletes at most 128 keys per call.
++const DELETE_BATCH = 128;
++
++const deleteKeys = Effect.fn(function* (keys: ReadonlyArray<string>) {
++  const state = yield* ObjectState;
++  for (const batch of Arr.chunksOf(keys, DELETE_BATCH)) yield* state.storage.delete(batch);
++});
++
++/**
++ * Pourover patch, not upstream. The retention index rows (`aged:<kind>:…`)
++ * of these keys: an erase deletes each row it erases with its index row.
++ */
++const agedIndexRows = Effect.fn(function* (kind: AgedKind, keys: ReadonlySet<string>) {
++  const state = yield* ObjectState;
++  if (keys.size === 0) return [];
++  const prefix = `aged:${kind}:`;
++  const rows = yield* state.storage.list({ prefix });
++  // An index row is `aged:<kind>:<16-digit stamp>:<key>`.
++  return [...rows.keys()].filter((index) => keys.has(index.slice(prefix.length + 17)));
++});
++
++/** Pourover patch, not upstream. The version an accepted command's stored result committed. */
++const receiptVersion = (sent: StoredResult) =>
++  sent._tag === "Rejected"
++    ? Number.POSITIVE_INFINITY
++    : "stored" in sent
++      ? sent.stored.version
++      : sent.receipt.version;
++
+ // ---------------------------------------------------------------- backfill
+ 
+ /** Delete every stored key under these prefixes, a batch at a time. */
+@@ -992,9 +1120,37 @@ const directoryObject = (net: Backfill.Network, random: Random): ObjectImpl =>
+       register: (path: string, ref: Backfill.SourceRef) => reportDefects(role.register(path, ref)),
+       child: (path: string, child: string) => reportDefects(role.child(path, child)),
+       list: (path: string, after: string | undefined) => reportDefects(role.list(path, after)),
++      unlist: (path: string, ref: Backfill.SourceRef) =>
++        reportDefects(
++          runtime.storage.exclusive(
++            Effect.gen(function* () {
++              yield* runtime.storage.delete([listedKey(ref)]);
++              return (yield* runtime.storage.get<boolean>("split")) ? childOf(path, ref) : null;
++            }),
++          ),
++        ),
+     };
+   });
+ 
++/**
++ * Pourover patch, not upstream. The row a directory node lists an instance
++ * under, and the child a split node forwards it to: `Backfill.ts` keeps both
++ * private (`refKey`, `childFor` and `register`).
++ */
++const listedKey = (ref: Backfill.SourceRef) =>
++  `i:${encodeURIComponent(ref.source)}:${encodeURIComponent(ref.id)}`;
++const childOf = (path: string, ref: Backfill.SourceRef) =>
++  Backfill.leafOf(ref, path.length - path.indexOf(":"));
++
++/**
++ * Pourover patch, not upstream. The backfill network, with the walk that
++ * deletes an object's directory row: from the leaf it lists itself at down
++ * through each split node, as `Backfill.makeNode`'s `register` forwards it.
++ */
++interface Net extends Backfill.Network {
++  readonly unlist: (ref: Backfill.SourceRef) => Effect.Effect<void>;
++}
++
+ /**
+  * The object of a consumer's class that scans one source instance for it: one
+  * per instance and consumer generation, new with the deploy.
+@@ -1054,15 +1210,55 @@ const ID_KEY = "bf:id";
+ /** The job that lists an instance in the directory, after its first commit. */
+ const REGISTER_JOB = "bf-register";
+ 
++/**
++ * Pourover patch, not upstream. Set by an erase that took an object out of
++ * the directory, with `registered`: it is never listed again, and stores the
++ * id it was listed under no more. Holds no id.
++ */
++const UNLISTED_KEY = "bf:unlisted";
++
++/**
++ * Pourover patch, not upstream. Forget the id an object was listed under and
++ * mark it unlisted, so no listing stores it again. Call inside a transaction.
++ */
++const markUnlisted = Effect.gen(function* () {
++  const state = yield* ObjectState;
++  yield* state.storage.delete(ID_KEY);
++  yield* state.storage.put({ registered: true, [UNLISTED_KEY]: true });
++});
++
++/**
++ * Pourover patch, not upstream. Store the id an object is listed under,
++ * unless an erase unlisted it. Every write of the id but the listing's own
++ * goes through here.
++ */
++const keepId = Effect.fn(function* (id: string) {
++  const state = yield* ObjectState;
++  if (yield* state.storage.get<boolean>(UNLISTED_KEY)) return;
++  yield* state.storage.put({ [ID_KEY]: id });
++});
++
+ /**
+  * List an instance in the directory, so every instance with an event can be
+  * reached when a consumer is added later.
++ *
++ * Pourover patch: an erase can unlist the object while the directory call is
++ * in flight. The listing then stores nothing and takes back the row it wrote.
+  */
+-const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfill.SourceRef) {
++const ensureRegistered = Effect.fn(function* (net: Net, ref: Backfill.SourceRef) {
+   const state = yield* ObjectState;
+   if (yield* state.storage.get<boolean>("registered")) return;
+   yield* net.node.register(Backfill.leafOf(ref), ref);
+-  yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++  // Checked and stored in one transaction, as the erase writes the mark. Not
++  // exclusively: a stream lists itself inside its own exclusive section.
++  const unlisted = yield* state.storage.transaction(
++    Effect.gen(function* () {
++      if (yield* state.storage.get<boolean>(UNLISTED_KEY)) return true;
++      yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
++      return false;
++    }),
++  );
++  if (unlisted) yield* net.unlist(ref);
+ });
+ 
+ /**
+@@ -1078,7 +1274,7 @@ const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfi
+ const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
+   const state = yield* ObjectState;
+   if (yield* state.storage.get<boolean>("registered")) return;
+-  yield* state.storage.put({ [ID_KEY]: id });
++  yield* keepId(id);
+   yield* jobs.schedule(REGISTER_JOB, 0);
+ });
+ 
+@@ -1088,7 +1284,7 @@ const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
+  * the run which listed the directory didn't find it for). A failure tries again.
+  */
+ const registerJob = (
+-  net: Backfill.Network,
++  net: Net,
+   ref: Backfill.SourceRef,
+   source: Backfill.Source,
+   jobs: Backfill.Jobs,
+@@ -1246,7 +1442,7 @@ const sameAddress = (a: TwoPhase.Address, b: TwoPhase.Address) =>
+ 
+ const aggregateObject = Effect.fn(function* (
+   kit: AggregateKit,
+-  net: Backfill.Network,
++  net: Net,
+   model: () => ReadonlyArray<string>,
+   planOf: PlanOf,
+   random: Random,
+@@ -2194,6 +2390,139 @@ const aggregateObject = Effect.fn(function* (
+         // A failure is a defect here: the job is redelivered.
+       }).pipe(Effect.orDie),
+   );
++  // ------------------------------------------------ erasure (Pourover patch, not upstream)
++  const lastEventThrough = (through: number) =>
++    state.storage
++      .list<StoredEvent>({
++        prefix: "event:",
++        end: `event:${pad(through + 1)}`,
++        reverse: true,
++        limit: 1,
++      })
++      .pipe(
++        Effect.map((rows): LastEventThroughResult => {
++          const [stored] = rows.values();
++          return stored === undefined
++            ? { _tag: "None" }
++            : { _tag: "Stored", seq: stored.envelope.seq, event: stored.event };
++        }),
++      );
++  /**
++   * Cancel scheduled commands by name with their `scheduled:<name>` token,
++   * `armed:<name>` arming and the retention index rows of a cancelled name,
++   * so a job an alarm pass already claimed records nothing, and a repeated
++   * arming arms it afresh. Joins the caller's storage transaction. Answers
++   * how many jobs were pending.
++   */
++  const cancelScheduled = (
++    cancel: { readonly all: true } | { readonly names: ReadonlyArray<string> },
++  ) =>
++    Effect.gen(function* () {
++      const stored =
++        "all" in cancel
++          ? [
++              ...(yield* state.storage.list({ prefix: "scheduled:" })).keys(),
++              ...(yield* state.storage.list({ prefix: "armed:" })).keys(),
++            ].map((key) => key.slice(key.indexOf(":") + 1))
++          : cancel.names;
++      const names = [...new Set(stored)];
++      let pending = 0;
++      for (const name of names) {
++        if ((yield* timers.getStatus(name)) === undefined) continue;
++        yield* timers.cancel(name);
++        pending += 1;
++      }
++      const tokens = new Set(names.map((name) => `scheduled:${name}`));
++      yield* deleteKeys([
++        ...names.flatMap((name) => [`scheduled:${name}`, `armed:${name}`]),
++        ...[...tokens].map(agedAtKey),
++        ...(yield* agedIndexRows("cancelled", tokens)),
++      ]);
++      return pending;
++    });
++  const eraseHistory = (id: string, request: EraseHistory) =>
++    whenFree(
++      id,
++      state.storage.transaction(
++        Effect.gen(function* () {
++          const { state: current, version, held } = yield* storedMeta;
++          if (held) return yield* new InstanceHeld();
++          if (version < request.through) {
++            return { result: { _tag: "Behind", version }, unlist: false } satisfies InstanceErasure;
++          }
++          const events = yield* state.storage.list({
++            prefix: "event:",
++            end: `event:${pad(request.through + 1)}`,
++          });
++          const receipts = yield* state.storage.list<StoredResult>({ prefix: "receipt:" });
++          const deliveries = yield* state.storage.list<Delivery>({ prefix: "outbox:" });
++          const erasedReceipts = new Set(
++            [...receipts]
++              .filter(([, sent]) => receiptVersion(sent) <= request.through)
++              .map(([key]) => key),
++          );
++          const erasedDeliveries = [...deliveries]
++            .filter(([, delivery]) => delivery.seq <= request.through)
++            .map(([key]) => key);
++          yield* deleteKeys([
++            ...events.keys(),
++            ...erasedReceipts,
++            ...(yield* agedIndexRows("receipts", erasedReceipts)),
++            ...erasedDeliveries,
++          ]);
++          const scheduled = yield* cancelScheduled(
++            request.cancelAllScheduledInState !== undefined &&
++              Predicate.isTagged(current, request.cancelAllScheduledInState)
++              ? { all: true }
++              : { names: request.cancelScheduledIds },
++          );
++          // Marked unlisted, so neither a later commit nor a listing this
++          // erase overlapped lists it again.
++          const unlist =
++            request.unlistInState !== undefined &&
++            Predicate.isTagged(current, request.unlistInState);
++          if (unlist) yield* markUnlisted;
++          return {
++            result: {
++              _tag: "Erased",
++              counts: {
++                events: events.size,
++                receipts: erasedReceipts.size,
++                outbox: erasedDeliveries.length,
++                scheduled,
++              },
++            },
++            unlist,
++          } satisfies InstanceErasure;
++        }),
++      ),
++    );
++  const advanceVersion = (id: string, to: number) =>
++    whenFree(
++      id,
++      state.storage.transaction(
++        Effect.gen(function* () {
++          const { state: current, version, held } = yield* storedMeta;
++          if (held) return yield* new InstanceHeld();
++          if (version >= to) {
++            return { before: version, after: version } satisfies AdvanceVersionResult;
++          }
++          yield* state.storage.put("meta", { state: current, version: to });
++          // A consumer that was live at `version` stays live at `to`: the
++          // seqs in between hold no event for it to read.
++          const routed = yield* state.storage.get<Routed>("routed");
++          if (routed !== undefined) {
++            yield* state.storage.put(
++              "routed",
++              Object.fromEntries(
++                Object.entries(routed).map(([target, at]) => [target, at === version ? to : at]),
++              ),
++            );
++          }
++          return { before: version, after: to } satisfies AdvanceVersionResult;
++        }),
++      ),
++    );
+   return {
+     send: (id: string, command: Json, meta: Aggregate.SendMeta) =>
+       reportDefects(send(id, command, meta)),
+@@ -2259,6 +2588,10 @@ const aggregateObject = Effect.fn(function* (
+       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
+     state: () => reportDefects(currentMeta),
+     after: (after: number) => reportDefects(eventsAfter(after)),
++    eraseHistory: (id: string, request: EraseHistory) =>
++      reportDefects(eraseHistory(id, request)),
++    advanceVersion: (id: string, to: number) => reportDefects(advanceVersion(id, to)),
++    lastEventThrough: (through: number) => reportDefects(lastEventThrough(through)),
+     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
+     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
+     rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
+@@ -2352,7 +2685,7 @@ const aggregateObject = Effect.fn(function* (
+ 
+ const viewObject = Effect.fn(function* (
+   kit: ViewKit,
+-  net: Backfill.Network,
++  net: Net,
+   model: () => ReadonlyArray<string>,
+   planOf: PlanOf,
+   random: Random,
+@@ -2731,19 +3064,95 @@ const viewObject = Effect.fn(function* (
+       const catchUp = kit.catchUp;
+       if (catchUp === undefined) return Effect.void;
+       return Effect.gen(function* () {
+-        yield* state.storage.put(ID_KEY, key);
++        yield* keepId(key);
+         yield* consumerFor(key)
+           .start(target, { source: catchUp.source, id: key }, 20_000)
+           .pipe(Effect.repeat({ until: (started) => started === "settled", times: 5 }));
+       });
+     });
++  /**
++   * Pourover patch, not upstream. Delete the key's input log rows from one
++   * source stream through `through`, in one transaction, keeping the
++   * snapshot: its checkpoint still drops a late redelivery of an erased
++   * seq. Behind, changing nothing, while the key has not applied `through`.
++   * In the state `unlistInState` names, it also forgets the id it was
++   * listed under, marks it unlisted, and closes its live reads.
++   */
++  const eraseInputs = (stream: string, through: number, unlistInState: string | undefined) =>
++    Effect.gen(function* () {
++      const erased = yield* exclusively(
++        state.storage.transaction(
++          Effect.gen(function* () {
++            const snapshot = yield* stored;
++            const checkpoint = snapshot.checkpoints[stream] ?? 0;
++            if (checkpoint < through) {
++              return { result: { _tag: "Behind", checkpoint }, unlist: false } satisfies KeyErasure;
++            }
++            const inputs = yield* state.storage.list<StoredViewInput>({ prefix: "in:" });
++            const erasedInputs = [...inputs]
++              .filter(([, row]) => {
++                const { delivery } = viewInputOf(row);
++                return delivery.source === stream && delivery.seq <= through;
++              })
++              .map(([key]) => key);
++            yield* deleteKeys(erasedInputs);
++            const unlist =
++              unlistInState !== undefined && Predicate.isTagged(snapshot.state, unlistInState);
++            if (unlist) yield* markUnlisted;
++            return {
++              result: { _tag: "Erased", inputs: erasedInputs.length },
++              unlist,
++            } satisfies KeyErasure;
++          }),
++        ),
++      );
++      if (erased.unlist && state.sockets !== undefined) {
++        for (const socket of yield* state.sockets.all()) {
++          yield* socket.close(1000, "").pipe(Effect.ignoreCause);
++        }
++      }
++      return erased;
++    });
++  /**
++   * Pourover patch, not upstream. Set the key's state to its one source's
++   * encoded state at that source's `version`, for a view whose state is the
++   * source's own. Ahead, changing nothing, while the key has applied a later
++   * seq of the stream. Raises the key's version, so live reads take the push.
++   */
++  const seed = (stream: string, seeded: Json, version: number) =>
++    Effect.gen(function* () {
++      const outcome = yield* exclusively(
++        state.storage.transaction(
++          Effect.gen(function* () {
++            yield* reset;
++            const before = yield* read;
++            const checkpoint = before.checkpoints[stream] ?? 0;
++            if (checkpoint > version) return { _tag: "Ahead", checkpoint } satisfies SeedKeyResult;
++            const snapshot: StoredViewSnapshot = {
++              ...before,
++              state: seeded,
++              version: before.version + 1,
++              checkpoints: { ...before.checkpoints, [stream]: version },
++              last: { stream, seq: version },
++              ...(kit.generation > 0 ? { generation: kit.generation } : {}),
++            };
++            yield* state.storage.put("snapshot", snapshot);
++            after.push(
++              broadcast(({ key, subscription }) => kit.push(key, subscription, snapshot, [])),
++            );
++            return { _tag: "Seeded", before: checkpoint, after: version } satisfies SeedKeyResult;
++          }),
++        ),
++      );
++      yield* flushAfter;
++      return outcome;
++    });
+   return {
+     receive: (key: string, arrived: ReadonlyArray<Delivery>) =>
+       reportDefects(
+         Effect.gen(function* () {
+           // Saved before anything else: the key's backfill jobs find it by this id.
+-          if ((yield* state.storage.get<string>(ID_KEY)) === undefined)
+-            yield* state.storage.put({ [ID_KEY]: key });
++          if ((yield* state.storage.get<string>(ID_KEY)) === undefined) yield* keepId(key);
+           // A rewrite's revisions are taken apart from the key's other inputs.
+           const revisions = arrived.filter((delivery) => delivery.revision !== undefined);
+           if (revisions.length > 0) {
+@@ -2766,6 +3175,12 @@ const viewObject = Effect.fn(function* (
+     read: () => reportDefects(read),
+     after: (after: number) => reportDefects(entriesAfter(after)),
+     page: (range: ListRange | undefined) => reportDefects(entriesIn(range)),
++    checkpoint: (stream: string) =>
++      reportDefects(Effect.map(stored, (snapshot) => snapshot.checkpoints[stream] ?? 0)),
++    eraseInputs: (stream: string, through: number, unlistInState: string | undefined) =>
++      reportDefects(eraseInputs(stream, through, unlistInState)),
++    seed: (stream: string, seeded: Json, version: number) =>
++      reportDefects(seed(stream, seeded, version)),
+     revised: (root: string, source: string) =>
+       reportDefects(
+         state.storage
+@@ -2802,7 +3217,7 @@ const viewObject = Effect.fn(function* (
+     bfStart: (key: string, target: string, ref: Backfill.SourceRef, waitMillis?: number) =>
+       reportDefects(
+         Effect.gen(function* () {
+-          yield* state.storage.put(ID_KEY, key);
++          yield* keepId(key);
+           return yield* consumerFor(key).start(target, ref, waitMillis);
+         }),
+       ),
+@@ -2810,14 +3225,14 @@ const viewObject = Effect.fn(function* (
+     bfPush: (key: string, target: string, deliveries: ReadonlyArray<Delivery>) =>
+       reportDefects(
+         Effect.gen(function* () {
+-          yield* state.storage.put(ID_KEY, key);
++          yield* keepId(key);
+           yield* consumerFor(key).push(target, deliveries);
+         }),
+       ),
+     bfConsumerReady: (key: string, target: string, waitMillis?: number) =>
+       reportDefects(
+         Effect.gen(function* () {
+-          yield* state.storage.put(ID_KEY, key);
++          yield* keepId(key);
+           return yield* consumerFor(key).ready(target, waitMillis);
+         }),
+       ),
+@@ -2847,7 +3262,7 @@ interface ViewRevisions {
+   readonly recalls?: ReadonlyArray<Delivery>;
+ }
+ 
+-const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Backfill.Network) {
++const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Net) {
+   const state = yield* ObjectState;
+   const inbox = yield* queue<Delivery>("inbox", kit.run);
+   return {
+@@ -2876,6 +3291,37 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
+           );
+         }),
+       ),
++    // Pourover patch, not upstream: see `DomainErasure`.
++    purgeInbox: (source: string, through: number) =>
++      reportDefects(
++        exclusively(
++          state.storage.transaction(
++            Effect.gen(function* () {
++              const rows = yield* state.storage.list<Delivery>({ prefix: "inbox:" });
++              const purged = [...rows]
++                .filter(([, delivery]) => delivery.source === source && delivery.seq <= through)
++                .map(([key]) => key);
++              yield* deleteKeys(purged);
++              return { purged: purged.length } satisfies PurgeInboxResult;
++            }),
++          ),
++        ),
++      ),
++    seenThrough: (source: string) =>
++      reportDefects(
++        Effect.gen(function* () {
++          const prefix = `seen:${source}:`;
++          const seen = yield* state.storage.list({ prefix });
++          let through = 0;
++          for (const key of seen.keys()) {
++            const seq = key.slice(prefix.length);
++            if (/^\d+$/.test(seq)) through = Math.max(through, Number(seq));
++          }
++          return through;
++        }),
++      ),
++    // Marked unlisted, so no later delivery lists it again.
++    unlist: () => reportDefects(exclusively(state.storage.transaction(markUnlisted))),
+   };
+ });
+ 
+@@ -2919,7 +3365,7 @@ const PROJECTION_RETRY_MS = 10_000;
+ 
+ const projectionObject = Effect.fn(function* (
+   kit: ProjectionKit,
+-  net: Backfill.Network,
++  net: Net,
+   planOf: PlanOf,
+   random: Random,
+ ) {
+@@ -3331,7 +3777,7 @@ const projectionObject = Effect.fn(function* (
+ /** Where a stream key indexes the entries it appended for one source event. */
+ const fromPrefix = (source: string, seq: number) => `from:${source}|${pad(seq)}:`;
+ 
+-const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network) {
++const streamObject = Effect.fn(function* (kit: StreamKit, net: Net) {
+   const state = yield* ObjectState;
+   const expiry = yield* makeExpiry;
+   const readMeta = state.storage
+@@ -3540,6 +3986,40 @@ const claimsOf = (key: object) => {
+   return claim;
+ };
+ 
++/** Pourover patch, not upstream. The namespaces one hosted model declared, for {@link layerErasure}. */
++interface HostedNamespaces {
++  readonly aggregates: Map<string, Namespace>;
++  readonly policies: Map<
++    string,
++    { readonly namespace: Namespace; readonly keyed: boolean; readonly from: ReadonlyArray<string> }
++  >;
++  /** Its views' key classes, with each view's definition. */
++  readonly views: Map<string, { readonly namespace: Namespace; readonly view: View.Any }>;
++  /** Its directory's unlisting walk, once its directory is declared. */
++  unlist: ((ref: Backfill.SourceRef) => Effect.Effect<void>) | undefined;
++}
++
++/** Pourover patch, not upstream. The namespaces each model on one platform declared, by model name. */
++class Hosted {
++  readonly models = new Map<string, HostedNamespaces>();
++  model(modelName: string): HostedNamespaces {
++    let hosted = this.models.get(modelName);
++    if (hosted === undefined)
++      this.models.set(
++        modelName,
++        (hosted = { aggregates: new Map(), policies: new Map(), views: new Map(), unlist: undefined }),
++      );
++    return hosted;
++  }
++}
++
++const hostedKey = Symbol("alchemy/Domain/DurableObjects/hosted");
++
++const aggregateSources = (from: Policy.From): ReadonlyArray<string> =>
++  (Array.isArray(from) ? (from as ReadonlyArray<unknown>) : [from]).flatMap((source) =>
++    Predicate.hasProperty(source, "aggregateName") ? [String(source.aggregateName)] : [],
++  );
++
+ /**
+  * The Domain {@link Platform} over a host's Durable Objects. Every aggregate,
+  * view, policy, projection and stream becomes a class of objects, declared
+@@ -3576,11 +4056,13 @@ export const makePlatform = <R>(
+       // hosted twice declares them again, which is harmless.
+       const claim = claimsOf(yield* host.claimKey);
+       const hosts = new Map<string, ModelHost>();
++      const erasable = new Hosted();
+       // Everything of a model is its own: its objects, and its backfill's
+       // directory and runs. Models that share a definition never share data.
+       const hostFor = Effect.fn(function* (hosted: HostedModel) {
+         /** Every class this code declares for the model. */
+         const declared = new Set<string>();
++        const hostedNamespaces = erasable.model(hosted.modelName);
+         const object = (
+           name: string,
+           impl: ObjectImpl,
+@@ -3651,12 +4133,19 @@ export const makePlatform = <R>(
+         };
+         /** Runs this isolate has seen complete: a key asks once per isolate, not on every first delivery. */
+         const complete = new Set<string>();
+-        const net: Backfill.Network = {
++        const net: Net = {
+           node: {
+             register: (path, ref) => unwrapDefects(nodeStub(path).register(path, ref)),
+             child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),
+             list: (path, after) => callOnce(nodeStub(path).list(path, after)),
+           },
++          unlist: (ref) =>
++            Effect.gen(function* () {
++              let path: string | null = Backfill.leafOf(ref);
++              while (path !== null) {
++                path = yield* unwrapDefects<string | null>(nodeStub(path).unlist(path, ref));
++              }
++            }),
+           source: {
+             // A source no longer in the model has nothing to give.
+             read: (ref, target, key, after, limit) => {
+@@ -3798,6 +4287,7 @@ export const makePlatform = <R>(
+             }),
+           );
+         directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
++        hostedNamespaces.unlist = net.unlist;
+ 
+         // A deploy's backfill: the host starts each new consumer's run and waits.
+         const deployBackfill =
+@@ -3864,6 +4354,7 @@ export const makePlatform = <R>(
+                   ),
+                 );
+                 sources.set(name, namespace);
++                hostedNamespaces.aggregates.set(aggregate.aggregateName, namespace);
+                 return {
+                   send: (id, command, meta) =>
+                     announce.pipe(
+@@ -3998,6 +4489,7 @@ export const makePlatform = <R>(
+                 );
+                 sources.set(cls, namespace);
+                 viewGenerations.set(view.viewName, kit.classGeneration);
++                hostedNamespaces.views.set(view.viewName, { namespace, view });
+                 consumers.set(cls, namespace);
+                 consumers.set(
+                   runClass(cls),
+@@ -4227,6 +4719,11 @@ export const makePlatform = <R>(
+                   policyObject(kit, aging, net),
+                   { kind: "Policy", name: policy.policyName },
+                 );
++                hostedNamespaces.policies.set(policy.policyName, {
++                  namespace,
++                  keyed: policy.definition.key !== undefined,
++                  from: aggregateSources(policy.definition.from),
++                });
+                 return {
+                   receive: (delivery) =>
+                     unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
+@@ -4237,7 +4734,7 @@ export const makePlatform = <R>(
+         return modelHost;
+       });
+ 
+-      return Platform.of({
++      const platform = Platform.of({
+         keys: Effect.map(
+           inInit(host.declare(VAULT, "VaultKeys", bindState(keyObject))),
+           (namespace): KeyStore["Service"] => ({
+@@ -4261,6 +4758,7 @@ export const makePlatform = <R>(
+           return built;
+         }),
+       });
++      return Object.assign(platform, { [hostedKey]: erasable });
+     }),
+   );
+ 
+@@ -4276,3 +4774,435 @@ export const multiplexedName = (model: string, name: string, key: string) =>
+ /** A model's class name: `Billing.AccountAggregate`. */
+ export const className = (modelName: string, name: string) =>
+   `${modelName}.${name}`.replace(/[^A-Za-z0-9_.]/g, "_");
++// ---------------------------------------------------------------- erasure
++
++type StateTag<A extends Aggregate.Any> = unknown extends Aggregate.StateOf<A>
++  ? string
++  : Aggregate.StateOf<A> extends { readonly _tag: infer Tag extends string }
++    ? Tag
++    : never;
++
++/** What {@link DomainErasure} erases from one aggregate instance. */
++export interface EraseHistory<A extends Aggregate.Any = Aggregate.Any> {
++  /** Erase events, receipts and undelivered outbox rows with a `seq` at or below this. Seqs count from 1. */
++  readonly through: number;
++  /** Cancel every scheduled command when the stored state's `_tag` is this. Absent, never. */
++  readonly cancelAllScheduledInState?: StateTag<A>;
++  /** Otherwise cancel only the scheduled commands with exactly these names. */
++  readonly cancelScheduledIds: ReadonlyArray<string>;
++  /**
++   * Take the instance out of its model's backfill directory, and forget the
++   * id it was listed under, when the stored state's `_tag` is this. Absent,
++   * never. It is marked unlisted and never listed again: a listing still in
++   * flight takes back the row it wrote, and no later commit or delivery lists
++   * it. A consumer added later reaches it only through a later commit, which
++   * asks that consumer for a reader (`Backfill.routeCommit`).
++   */
++  readonly unlistInState?: StateTag<A>;
++}
++
++/** What one aggregate instance's erase answers: the result, and whether its listing must go. */
++interface InstanceErasure {
++  readonly result: EraseHistoryResult;
++  readonly unlist: boolean;
++}
++
++export type EraseHistoryResult =
++  | {
++      readonly _tag: "Erased";
++      readonly counts: {
++        readonly events: number;
++        readonly receipts: number;
++        readonly outbox: number;
++        readonly scheduled: number;
++      };
++    }
++  | { readonly _tag: "Behind"; readonly version: number };
++
++export interface PurgeInboxResult {
++  readonly purged: number;
++}
++
++export interface AdvanceVersionResult {
++  readonly before: number;
++  readonly after: number;
++}
++
++export type LastEventThroughResult =
++  | { readonly _tag: "Stored"; readonly seq: number; readonly event: Json }
++  | { readonly _tag: "None" };
++
++type ViewStateTag<V extends View.Any> = unknown extends View.StateOf<V>
++  ? string
++  : View.StateOf<V> extends { readonly _tag: infer Tag extends string }
++    ? Tag
++    : never;
++
++/** What {@link DomainErasure} erases from the key of a view that one aggregate instance keys. */
++export interface EraseView<V extends View.Any = View.Any> {
++  /** Erase the key's input log rows from the instance with a `seq` at or below this. */
++  readonly through: number;
++  /**
++   * Take the key out of its model's backfill directory, forget the id it was
++   * listed under and close its live reads, when the key's stored state's
++   * `_tag` is this. Absent, never.
++   */
++  readonly unlistInState?: ViewStateTag<V>;
++}
++
++export type EraseViewResult =
++  | { readonly _tag: "Erased"; readonly inputs: number }
++  | { readonly _tag: "Behind"; readonly checkpoint: number };
++
++/** What one view key's erase answers: the result, and whether its listing must go. */
++interface KeyErasure {
++  readonly result: EraseViewResult;
++  readonly unlist: boolean;
++}
++
++/** What a view key's seed answers: `before` and `after` are its checkpoint of the instance. */
++export interface SeedViewResult {
++  readonly before: number;
++  readonly after: number;
++}
++
++type SeedKeyResult =
++  | ({ readonly _tag: "Seeded" } & SeedViewResult)
++  | { readonly _tag: "Ahead"; readonly checkpoint: number };
++
++/** How often `seedView` reads the instance again while the key is ahead of it. */
++const SEED_ATTEMPTS = 5;
++
++/**
++ * Pourover patch, not upstream. Erase stored history from the objects that
++ * the provided {@link makePlatform} platform declared, through the same
++ * namespaces, and so the same jurisdiction, it routes with. Each call names
++ * an aggregate or policy by its name, and reaches the one model on the
++ * platform that hosts it; a name that several hosted models declare is a
++ * defect.
++ *
++ * `eraseHistory` runs in one storage transaction on the aggregate instance.
++ * It answers `Behind` and changes nothing when the instance's version is
++ * below `through`. Otherwise it deletes the events, receipts and undelivered
++ * outbox rows at or below `through`, cancels scheduled commands, and keeps
++ * the state and version, so the next event is numbered `version + 1`.
++ * A cancel deletes each job with its `scheduled:<name>` token and its
++ * `armed:<name>` arming, so a job an alarm pass already claimed records
++ * nothing, and a later arming under that name arms it again.
++ * A command resent under an erased receipt's id is decided again. Rows at
++ * `through` are erased too, including the triggering event's undelivered
++ * deliveries to other targets. A drain that listed an outbox row before the
++ * erase may still deliver it. In the state `unlistInState` names, it also
++ * forgets the id the instance's backfill registration stored, marks it
++ * unlisted and, after the transaction, deletes the instance's row in its
++ * model's directory. It then does the same for each unkeyed policy of the
++ * model that reads the aggregate: each lists its object for the instance
++ * under the instance's stream, and a late delivery lists it no more. The
++ * erase also deletes the retention index row (`aged:`, `aged-at:`) of each
++ * receipt and cancelled name it deletes. It waits, as a command does,
++ * while a decision or a rewrite holds the instance.
++ *
++ * `purgeInbox` deletes, in one transaction, the undelivered inbox rows of an
++ * unkeyed policy for one source at or below `through`. It keeps the `seen`
++ * markers, so a late redelivery of a purged event is still dropped. A drain
++ * that listed a row before the purge may still run it.
++ *
++ * `seenThrough` answers the highest seq of one aggregate instance that any
++ * policy or view of its model reading that aggregate has accepted, or 0. A
++ * policy reads it when its `from` is that aggregate or an array that lists
++ * it. It reads the `seen` markers of each such policy's object for that
++ * source, and dies when one of them is keyed, whose markers no source names.
++ * It reads the checkpoint of each such view's key named by the instance's id,
++ * and dies when one of them is not keyed by that aggregate. Projections and
++ * streams keep their own checkpoints, which it does not read.
++ *
++ * `eraseView` and `seedView` take a view that reads only one aggregate and
++ * is keyed by it, and die for any other. `eraseView` deletes, in one
++ * transaction, the input log rows of the key the instance names, from that
++ * instance, at or below `through`, and keeps the key's state and checkpoint.
++ * It answers `Behind` and changes nothing while the key's checkpoint is
++ * below `through`. It dies for a view that emits events, whose entries it
++ * would leave. In the state `unlistInState` names, it also forgets the id the
++ * key's backfill registration stored, marks it unlisted, closes its live
++ * reads and, after the transaction, deletes its row in its model's directory.
++ * `seedView` sets that key's state to the instance's current state and its
++ * checkpoint to the instance's version, as after a point-in-time restore of
++ * the instance, for a view whose state schema is the aggregate's own. It
++ * reads the instance again while the key has applied a later seq, and dies
++ * after a few reads. The key's version rises, so open live reads get a push.
++ *
++ * `advanceVersion` raises the instance's version to `to` in one storage
++ * transaction and keeps its state, so its next event is numbered `to + 1`.
++ * It waits, as a command does, while a decision or a rewrite holds the
++ * instance.
++ * A view or projection that was live at the old version stays live. It never
++ * lowers a version and touches no event, receipt, outbox or scheduled row.
++ * After a point-in-time restore rewinds an instance, advancing it past
++ * `seenThrough` keeps its new events from reusing seqs that policies already
++ * accepted and would drop.
++ *
++ * `lastEventThrough` answers the stored event with the highest seq at or
++ * below `through`, still encoded, or `None` when no event at or below it is
++ * stored. It reads one row. An erase removes every event through its seq,
++ * and an advance leaves seqs with no event, so an answer whose `seq` is
++ * below `through` means the instance never stored an event at `through`.
++ *
++ * Each call converges when repeated. `seenThrough` reads policies' `seen`
++ * markers, so it answers only what their retention keeps: run the platform
++ * with `retention: { deliveries: "forever" }` where it must see every one. A call that keeps failing in transit is a
++ * defect, like every other platform call.
++ */
++export class DomainErasure extends Context.Service<
++  DomainErasure,
++  {
++    readonly eraseHistory: <A extends Aggregate.Any>(
++      target: Aggregate.Ref<A>,
++      request: NoInfer<EraseHistory<A>>,
++    ) => Effect.Effect<EraseHistoryResult>;
++    readonly purgeInbox: (
++      policy: Policy.Any,
++      source: Aggregate.Ref,
++      through: number,
++    ) => Effect.Effect<PurgeInboxResult>;
++    readonly seenThrough: (source: Aggregate.Ref) => Effect.Effect<number>;
++    readonly advanceVersion: (
++      target: Aggregate.Ref,
++      to: number,
++    ) => Effect.Effect<AdvanceVersionResult>;
++    readonly lastEventThrough: (
++      target: Aggregate.Ref,
++      through: number,
++    ) => Effect.Effect<LastEventThroughResult>;
++    readonly eraseView: <V extends View.Any>(
++      view: V,
++      source: Aggregate.Ref,
++      request: NoInfer<EraseView<V>>,
++    ) => Effect.Effect<EraseViewResult>;
++    readonly seedView: (view: View.Any, source: Aggregate.Ref) => Effect.Effect<SeedViewResult>;
++  }
++>()("alchemy/Domain/DomainErasure") {}
++
++/** Delete an object's directory row through the model's directory. */
++const unlistIn = (model: HostedNamespaces, ref: Backfill.SourceRef) =>
++  model.unlist === undefined
++    ? Effect.die(new Error(`${ref.source} has no backfill directory here`))
++    : model.unlist(ref);
++
++/** The aggregate a view reads alone and is keyed by, if it is `aggregate`. */
++const mirroredAggregate = (view: View.Any, aggregate: string): Aggregate.Any | undefined => {
++  const [source, ...others] = view.definition.from;
++  return others.length === 0 &&
++    source !== undefined &&
++    source === view.definition.key &&
++    "aggregateName" in source &&
++    source.aggregateName === aggregate
++    ? source
++    : undefined;
++};
++
++const isKeyedBy = (view: View.Any, aggregate: string) =>
++  Predicate.hasProperty(view.definition.key, "aggregateName") &&
++  view.definition.key.aggregateName === aggregate;
++
++const readsAggregate = (view: View.Any, aggregate: string) =>
++  view.definition.from.some(
++    (source) => Predicate.hasProperty(source, "aggregateName") && source.aggregateName === aggregate,
++  );
++
++const checkThrough = (through: number) =>
++  Number.isSafeInteger(through) && through >= 1
++    ? Effect.void
++    : Effect.die(new Error(`Erasure needs a positive integer seq, got ${through}`));
++
++/**
++ * Pourover patch, not upstream. {@link DomainErasure} over the provided
++ * platform, which must come from {@link makePlatform}, such as the one
++ * `Cloudflare.layerDurableObjects` builds, directly or through a wrapper that
++ * spreads it, such as `Platform.of({ ...platform })`.
++ *
++ * @layer
++ * @provides DomainErasure
++ */
++export const layerErasure: Layer.Layer<DomainErasure, never, Platform> = Layer.effect(
++  DomainErasure,
++  Effect.gen(function* () {
++    const platform = yield* Platform;
++    const hosted = Predicate.hasProperty(platform, hostedKey) ? platform[hostedKey] : undefined;
++    if (!(hosted instanceof Hosted)) {
++      return yield* Effect.die(new Error("DomainErasure needs the platform from layerDurableObjects"));
++    }
++    /** What the one hosted model that declares the `kind` `name` holds for it. */
++    const hostedOnce = <A>(
++      kind: "Aggregate" | "Policy" | "View",
++      name: string,
++      find: (model: HostedNamespaces) => A | undefined,
++    ): Effect.Effect<A> => {
++      const found = [...hosted.models].flatMap(([modelName, model]) => {
++        const value = find(model);
++        return value === undefined ? [] : [{ modelName, value }];
++      });
++      const [only, ...others] = found;
++      if (only === undefined) return Effect.die(new Error(`${kind} ${name} is not hosted here`));
++      if (others.length > 0) {
++        const models = found.map(({ modelName }) => modelName).join(", ");
++        return Effect.die(
++          new Error(`${kind} ${name} is hosted by several models (${models}); erasure cannot tell them apart`),
++        );
++      }
++      return Effect.succeed(only.value);
++    };
++    const aggregateNamespace = (aggregate: string) =>
++      hostedOnce("Aggregate", aggregate, (model) => model.aggregates.get(aggregate));
++    return DomainErasure.of({
++      eraseHistory: (target, request) =>
++        Effect.gen(function* () {
++          yield* checkThrough(request.through);
++          const { model, namespace } = yield* hostedOnce("Aggregate", target.aggregate, (model) => {
++            const namespace = model.aggregates.get(target.aggregate);
++            return namespace === undefined ? undefined : { model, namespace };
++          });
++          const id = String(target.id);
++          const { result, unlist } = yield* unwrapDefects<InstanceErasure>(
++            namespace.getByName(id).eraseHistory(id, request),
++          );
++          if (unlist) {
++            yield* unlistIn(model, { source: target.aggregate, id });
++            // Each unkeyed policy reading the aggregate listed its object for
++            // the instance under the instance's stream.
++            const stream = `${target.aggregate}/${id}`;
++            for (const [name, host] of model.policies) {
++              if (host.keyed || !host.from.includes(target.aggregate)) continue;
++              yield* unwrapDefects<void>(host.namespace.getByName(stream).unlist());
++              yield* unlistIn(model, { source: registryName("Policy", name), id: stream });
++            }
++          }
++          return result;
++        }),
++      purgeInbox: (policy, source, through) =>
++        Effect.gen(function* () {
++          yield* checkThrough(through);
++          const host = yield* hostedOnce("Policy", policy.policyName, (model) =>
++            model.policies.get(policy.policyName),
++          );
++          if (host.keyed) {
++            return yield* Effect.die(
++              new Error(`Policy ${policy.policyName} is keyed; only unkeyed policies purge by source`),
++            );
++          }
++          const stream = `${source.aggregate}/${String(source.id)}`;
++          return yield* unwrapDefects<PurgeInboxResult>(
++            host.namespace.getByName(stream).purgeInbox(stream, through),
++          );
++        }),
++      seenThrough: (source) =>
++        Effect.gen(function* () {
++          const model = yield* hostedOnce("Aggregate", source.aggregate, (model) =>
++            model.aggregates.has(source.aggregate) ? model : undefined,
++          );
++          const readers = [...model.policies].filter(([, host]) => host.from.includes(source.aggregate));
++          const keyed = readers.find(([, host]) => host.keyed);
++          if (keyed !== undefined) {
++            return yield* Effect.die(
++              new Error(`Policy ${keyed[0]} is keyed; its seen markers cannot be read by source`),
++            );
++          }
++          const viewReaders = [...model.views].filter(([, host]) =>
++            readsAggregate(host.view, source.aggregate),
++          );
++          const unkeyedView = viewReaders.find(([, host]) => !isKeyedBy(host.view, source.aggregate));
++          if (unkeyedView !== undefined) {
++            return yield* Effect.die(
++              new Error(
++                `View ${unkeyedView[0]} is not keyed by ${source.aggregate}; its checkpoints cannot be read by source`,
++              ),
++            );
++          }
++          const id = String(source.id);
++          const stream = `${source.aggregate}/${id}`;
++          const seen = yield* Effect.forEach(
++            readers,
++            ([, host]) => unwrapDefects<number>(host.namespace.getByName(stream).seenThrough(stream)),
++            { concurrency: "unbounded" },
++          );
++          const checkpoints = yield* Effect.forEach(
++            viewReaders,
++            ([, host]) => unwrapDefects<number>(host.namespace.getByName(id).checkpoint(stream)),
++            { concurrency: "unbounded" },
++          );
++          return Math.max(0, ...seen, ...checkpoints);
++        }),
++      advanceVersion: (target, to) =>
++        Effect.gen(function* () {
++          if (!Number.isSafeInteger(to) || to < 0) {
++            return yield* Effect.die(new Error(`A version is a non-negative integer, got ${to}`));
++          }
++          const namespace = yield* aggregateNamespace(target.aggregate);
++          return yield* unwrapDefects<AdvanceVersionResult>(
++            namespace.getByName(String(target.id)).advanceVersion(String(target.id), to),
++          );
++        }),
++      lastEventThrough: (target, through) =>
++        Effect.gen(function* () {
++          yield* checkThrough(through);
++          const namespace = yield* aggregateNamespace(target.aggregate);
++          return yield* unwrapDefects<LastEventThroughResult>(
++            namespace.getByName(String(target.id)).lastEventThrough(through),
++          );
++        }),
++      eraseView: (view, source, request) =>
++        Effect.gen(function* () {
++          yield* checkThrough(request.through);
++          if (mirroredAggregate(view, source.aggregate) === undefined) {
++            return yield* Effect.die(
++              new Error(`View ${view.viewName} must read only ${source.aggregate} and be keyed by it to be erased`),
++            );
++          }
++          if (view.definition.events?.length !== 0) {
++            return yield* Effect.die(
++              new Error(`View ${view.viewName} emits events; erasure erases only a view that emits none`),
++            );
++          }
++          const { model, namespace } = yield* hostedOnce("View", view.viewName, (model) => {
++            const host = model.views.get(view.viewName);
++            return host === undefined ? undefined : { model, namespace: host.namespace };
++          });
++          const id = String(source.id);
++          const { result, unlist } = yield* unwrapDefects<KeyErasure>(
++            namespace
++              .getByName(id)
++              .eraseInputs(`${source.aggregate}/${id}`, request.through, request.unlistInState),
++          );
++          if (unlist) yield* unlistIn(model, { source: view.viewName, id });
++          return result;
++        }),
++      seedView: (view, source) =>
++        Effect.gen(function* () {
++          const aggregate = mirroredAggregate(view, source.aggregate);
++          if (aggregate === undefined || view.definition.state !== aggregate.definition.state) {
++            return yield* Effect.die(
++              new Error(`View ${view.viewName} must hold the state of ${source.aggregate} alone to be seeded`),
++            );
++          }
++          const { views, aggregates } = yield* hostedOnce("View", view.viewName, (model) => {
++            const views = model.views.get(view.viewName)?.namespace;
++            const aggregates = model.aggregates.get(source.aggregate);
++            return views === undefined || aggregates === undefined
++              ? undefined
++              : { views, aggregates };
++          });
++          const id = String(source.id);
++          const stream = `${source.aggregate}/${id}`;
++          for (let attempt = 0; attempt < SEED_ATTEMPTS; attempt++) {
++            const current = yield* unwrapDefects<{ state: Json; version: number }>(
++              aggregates.getByName(id).state(),
++            );
++            const outcome = yield* unwrapDefects<SeedKeyResult>(
++              views.getByName(id).seed(stream, current.state, current.version),
++            );
++            if (outcome._tag === "Seeded") return { before: outcome.before, after: outcome.after };
++          }
++          return yield* Effect.die(new Error(`View ${view.viewName} stays ahead of ${stream}`));
++        }),
++    });
++  }),
++);

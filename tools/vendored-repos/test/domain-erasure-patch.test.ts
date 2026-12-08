@@ -13,21 +13,23 @@ import { describe, expect, it } from "@effect/vitest";
 import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
 
 const review =
-  "The vendored Domain host, platform contract or backfill now mentions erasing, restoring or unlisting stored " +
-  "history, so a release may " +
-  "ship its own. Do not delete the patch on this signal. Compare the upstream API with DomainErasure in the Domain " +
-  "patch: one storage transaction per object, Behind below `through`, kept version and seen markers, versioned " +
-  "schedule cancels by exact name that also drop each job's token and arming, a seen high-water per source over every policy of " +
-  "the model that reads it, a version that only moves up and keeps live consumers live, a read of the last stored " +
-  "event at or below a seq, an instance taken out of its backfill directory in a named state, a view key's input " +
-  "log erased and its state seeded from its aggregate, and the platform's " +
-  "own jurisdiction. Then run `pnpm --filter @pourover/infra exec " +
-  "vitest run test/local/domain-erasure.test.ts --maxWorkers=2` against it, and remove only the erasure hunks.";
+  "The vendored Domain host, platform contract or backfill mentions erasing, restoring, rewriting or unlisting " +
+  "stored history in a way the Domain patch has not reviewed, so a release may ship its own erasure. Do not delete " +
+  "the patch on this signal. Compare the upstream API with DomainErasure in the Domain patch: one storage " +
+  "transaction per object, Behind below `through`, kept version, state and seen markers, schedule cancels by exact " +
+  "name that also drop each job's token, arming and retention index rows, a seen high-water per source over every " +
+  "policy and view of the model that reads it, a version that only moves up and keeps live consumers live, a read " +
+  "of the last stored event at or below a seq, an instance and its policies taken out of the backfill directory in " +
+  "a named state, a view key's input log erased and its state seeded from its aggregate, and the platform's own " +
+  "jurisdiction. Then run `pnpm --filter @pourover/infra exec vitest run test/local/domain-erasure.test.ts` against " +
+  "it, and remove only the erasure hunks. If upstream added nothing of the kind, review the new mentions and update " +
+  "`reviewedMentions` with the reason.";
 
 const unlisting =
-  "The vendored Domain backfill no longer lists, forwards or registers an instance the way the Domain patch's " +
-  "`unlistInState` assumes. Re-derive `listedKey` and `childOf` beside `directoryObject`, and the `bf:id` delete in " +
-  "the aggregate's `eraseHistory`, from the new source, then run `pnpm --filter @pourover/infra exec vitest run " +
+  "The vendored Domain backfill no longer lists, forwards or registers an object the way the Domain patch's " +
+  "`unlistInState` assumes. Re-derive `listedKey` and `childOf` beside `directoryObject`, `markUnlisted`, `keepId` " +
+  'and the take-back in `ensureRegistered`, and the policy rows the erase walks (`registryName("Policy", …)` under ' +
+  "the source's stream), from the new source, then run `pnpm --filter @pourover/infra exec vitest run " +
   "test/local/domain-erasure.test.ts` and `test/local/account-deletion.test.ts`.";
 
 const backfillListing = [
@@ -44,7 +46,13 @@ const hostRegistration = [
   'const ID_KEY = "bf:id";',
   'if (yield* state.storage.get<boolean>("registered")) return;',
   "yield* net.node.register(Backfill.leafOf(ref), ref);",
+  "yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });",
+  // A policy lists its object under the delivery's key, which an unkeyed policy's kernel route sets to the stream.
+  'const registryName = (kind: "Policy" | "Stream" | "Projection" | "Workflow", name: string) =>\n  `${name}${kind}`;',
+  'source: registryName("Policy", kit.name),\n            id: delivery.key,',
 ];
+
+const kernelPolicyKey = "(input) => [{ key: input.stream }]";
 
 const viewsFirst =
   "The vendored Domain kernel or host may no longer deliver an aggregate event to its views before its policies. " +
@@ -68,12 +76,18 @@ const kernelOrder = [
 ];
 
 const queueOrder = [
-  "          entries[`${prefix}${pad(last - rows.length + index + 1)}`] = row;",
-  "        for (const [key, row] of rows) {\n          yield* process(row);\n          yield* state.storage.delete(key);",
+  "        rows.map((row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row]),",
+  "        const rows = yield* state.storage.list<Row>({ prefix, limit: 128 });\n" +
+    "        if (rows.size === 0) return false;\n" +
+    "        for (const [key, row] of rows) {\n" +
+    "          if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return true;\n" +
+    "          yield* process(row);\n" +
+    "          yield* state.storage.delete(key);",
 ];
 
 const erasingWords = [
   "erase",
+  "rewrite",
   "purge",
   "forget",
   "compact",
@@ -89,12 +103,33 @@ const erasingWords = [
   "unregister",
 ];
 
-const atWordStart = (words: ReadonlyArray<string>) => new RegExp(`\\b(${Array.join(words, "|")})`, "iu");
+const atWordStart = (words: ReadonlyArray<string>) => new RegExp(`\\b(${Array.join(words, "|")})`, "giu");
 
 // Upstream's Platform.ts already says `seed` for a Story's given history, so it is matched only as `seedView` there.
 const hostErasure = atWordStart([...erasingWords, "seed"]);
 
 const contractErasure = atWordStart([...erasingWords, "seedView"]);
+
+/** How often each erasing word starts a word in a file, in lower case: a new or changed count is a new mention. */
+const mentions = (text: string, words: RegExp) =>
+  Record.map(
+    Array.groupBy(
+      Array.map(Array.fromIterable(String.matchAll(text, words)), ([found]) => String.toLowerCase(found)),
+      Function.identity,
+    ),
+    Array.length,
+  );
+
+// The erasing words beta.88 already says, reviewed against DomainErasure (docs/guides/domain-jurisdiction-patch.md,
+// sections 5 and 6). None erases through a seq and keeps the state: `Domain.Rewrite` replaces or removes events and,
+// with `delete`, every event and the state, and views follow through revisions; `Domain.Compaction` replaces a
+// history with a roll-up and archives it; retention `prune`s receipts, seen markers and cancelled names past their
+// window; `seed` is an import's `kit.seed`; and D1KeyStore's `restore` is D1 Time Travel restoring a key store.
+const reviewedMentions: globalThis.Record<string, globalThis.Record<string, number>> = {
+  "DurableObjects.ts": { compact: 54, prune: 12, rewrite: 104, seed: 3 },
+  "Cloudflare/D1KeyStore.ts": { restore: 1 },
+  "Platform.ts": { compact: 18, rewrite: 48 },
+};
 
 const keyWrites =
   "The vendored Domain host no longer writes a storage key exactly where the Domain patch's erase reads it. The " +
@@ -109,23 +144,31 @@ const keyWrites =
 // The upstream lines that write each key the patch's DomainErasure reads or deletes, by the erase call that reads it.
 const storageKeyWrites: globalThis.Record<string, ReadonlyArray<string>> = {
   "eraseHistory and lastEventThrough (event:<seq>)": [
-    "for (const event of result.events) events[`event:${pad(event.envelope.seq)}`] = event;",
+    "result.events.map((event) => [`event:${pad(event.envelope.seq)}`, event]),",
   ],
-  "eraseHistory (receipt:<command id>)": ["yield* state.storage.put(`receipt:${meta.commandId}`, sent);"],
+  "eraseHistory (receipt:<command id>)": [
+    "          `receipt:${meta.commandId}`,\n" +
+      "          storedResult(result.version, result.events.length, result.reply, meta.fingerprint),",
+  ],
+  "eraseHistory's receipt and cancelScheduled's index rows (aged:<kind>:<stamp>:<key> and aged-at:<key>)": [
+    'const agedStamp = (at: number) => at.toString().padStart(16, "0");',
+    "`aged:${kind}:${agedStamp(at)}:${key}`;",
+    "const agedAtKey = (key: string) => `aged-at:${key}`;",
+  ],
   "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
-    "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });",
-    "yield* state.storage.put(`scheduled:${name}`, token);",
+    "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });\n" +
+      "        yield* state.storage.put(`scheduled:${name}`, token);",
   ],
   "eraseHistory and purgeInbox (outbox:<seq> and inbox:<seq>)": [
     "const prefix = `${name}:`;",
-    'const outbox = yield* queue<Delivery>("outbox", kit.deliver);\n    const currentMeta = state.storage',
+    'const outbox = yield* queue<Delivery>("outbox", kit.deliver);\n  /** Index a receipt',
     'const inbox = yield* queue<Delivery>("inbox", kit.run);',
   ],
   "purgeInbox and seenThrough (seen:<source>:<seq>)": [
     "const id = `${delivery.source}:${delivery.seq}`;",
     "yield* state.storage.put(`seen:${id}`, true);",
   ],
-  "eraseView (in:<position>)": ["log[`in:${pad(inputs + index + 1)}`] = delivery;"],
+  "eraseView (in:<position>)": ["log[`in:${pad(inputs + index + 1)}`] = input;"],
 };
 
 /** Each erase call whose key-writing lines the host no longer holds, with those lines, and every ambiguous anchor. */
@@ -140,27 +183,32 @@ const keyWriteGaps = (host: string) => ({
 const idWriters =
   "The vendored Domain host writes the backfill id (`bf:id`, `ID_KEY`) on a line the Domain patch has not reviewed. " +
   "The patch's unlisting erase deletes `bf:id` and sets the id-free `bf:unlisted` mark, so a deleted user's id " +
-  "never returns; a writer that does not check that mark stores the id again after a deletion (Alchemy main adds " +
-  "two: a view key saving it on delivery and `ensureRegistered` after the directory answers). For each new or " +
-  "changed writer, decide in the registration and erasure hunks whether it must check `bf:unlisted`, add a " +
-  "`domain-erasure.test.ts` case that redelivers to an unlisted instance or key and finds no `bf:id`, run it with " +
-  "`test/local/account-deletion.test.ts`, and only then update this list.";
+  "never returns; a writer that does not check that mark stores the id again after a deletion. The patch routes " +
+  "every writer through `keepId`, and the listing's own through the mark check in `ensureRegistered`. For each new " +
+  "or changed writer, do the same in the erasure hunks, add a `domain-erasure.test.ts` case that redelivers to an " +
+  "unlisted instance or key and finds no `bf:id`, run it with `test/local/account-deletion.test.ts`, and only then " +
+  "update this list.";
 
-// Every line of the unpatched host that writes the backfill id, in source order: the aggregate's `ensureRegistered`
-// and the view's `filled`, `bfStart`, `bfPush`, `bfConsumerReady` and `keep`.
+// Every line of the unpatched host that writes the backfill id, in source order: `ensureRegistered`,
+// `listAfterCommit`, and the view's `filled`, `receive`, `bfStart`, `bfPush` and `bfConsumerReady`.
 const reviewedIdWriters = [
   "DurableObjects.ts: yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });",
+  "DurableObjects.ts: yield* state.storage.put({ [ID_KEY]: id });",
+  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
+  "DurableObjects.ts: yield* state.storage.put({ [ID_KEY]: key });",
   "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
   "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
   "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
-  "DurableObjects.ts: yield* state.storage.put(ID_KEY, key);",
-  "DurableObjects.ts: const keep = (key: string) => state.storage.put(ID_KEY, key);",
 ];
 
 // The id's key in any spelling: the constant, or `bf:id` in single, double or backtick quotes.
 const idKey = /ID_KEY|bf:id/u;
 
-const readsTheId = /storage\.get(<[^>]*>)?\((ID_KEY|["'`]bf:id["'`])\)/u;
+// A read through the object's storage or, in the Cloudflare router, its raw storage (`raw.get<string>(ID_KEY)`).
+const readsTheId = /\.get(<[^>]*>)?\((ID_KEY|["'`]bf:id["'`])\)/u;
+
+// The key's declarations: the host's own and the Cloudflare router's export.
+const declaresTheId = new Set(['const ID_KEY = "bf:id";', 'export const ID_KEY = "bf:id";']);
 
 const writesStorage = /\.put\b/u;
 
@@ -171,9 +219,7 @@ const backfillIdWriters = (files: globalThis.Record<string, string>) =>
       String.split(source, "\n"),
       Array.map(String.trim),
       Array.filter((line) => idKey.test(line)),
-      Array.filter(
-        (line) => line !== 'const ID_KEY = "bf:id";' && (!readsTheId.test(line) || writesStorage.test(line)),
-      ),
+      Array.filter((line) => !declaresTheId.has(line) && (!readsTheId.test(line) || writesStorage.test(line))),
       Array.map((line) => `${file}: ${line}`),
     ),
   );
@@ -224,28 +270,17 @@ describe("@alchemy.run/domain erasure patch", () => {
   it.layer(NodeServices.layer)((withFiles) => {
     withFiles.effect("is still needed: the vendored host, platform and backfill have no erase or restore", () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-
-        const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
-        const source = yield* domainSource;
+        const files = yield* vendoredDomainFiles;
         const hostFiles = yield* hostFileNames;
 
-        const erasingHostFiles = yield* Effect.filter(hostFiles, (file) =>
-          Effect.map(fs.readFileString(path.join(source, file)), (text) => hostErasure.test(text)),
+        const found = Record.filter(
+          Record.map(files, (text, file) =>
+            mentions(text, Array.contains(hostFiles, file) ? hostErasure : contractErasure),
+          ),
+          (counts) => Record.size(counts) > 0,
         );
 
-        const platform = yield* fs.readFileString(path.join(packages, "domain/src/Platform.ts"));
-        const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
-
-        expect(
-          {
-            host: erasingHostFiles,
-            platform: contractErasure.test(platform),
-            backfill: contractErasure.test(backfill),
-          },
-          review,
-        ).toStrictEqual({ host: [], platform: false, backfill: false });
+        expect(found, review).toStrictEqual(reviewedMentions);
       }),
     );
 
@@ -257,14 +292,16 @@ describe("@alchemy.run/domain erasure patch", () => {
         const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
         const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
         const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+        const kernel = yield* fs.readFileString(path.join(packages, "domain/src/Kernel.ts"));
 
         expect(
           {
             backfill: Array.filter(backfillListing, (line) => !String.includes(line)(backfill)),
             host: Array.filter(hostRegistration, (line) => !String.includes(line)(host)),
+            kernel: String.includes(kernelPolicyKey)(kernel),
           },
           unlisting,
-        ).toStrictEqual({ backfill: [], host: [] });
+        ).toStrictEqual({ backfill: [], host: [], kernel: true });
       }),
     );
 
@@ -313,7 +350,8 @@ describe("@alchemy.run/domain erasure patch", () => {
 
         expect(keyWriteGaps(renamed).missing).toStrictEqual({
           "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
-            "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });",
+            "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });\n" +
+              "        yield* state.storage.put(`scheduled:${name}`, token);",
           ],
         });
       }),
