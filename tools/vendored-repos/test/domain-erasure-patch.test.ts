@@ -264,6 +264,21 @@ const reviewedKeys: globalThis.Record<string, KeyReview> = {
   "[skipKey(target)]": "backfill",
   "[starvedKey(target, stream)]": "backfill",
   "[stateKey(target)]": "backfill",
+  // Spelled as the first argument of a `put`.
+  "[agedScanKey(kind)]": "kept",
+  "[jobKey(id)]": "id-free",
+  // A consumer's keys to tell while it backfills.
+  "[keys]": "backfill",
+  "[lease]": "id-free",
+  // A view key's `in:…` input rows.
+  "[log]": "erased",
+  "[outcomeKey(txId)]": "unused",
+  "[revisionRow(delivery.source, delivery.seq)]": "unused",
+  // A rewrite's `revised:…` row and a revised view input.
+  "[row]": "unused",
+  // An emitting view's `entry:…` rows, and a source's `bf:q:…` messages while a backfill runs.
+  "[rows]": "backfill",
+  "[waiting]": "unused",
   "aged-at:…": "erased",
   // The receipts' and cancelled names' index rows are erased; the deliveries' rows beside each kept `seen:` stay.
   "aged:…": "kept",
@@ -364,7 +379,8 @@ const reviewedKeys: globalThis.Record<string, KeyReview> = {
 };
 
 // How a file spells a key: a template literal's head before its first interpolation, a string literal that ends in a
-// colon, the string key of a `put`, each key of an object `put`, a queue's name, and a callback's name.
+// colon, the string key of a `put`, each key of an object `put`, the name or call a `put` takes first, such as
+// `put(ID_KEY, id)` or `put(jobKey(id), job)`, a queue's name, and a callback's name.
 const templateHead = /`([a-z~][\w~.-]*(?::[\w.-]*)*:)\$\{/gu;
 
 const prefixLiteral = /"([a-z~][\w~-]*(?::[\w-]*)*:)"/gu;
@@ -374,6 +390,8 @@ const putKey = /\.put(?:<[^>]*>)?\(\s*"([^"]+)"/gu;
 const putObject = /\.put(?:<[^>]*>)?\(\s*\{([^}]*)\}/gu;
 
 const objectKey = /(?:^|,)\s*("?[\w:~-]+"?|\[[^\]]+\])\s*:/gu;
+
+const putName = /\.put(?:<[^>]*>)?\(\s*([A-Za-z_$][\w$.]*(?:\([^()]*\))?)\s*[,)]/gu;
 
 const queueName = /queue<\w+>\(\s*"(\w+)"/gu;
 
@@ -395,6 +413,7 @@ const spelledKeys = (files: globalThis.Record<string, string>) =>
         (entries) =>
           groups(entries, objectKey, ([, key]) => (key === undefined ? undefined : String.replaceAll('"', "")(key))),
       ),
+      ...groups(text, putName, ([, name]) => (name === undefined ? undefined : `[${name}]`)),
       ...groups(text, queueName, ([, name]) => (name === undefined ? undefined : `queue ${name}`)),
       ...groups(text, callbackName, ([, quoted, template]) => {
         const name = quoted ?? template;
@@ -569,6 +588,20 @@ describe("@alchemy.run/domain erasure patch", () => {
         );
 
         expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["by-command:…"], gone: [] });
+      }),
+    );
+
+    withFiles.effect("fails on a copy of the host that writes a new key under a named constant", () =>
+      Effect.gen(function* () {
+        const files = yield* vendoredDomainFiles;
+
+        const write = 'const OWNER_KEY = "bf:owner";\nyield* state.storage.put(OWNER_KEY, ref.id);';
+
+        const extended = yield* Effect.fromOption(
+          Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`),
+        );
+
+        expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["[OWNER_KEY]"], gone: [] });
       }),
     );
 
