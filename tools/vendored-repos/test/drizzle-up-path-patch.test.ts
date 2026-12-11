@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as String from "effect/String";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
 
@@ -23,31 +23,29 @@ const replacedByTheHunk = ["const { upgraded } = yield* drizzleKit.up({ dialect:
 
 const readsSnapshotsUnderCwd = ["const raw = JSON.parse(readFileSync(`./${it}`).toString());"];
 
-describe("@alchemy.run/drizzle up path patch", () => {
-  it.layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect(
-      "is still needed: Alchemy upgrades an absolute folder, and drizzle-kit reads each snapshot under the cwd",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const root = yield* path.fromFileUrl(new URL("../../../repos/", import.meta.url));
+it.layer(NodeServices.layer)((withFiles) => {
+  withFiles.effect(
+    "is still needed: Alchemy upgrades an absolute folder, and drizzle-kit reads each snapshot under the cwd",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* path.fromFileUrl(new URL("../../../repos/", import.meta.url));
 
-          const provider = yield* fs.readFileString(path.join(root, "alchemy/packages/drizzle/src/Schema.ts"));
-          const kit = yield* fs.readFileString(path.join(root, "drizzle-orm/drizzle-kit/src/utils/utils-node.ts"));
+        const provider = yield* fs.readFileString(path.join(root, "alchemy/packages/drizzle/src/Schema.ts"));
+        const kit = yield* fs.readFileString(path.join(root, "drizzle-orm/drizzle-kit/src/utils/utils-node.ts"));
 
-          expect(
-            [...ambiguousAnchors(provider, replacedByTheHunk), ...ambiguousAnchors(kit, readsSnapshotsUnderCwd)],
-            ambiguity,
-          ).toStrictEqual([]);
+        expect(
+          [...ambiguousAnchors(provider, replacedByTheHunk), ...ambiguousAnchors(kit, readsSnapshotsUnderCwd)],
+          ambiguity,
+        ).toStrictEqual([]);
 
-          const missing = [
-            ...Array.filter(replacedByTheHunk, (snippet) => !String.includes(snippet)(provider)),
-            ...Array.filter(readsSnapshotsUnderCwd, (snippet) => !String.includes(snippet)(kit)),
-          ];
+        const missing = [
+          ...Array.filter(replacedByTheHunk, (snippet) => !String.includes(provider, snippet)),
+          ...Array.filter(readsSnapshotsUnderCwd, (snippet) => !String.includes(kit, snippet)),
+        ];
 
-          expect(missing, review).toStrictEqual([]);
-        }),
-    );
-  });
+        expect(missing, review).toStrictEqual([]);
+      }),
+  );
 });

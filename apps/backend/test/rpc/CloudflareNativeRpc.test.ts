@@ -40,7 +40,7 @@ const GreetWhenOpened = Rpc.make("GreetWhenOpened", { payload: GreetPayload, suc
 const ServerSpan = Rpc.make("ServerSpan", {
   success: Schema.Struct({
     traceId: Schema.String,
-    parentSpanId: Schema.NullOr(Schema.String),
+    parentSpanId: Schema.String.pipe(Schema.NullOr),
     callerMarker: Schema.String,
   }),
 });
@@ -59,11 +59,9 @@ const addressedTo =
     Array.map(batch, (response) => (Predicate.isTagged(response, "Exit") ? { ...response, requestId } : response));
 
 const stubUnavailable: CloudflareNativeRpcStubCall = () =>
-  Effect.fail(
-    RpcClientError.RpcClientError.make({
-      reason: RpcClientError.RpcClientDefect.make({ message: "stub unavailable", cause: null }),
-    }),
-  );
+  RpcClientError.RpcClientError.make({
+    reason: RpcClientError.RpcClientDefect.make({ message: "stub unavailable", cause: null }),
+  });
 
 const cloudflareRpcStub =
   (serverCall: CloudflareNativeRpcHandler, calleeContext: Context.Context<never>): CloudflareNativeRpcStubCall =>
@@ -79,21 +77,21 @@ const harness = Effect.gen(function* () {
   const interrupted = yield* Deferred.make<void>();
 
   const handlers = yield* TestRpcs.toHandlers({
-    Greet: ({ name, at }) => {
-      if (name === "") {
-        return Effect.fail(NameRejected.make({ reason: "empty name" }));
+    Greet: (payload) => {
+      if (payload.name === "") {
+        return NameRejected.make({ reason: "empty name" });
       }
 
-      if (name === "boom") {
+      if (payload.name === "boom") {
         return Effect.die(new Error("boom"));
       }
 
-      return greet(name, at);
+      return greet(payload.name, payload.at);
     },
-    GreetWhenOpened: ({ name, at }) =>
+    GreetWhenOpened: (payload) =>
       Deferred.succeed(arrived, undefined).pipe(
         Effect.andThen(Deferred.await(opened)),
-        Effect.andThen(greet(name, at)),
+        Effect.andThen(greet(payload.name, payload.at)),
         Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
       ),
     ServerSpan: () =>
@@ -315,8 +313,9 @@ it.effect("fails only the misdirected call when a response answers a pending sib
 
     const client = yield* makeCloudflareNativeRpcClient(TestRpcs, (request) => {
       requests.push(request);
+      const next = forged.shift() ?? stub;
 
-      return (forged.shift() ?? stub)(request);
+      return next(request);
     });
 
     const pending = yield* Effect.forkChild(client.GreetWhenOpened({ name: "Ada", at: sentAt }));
@@ -343,7 +342,11 @@ it.effect("fails only the call whose stub returns a ClientProtocolError", () =>
     const { stub, arrived, opened } = yield* harness;
     const forged: globalThis.Array<CloudflareNativeRpcStubCall> = [];
 
-    const client = yield* makeCloudflareNativeRpcClient(TestRpcs, (request) => (forged.shift() ?? stub)(request));
+    const client = yield* makeCloudflareNativeRpcClient(TestRpcs, (request) => {
+      const next = forged.shift() ?? stub;
+
+      return next(request);
+    });
 
     const pending = yield* Effect.forkChild(client.GreetWhenOpened({ name: "Ada", at: sentAt }));
     yield* Deferred.await(arrived);
@@ -389,10 +392,10 @@ const observingRequestEntries = <A, E, R>(make: Effect.Effect<A, E, R>) =>
 
       return { NativeMap, entryMaps };
     }),
-    ({ entryMaps }) => Effect.map(make, (made) => [made, entryMaps] as const),
-    ({ NativeMap }) =>
+    (state) => Effect.map(make, (made) => [made, state.entryMaps] as const),
+    (state) =>
       Effect.sync(() => {
-        globalThis.Map = NativeMap;
+        globalThis.Map = state.NativeMap;
       }),
   );
 
@@ -409,7 +412,11 @@ it.effect("releases each failed request so the same client keeps serving later c
     ];
 
     const [client, entryMaps] = yield* observingRequestEntries(
-      makeCloudflareNativeRpcClient(TestRpcs, (request) => (failing.shift() ?? stub)(request)),
+      makeCloudflareNativeRpcClient(TestRpcs, (request) => {
+        const next = failing.shift() ?? stub;
+
+        return next(request);
+      }),
     );
 
     for (let attempt = 0; attempt < 5; attempt++) {

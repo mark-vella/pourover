@@ -6,6 +6,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -34,39 +35,21 @@ import { AuthenticationUnavailable, Unauthorized } from "@pourover/onboarding/Se
 import { StepNotAllowed } from "@pourover/onboarding/StepNotAllowed.rejection";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { providers } from "../src/providers.ts";
-import { composeTestStack, onboardingTest, reminderOffsets } from "./composeTestStack.ts";
-import {
-  type Browser,
-  GatewayWithoutUrl,
-  type RunContext,
-  type ScenarioContext,
-  ScenarioStepFailed,
-  authError,
-  awaitRecordedReminders,
-  destroyUnlessKept,
-  meAs,
-  observed,
-  openBrowser,
-  openOnboarding,
-  password,
-  runScenario,
-  sessionCookie,
-  signIn,
-  signUpVerified,
-} from "./Scenario.ts";
+import * as Providers from "../src/providers.ts";
+import * as TestStack from "./composeTestStack.ts";
+import * as Scenario from "./Scenario.ts";
 
-const Refusal = Schema.toCodecJson(
-  Schema.Union([
-    StepNotAllowed,
-    OnboardingForbidden,
-    Unauthorized,
-    AuthenticationUnavailable,
-    ClientCommandIdRefused,
-    Domain.ConsistencyTimeout,
-    Domain.CommandIdReused,
-  ]),
-);
+type Refusal = typeof Refusal.Type;
+
+const Refusal = Schema.Union([
+  StepNotAllowed,
+  OnboardingForbidden,
+  Unauthorized,
+  AuthenticationUnavailable,
+  ClientCommandIdRefused,
+  Domain.ConsistencyTimeout,
+  Domain.CommandIdReused,
+]).pipe(Schema.toCodecJson);
 
 const encodeRefusal = Schema.encodeUnknownEffect(Refusal);
 
@@ -74,9 +57,9 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const isRefusal = Schema.is(Refusal);
 
-const encodeProgress = Schema.encodeEffect(Schema.toCodecJson(Progress));
+const encodeProgress = Schema.encodeEffect(Progress.pipe(Schema.toCodecJson));
 
-const encodeState = Schema.encodeEffect(Schema.toCodecJson(Schema.NullOr(ClientOnboardingState)));
+const encodeState = Schema.encodeEffect(ClientOnboardingState.pipe(Schema.NullOr, Schema.toCodecJson));
 
 type Answer = { readonly ok: unknown } | { readonly refused: unknown };
 
@@ -84,10 +67,11 @@ const ada = { displayName: "Ada", countryCode: "MT" } as const;
 
 const grace = { displayName: "Grace", countryCode: "GB" } as const;
 
-const emailFor = (scenario: string, { runId }: ScenarioContext) => `onboarding-${scenario}-${runId}@example.com`;
+const emailFor = (scenario: string, context: Scenario.ScenarioContext) =>
+  `onboarding-${scenario}-${context.runId}@example.com`;
 
 const unreachable = (step: string) =>
-  ScenarioStepFailed.make({
+  Scenario.ScenarioStepFailed.make({
     step,
     status: null,
     guidance:
@@ -98,7 +82,7 @@ const unreachable = (step: string) =>
   });
 
 const died = (step: string) =>
-  ScenarioStepFailed.make({
+  Scenario.ScenarioStepFailed.make({
     step,
     status: null,
     guidance:
@@ -107,7 +91,7 @@ const died = (step: string) =>
   });
 
 const unencodable = (step: string) =>
-  ScenarioStepFailed.make({
+  Scenario.ScenarioStepFailed.make({
     step,
     status: null,
     guidance:
@@ -115,57 +99,68 @@ const unencodable = (step: string) =>
       "apps/infra/test/onboarding.test.ts). Update the codec to the contract.",
   });
 
-type ClientError = RpcClientError.RpcClientError | typeof Refusal.Type;
+type ClientError = RpcClientError.RpcClientError | Refusal;
 
-const answer = <A>(
-  { currentStep }: ScenarioContext,
-  step: string,
-  call: Effect.Effect<A, ClientError>,
-  encode: (value: A) => Effect.Effect<unknown, Schema.SchemaError>,
-) =>
-  Ref.set(currentStep, step).pipe(
-    Effect.andThen(call),
-    Effect.flatMap((value) => Effect.mapError(encode(value), () => unencodable(step))),
+const answer = Effect.fnUntraced(function* <A>(input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly step: string;
+  readonly call: Effect.Effect<A, ClientError>;
+  readonly encode: (value: A) => Effect.Effect<unknown, Schema.SchemaError>;
+}) {
+  yield* Ref.set(input.context.currentStep, input.step);
+
+  return yield* input.call.pipe(
+    Effect.flatMap((value) => Effect.mapError(input.encode(value), () => unencodable(input.step))),
     Effect.map((ok): Answer => ({ ok })),
     // Refusals first: `unreachable` is a ScenarioStepFailed, which a later broad catch would encode as a refusal.
     Effect.catchIf(isRefusal, (refusal) =>
       encodeRefusal(refusal).pipe(
-        Effect.mapBoth({ onFailure: () => unencodable(step), onSuccess: (refused): Answer => ({ refused }) }),
+        Effect.mapBoth({ onFailure: () => unencodable(input.step), onSuccess: (refused): Answer => ({ refused }) }),
       ),
     ),
-    Effect.catchTag("RpcClientError", () => Effect.fail(unreachable(step))),
-    Effect.catchDefect(() => Effect.fail(died(step))),
+    Effect.catchTag("RpcClientError", () => Effect.fail(unreachable(input.step))),
+    Effect.catchDefect(() => Effect.fail(died(input.step))),
   );
+});
 
-const command = <E extends ClientError>(
-  context: ScenarioContext,
-  step: string,
-  call: Effect.Effect<{ readonly reply: Progress; readonly stream: string }, E>,
-) =>
-  answer(context, step, call, ({ reply, stream }) =>
-    Effect.map(encodeProgress(reply), (encoded) => ({ reply: encoded, stream })),
-  );
+const command = (input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly step: string;
+  readonly call: Effect.Effect<{ readonly reply: Progress; readonly stream: string }, ClientError>;
+}) =>
+  answer({
+    context: input.context,
+    step: input.step,
+    call: input.call,
+    encode: (result) =>
+      Effect.map(encodeProgress(result.reply), (encoded) => ({ reply: encoded, stream: result.stream })),
+  });
 
-const read = <E extends ClientError>(
-  context: ScenarioContext,
-  step: string,
-  call: Effect.Effect<ClientOnboardingState | null, E>,
-) => answer(context, step, call, encodeState);
+const read = (input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly step: string;
+  readonly call: Effect.Effect<ClientOnboardingState | null, ClientError>;
+}) => answer({ context: input.context, step: input.step, call: input.call, encode: encodeState });
 
 type Receipt = { readonly stream: string; readonly version: number };
 
-const sent = Effect.fnUntraced(function* <E extends ClientError>(
-  context: ScenarioContext,
-  step: string,
-  call: Effect.Effect<{ readonly reply: Progress; readonly stream: string; readonly version: number }, E>,
-) {
+const sent = Effect.fnUntraced(function* (input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly step: string;
+  readonly call: Effect.Effect<
+    { readonly reply: Progress; readonly stream: string; readonly version: number },
+    ClientError
+  >;
+}) {
   const receipt = yield* Ref.make<Receipt | undefined>(undefined);
 
-  const answered = yield* command(
-    context,
-    step,
-    Effect.tap(call, ({ stream, version }) => Ref.set(receipt, { stream, version })),
-  );
+  const answered = yield* command({
+    context: input.context,
+    step: input.step,
+    call: Effect.tap(input.call, (receiptValue) =>
+      Ref.set(receipt, { stream: receiptValue.stream, version: receiptValue.version }),
+    ),
+  });
 
   const atLeast = yield* Ref.get(receipt);
 
@@ -176,49 +171,88 @@ const including = (atLeast: Receipt | undefined) => (atLeast === undefined ? {} 
 
 // A deploy can briefly serve a placeholder script behind a fresh binding, so the first call retries transport
 // failures (@alchemy.run/domain skills/alchemy-domain/references/hosting.md:74).
-const onboardingFor = Effect.fnUntraced(function* (context: ScenarioContext, browser: Browser, userId: string) {
-  const client = yield* openOnboarding(browser);
-  const target = UserId.make(userId);
+const onboardingFor = Effect.fnUntraced(function* (input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly browser: Scenario.Browser;
+  readonly userId: string;
+}) {
+  const client = yield* Scenario.openOnboarding(input.browser);
+  const target = UserId.make(input.userId);
 
-  yield* read(
-    context,
-    "reach the Onboarding Worker through the gateway",
-    client.ClientProgress.get(target).pipe(
+  yield* read({
+    context: input.context,
+    step: "reach the Onboarding Worker through the gateway",
+    call: client.ClientProgress.get(target).pipe(
       Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
     ),
-  );
+  });
 
   return { client, target };
 });
 
 const completionPollBudget = 60;
 
-const journey = Effect.fn("journey")(function* (context: ScenarioContext) {
-  const { browser, userId } = yield* signUpVerified(context, emailFor("journey", context));
-  const { client, target } = yield* onboardingFor(context, browser, userId);
+const journey = Effect.fn("journey")(function* (context: Scenario.ScenarioContext) {
+  const { browser, userId } = yield* Scenario.signUpVerified(context, emailFor("journey", context));
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
 
-  const fresh = yield* read(context, "read progress before any step", client.ClientProgress.get(target));
-  const meBefore = yield* meAs(browser, "GET /api/me before onboarding");
-  const started = yield* command(context, "start onboarding", client.StartOnboarding({ userId: target }));
-  const profile = yield* command(context, "save the profile", client.SaveProfile({ userId: target, profile: ada }));
-  const terms = yield* command(context, "accept the terms", client.AcceptTerms({ userId: target }));
-  const termsAgain = yield* command(context, "accept the terms again", client.AcceptTerms({ userId: target }));
-  const submitted = yield* command(context, "submit", client.Submit({ userId: target }));
-
-  const settled = yield* read(
+  const fresh = yield* read({
     context,
-    "read progress until the account write completes it",
-    client.ClientProgress.get(target).pipe(
+    step: "read progress before any step",
+    call: client.ClientProgress.get(target),
+  });
+
+  const meBefore = yield* Scenario.meAs(browser, "GET /api/me before onboarding");
+
+  const started = yield* command({
+    context,
+    step: "start onboarding",
+    call: client.StartOnboarding({ userId: target }),
+  });
+
+  const profile = yield* command({
+    context,
+    step: "save the profile",
+    call: client.SaveProfile({ userId: target, profile: ada }),
+  });
+
+  const terms = yield* command({
+    context,
+    step: "accept the terms",
+    call: client.AcceptTerms({ userId: target }),
+  });
+
+  const termsAgain = yield* command({
+    context,
+    step: "accept the terms again",
+    call: client.AcceptTerms({ userId: target }),
+  });
+
+  const submitted = yield* command({
+    context,
+    step: "submit",
+    call: client.Submit({ userId: target }),
+  });
+
+  const settled = yield* read({
+    context,
+    step: "read progress until the account write completes it",
+    call: client.ClientProgress.get(target).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 second"),
         until: Predicate.isTagged("Completed"),
         times: completionPollBudget,
       }),
     ),
-  );
+  });
 
-  const meAfter = yield* meAs(browser, "GET /api/me after completing");
-  const submittedAgain = yield* command(context, "submit again", client.Submit({ userId: target }));
+  const meAfter = yield* Scenario.meAs(browser, "GET /api/me after completing");
+
+  const submittedAgain = yield* command({
+    context,
+    step: "submit again",
+    call: client.Submit({ userId: target }),
+  });
 
   return {
     userId,
@@ -235,162 +269,185 @@ const journey = Effect.fn("journey")(function* (context: ScenarioContext) {
   };
 }, Effect.scoped);
 
-const resume = Effect.fn("resume")(function* (context: ScenarioContext) {
+const resume = Effect.fn("resume")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("resume", context);
-  const laptop = yield* signUpVerified(context, email);
-  const onLaptop = yield* onboardingFor(context, laptop.browser, laptop.userId);
+  const laptop = yield* Scenario.signUpVerified(context, email);
+  const onLaptop = yield* onboardingFor({ context, browser: laptop.browser, userId: laptop.userId });
 
-  yield* command(
+  yield* command({
     context,
-    "save the profile on the laptop",
-    onLaptop.client.SaveProfile({ userId: onLaptop.target, profile: ada }),
-  );
+    step: "save the profile on the laptop",
+    call: onLaptop.client.SaveProfile({ userId: onLaptop.target, profile: ada }),
+  });
 
-  const { answered: accepted, atLeast: acceptedAt } = yield* sent(
+  const acceptResult = yield* sent({
     context,
-    "accept the terms on the laptop",
-    onLaptop.client.AcceptTerms({ userId: onLaptop.target }),
-  );
+    step: "accept the terms on the laptop",
+    call: onLaptop.client.AcceptTerms({ userId: onLaptop.target }),
+  });
 
-  const phone = yield* openBrowser(context);
-  const phoneSignIn = yield* signIn(phone, "sign in on the phone", { email, password });
-  const onPhone = yield* onboardingFor(context, phone, laptop.userId);
+  const phone = yield* Scenario.openBrowser(context);
+  const phoneSignIn = yield* Scenario.signIn(phone, "sign in on the phone", { email, password: Scenario.password });
+  const onPhone = yield* onboardingFor({ context, browser: phone, userId: laptop.userId });
 
-  const resumed = yield* read(
+  const resumed = yield* read({
     context,
-    "read progress on the phone",
-    onPhone.client.ClientProgress.get(onPhone.target, including(acceptedAt)),
-  );
+    step: "read progress on the phone",
+    call: onPhone.client.ClientProgress.get(onPhone.target, including(acceptResult.atLeast)),
+  });
 
   return {
     userId: laptop.userId,
-    accepted,
-    phoneSignIn: { status: phoneSignIn.status, sessionCookieSet: phoneSignIn.setCookies.includes(sessionCookie) },
+    accepted: acceptResult.answered,
+    phoneSignIn: {
+      status: phoneSignIn.status,
+      sessionCookieSet: phoneSignIn.setCookies.includes(Scenario.sessionCookie),
+    },
     resumed,
   };
 }, Effect.scoped);
 
-const outOfOrder = Effect.fn("outOfOrder")(function* (context: ScenarioContext) {
-  const { browser, userId } = yield* signUpVerified(context, emailFor("order", context));
-  const { client, target } = yield* onboardingFor(context, browser, userId);
+const outOfOrder = Effect.fn("outOfOrder")(function* (context: Scenario.ScenarioContext) {
+  const { browser, userId } = yield* Scenario.signUpVerified(context, emailFor("order", context));
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
 
-  const { atLeast: savedAt } = yield* sent(
+  const saveResult = yield* sent({
     context,
-    "save the profile",
-    client.SaveProfile({ userId: target, profile: ada }),
-  );
+    step: "save the profile",
+    call: client.SaveProfile({ userId: target, profile: ada }),
+  });
 
-  const early = yield* command(context, "submit before accepting the terms", client.Submit({ userId: target }));
-
-  const after = yield* read(
+  const early = yield* command({
     context,
-    "read progress after the refused submit",
-    client.ClientProgress.get(target, including(savedAt)),
-  );
+    step: "submit before accepting the terms",
+    call: client.Submit({ userId: target }),
+  });
+
+  const after = yield* read({
+    context,
+    step: "read progress after the refused submit",
+    call: client.ClientProgress.get(target, including(saveResult.atLeast)),
+  });
 
   return { early, after };
 }, Effect.scoped);
 
-const crossUser = Effect.fn("crossUser")(function* (context: ScenarioContext) {
-  const owner = yield* signUpVerified(context, emailFor("owner", context));
-  const other = yield* signUpVerified(context, emailFor("other", context));
-  const asOwner = yield* onboardingFor(context, owner.browser, owner.userId);
-  const asOther = yield* onboardingFor(context, other.browser, other.userId);
+const crossUser = Effect.fn("crossUser")(function* (context: Scenario.ScenarioContext) {
+  const owner = yield* Scenario.signUpVerified(context, emailFor("owner", context));
+  const other = yield* Scenario.signUpVerified(context, emailFor("other", context));
+  const asOwner = yield* onboardingFor({ context, browser: owner.browser, userId: owner.userId });
+  const asOther = yield* onboardingFor({ context, browser: other.browser, userId: other.userId });
 
-  const { answered: ownerSaved, atLeast: ownerSavedAt } = yield* sent(
+  const ownerSaveResult = yield* sent({
     context,
-    "save the owner's profile",
-    asOwner.client.SaveProfile({ userId: asOwner.target, profile: ada }),
-  );
+    step: "save the owner's profile",
+    call: asOwner.client.SaveProfile({ userId: asOwner.target, profile: ada }),
+  });
 
-  const otherRead = yield* read(
+  const otherRead = yield* read({
     context,
-    "read the owner's progress as another client",
-    asOther.client.ClientProgress.get(asOwner.target),
-  );
+    step: "read the owner's progress as another client",
+    call: asOther.client.ClientProgress.get(asOwner.target),
+  });
 
-  const otherSaved = yield* command(
+  const otherSaved = yield* command({
     context,
-    "save a profile to the owner's workflow as another client",
-    asOther.client.SaveProfile({ userId: asOwner.target, profile: grace }),
-  );
+    step: "save a profile to the owner's workflow as another client",
+    call: asOther.client.SaveProfile({ userId: asOwner.target, profile: grace }),
+  });
 
-  const ownerAfter = yield* read(
+  const ownerAfter = yield* read({
     context,
-    "read the owner's progress afterwards",
-    asOwner.client.ClientProgress.get(asOwner.target, including(ownerSavedAt)),
-  );
+    step: "read the owner's progress afterwards",
+    call: asOwner.client.ClientProgress.get(asOwner.target, including(ownerSaveResult.atLeast)),
+  });
 
-  return { ownerId: owner.userId, ownerSaved, otherRead, otherSaved, ownerAfter };
+  return { ownerId: owner.userId, ownerSaved: ownerSaveResult.answered, otherRead, otherSaved, ownerAfter };
 }, Effect.scoped);
 
-const clientCommandId = Effect.fn("clientCommandId")(function* (context: ScenarioContext) {
-  const owner = yield* signUpVerified(context, emailFor("command-id-owner", context));
-  const other = yield* signUpVerified(context, emailFor("command-id-other", context));
-  const asOwner = yield* onboardingFor(context, owner.browser, owner.userId);
-  const asOther = yield* onboardingFor(context, other.browser, other.userId);
+const clientCommandId = Effect.fn("clientCommandId")(function* (context: Scenario.ScenarioContext) {
+  const owner = yield* Scenario.signUpVerified(context, emailFor("command-id-owner", context));
+  const other = yield* Scenario.signUpVerified(context, emailFor("command-id-other", context));
+  const asOwner = yield* onboardingFor({ context, browser: owner.browser, userId: owner.userId });
+  const asOther = yield* onboardingFor({ context, browser: other.browser, userId: other.userId });
   const target = asOwner.target;
   const ownersId = yield* makeClientCommandId(target);
 
-  const { answered: own, atLeast: ownAt } = yield* sent(
+  const ownResult = yield* sent({
     context,
-    "save the profile under the owner's own command id",
-    asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
-  );
+    step: "save the profile under the owner's own command id",
+    call: asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
+  });
 
-  const resent = yield* command(
+  const resent = yield* command({
     context,
-    "resend under the owner's command id with the same profile",
-    asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
-  );
+    step: "resend under the owner's command id with the same profile",
+    call: asOwner.client.SaveProfile({ userId: target, profile: ada }, { commandId: ownersId }),
+  });
 
-  const reused = yield* command(
+  const reused = yield* command({
     context,
-    "resend under the owner's command id with another profile",
-    asOwner.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
-  );
+    step: "resend under the owner's command id with another profile",
+    call: asOwner.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
+  });
 
-  const replayed = yield* command(
+  const replayed = yield* command({
     context,
-    "replay the owner's command id as another client",
-    asOther.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
-  );
+    step: "replay the owner's command id as another client",
+    call: asOther.client.SaveProfile({ userId: target, profile: grace }, { commandId: ownersId }),
+  });
 
-  const scheduled = yield* command(
+  const scheduled = yield* command({
     context,
-    "send under the id of the owner's scheduled churn",
-    asOwner.client.StopReminders({ userId: target }, { commandId: "churn:1" }),
-  );
+    step: "send under the id of the owner's scheduled churn",
+    call: asOwner.client.StopReminders({ userId: target }, { commandId: "churn:1" }),
+  });
 
-  const after = yield* read(
+  const after = yield* read({
     context,
-    "read progress after the refused commands",
-    asOwner.client.ClientProgress.get(target, including(ownAt)),
-  );
+    step: "read progress after the refused commands",
+    call: asOwner.client.ClientProgress.get(target, including(ownResult.atLeast)),
+  });
 
-  return { ownerId: owner.userId, ownersId, own, resent, reused, replayed, scheduled, after };
+  return { ownerId: owner.userId, ownersId, own: ownResult.answered, resent, reused, replayed, scheduled, after };
 }, Effect.scoped);
 
-const anonymous = Effect.fn("anonymous")(function* (context: ScenarioContext, onboardingUrl: string | undefined) {
-  const browser = yield* openBrowser(context);
-  const { client, target } = yield* onboardingFor(context, browser, "u-anonymous");
+const anonymous = Effect.fn("anonymous")(function* (
+  context: Scenario.ScenarioContext,
+  onboardingUrl: string | undefined,
+) {
+  const browser = yield* Scenario.openBrowser(context);
+  const { client, target } = yield* onboardingFor({ context, browser, userId: "u-anonymous" });
 
-  const progress = yield* read(context, "read progress without a session", client.ClientProgress.get(target));
-
-  const profile = yield* command(
+  const progress = yield* read({
     context,
-    "save a profile without a session",
-    client.SaveProfile({ userId: target, profile: ada }),
-  );
+    step: "read progress without a session",
+    call: client.ClientProgress.get(target),
+  });
 
-  const terms = yield* command(context, "accept the terms without a session", client.AcceptTerms({ userId: target }));
-  const submitted = yield* command(context, "submit without a session", client.Submit({ userId: target }));
+  const profile = yield* command({
+    context,
+    step: "save a profile without a session",
+    call: client.SaveProfile({ userId: target, profile: ada }),
+  });
+
+  const terms = yield* command({
+    context,
+    step: "accept the terms without a session",
+    call: client.AcceptTerms({ userId: target }),
+  });
+
+  const submitted = yield* command({
+    context,
+    step: "submit without a session",
+    call: client.Submit({ userId: target }),
+  });
 
   return { progress, profile, terms, submitted, onboardingUrl: onboardingUrl ?? null };
 }, Effect.scoped);
 
 const unexpectedState = (step: string, tag: string) =>
-  ScenarioStepFailed.make({
+  Scenario.ScenarioStepFailed.make({
     step,
     status: null,
     guidance:
@@ -398,23 +455,24 @@ const unexpectedState = (step: string, tag: string) =>
       "refused or recorded something else; the assertions on the other scenarios show which.",
   });
 
-const stateAs = <Tag extends ClientOnboardingState["_tag"], E extends ClientError>(
-  { currentStep }: ScenarioContext,
-  step: string,
-  tag: Tag,
-  call: Effect.Effect<ClientOnboardingState | null, E>,
-) =>
-  Ref.set(currentStep, step).pipe(
-    Effect.andThen(call),
-    Effect.mapError((error) =>
-      Predicate.isTagged(error, "RpcClientError") ? unreachable(step) : unexpectedState(step, error._tag),
-    ),
-    Effect.catchDefect(() => Effect.fail(died(step))),
+const stateAs = Effect.fnUntraced(function* <Tag extends ClientOnboardingState["_tag"]>(input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly step: string;
+  readonly tag: Tag;
+  readonly call: Effect.Effect<ClientOnboardingState | null, ClientError>;
+}) {
+  yield* Ref.set(input.context.currentStep, input.step);
+
+  return yield* input.call.pipe(
+    Effect.catchIf(isRefusal, (error) => Effect.fail(unexpectedState(input.step, error._tag))),
+    Effect.catchTag("RpcClientError", () => Effect.fail(unreachable(input.step))),
+    Effect.catchDefect(() => Effect.fail(died(input.step))),
     Effect.filterOrFail(
-      (state): state is Types.ExtractTag<ClientOnboardingState, Tag> => state?._tag === tag,
-      (state) => unexpectedState(step, state?._tag ?? "absent"),
+      (state): state is Types.ExtractTag<ClientOnboardingState, Tag> => state?._tag === input.tag,
+      (state) => unexpectedState(input.step, state?._tag ?? "absent"),
     ),
   );
+});
 
 const churnPollBudget = 150;
 
@@ -430,44 +488,64 @@ const untilChurned = <E extends ClientError>(get: Effect.Effect<ClientOnboarding
 const secondsAfter = (anchor: DateTime.Utc, at: DateTime.Utc) => Duration.toSeconds(DateTime.distance(anchor, at));
 
 const viewReminders = (anchor: DateTime.Utc, recorded: ReadonlyArray<RecordedReminder>) =>
-  Array.map(recorded, ({ to, subject, recordedAt }) => ({
-    to,
-    subject,
-    secondsAfter: secondsAfter(anchor, recordedAt),
+  Array.map(recorded, (item) => ({
+    to: item.to,
+    subject: item.subject,
+    secondsAfter: secondsAfter(anchor, item.recordedAt),
   }));
 
 const viewRecipients = (
   recorded: ReadonlyArray<RecordedReminder>,
 ): ReadonlyArray<{ readonly to: string; readonly subject: string }> =>
-  Array.map(recorded, ({ to, subject }) => ({ to, subject }));
+  Array.map(recorded, (item) => ({ to: item.to, subject: item.subject }));
 
 const remindersAndChurn = Effect.fn("remindersAndChurn")(function* (
-  context: ScenarioContext,
+  context: Scenario.ScenarioContext,
   reminders: Cloudflare.KV.ReadNamespaceClient,
 ) {
   const email = emailFor("reminders", context);
-  const { browser, userId } = yield* signUpVerified(context, email);
-  const { client, target } = yield* onboardingFor(context, browser, userId);
+  const { browser, userId } = yield* Scenario.signUpVerified(context, email);
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
-
-  const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
-
-  const scheduled = yield* awaitRecordedReminders(context, reminders, email, 3);
-  const churned = yield* stateAs(context, "read progress until the workflow churns", "Churned", untilChurned(get()));
-
-  const beforeResume = yield* awaitRecordedReminders(context, reminders, email, 0);
-
-  const { answered: resumed, atLeast: resumedAt } = yield* sent(
+  const startResult = yield* sent({
     context,
-    "start onboarding again after churning",
-    client.StartOnboarding({ userId: target }),
-  );
+    step: "start onboarding",
+    call: client.StartOnboarding({ userId: target }),
+  });
 
-  const afterResume = yield* stateAs(context, "read the resumed workflow", "NeedsProfile", get(resumedAt));
+  const started = yield* stateAs({
+    context,
+    step: "read the started workflow",
+    tag: "NeedsProfile",
+    call: get(startResult.atLeast),
+  });
 
-  const afterResumeRecorded = yield* awaitRecordedReminders(context, reminders, email, 4);
+  const scheduled = yield* Scenario.awaitRecordedReminders(context, reminders, email, 3);
+
+  const churned = yield* stateAs({
+    context,
+    step: "read progress until the workflow churns",
+    tag: "Churned",
+    call: untilChurned(get()),
+  });
+
+  const beforeResume = yield* Scenario.awaitRecordedReminders(context, reminders, email, 0);
+
+  const resumeResult = yield* sent({
+    context,
+    step: "start onboarding again after churning",
+    call: client.StartOnboarding({ userId: target }),
+  });
+
+  const afterResume = yield* stateAs({
+    context,
+    step: "read the resumed workflow",
+    tag: "NeedsProfile",
+    call: get(resumeResult.atLeast),
+  });
+
+  const afterResumeRecorded = yield* Scenario.awaitRecordedReminders(context, reminders, email, 4);
 
   return {
     email,
@@ -478,7 +556,7 @@ const remindersAndChurn = Effect.fn("remindersAndChurn")(function* (
       resume: { state: churned.resume._tag, generation: churned.resume.generation },
     },
     recordedBeforeResume: beforeResume.length,
-    resumed,
+    resumed: resumeResult.answered,
     generations: { started: started.generation, resumed: afterResume.generation },
     afterResume: viewReminders(churned.churnedAt, afterResumeRecorded.slice(3, 4)),
   };
@@ -487,45 +565,59 @@ const remindersAndChurn = Effect.fn("remindersAndChurn")(function* (
 const reminderSettleTime = "30 seconds";
 
 const stopReminders = Effect.fn("stopReminders")(function* (
-  context: ScenarioContext,
+  context: Scenario.ScenarioContext,
   reminders: Cloudflare.KV.ReadNamespaceClient,
 ) {
   const email = emailFor("stop", context);
-  const { browser, userId } = yield* signUpVerified(context, email);
-  const { client, target } = yield* onboardingFor(context, browser, userId);
+  const { browser, userId } = yield* Scenario.signUpVerified(context, email);
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
-
-  const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
-
-  const first = yield* awaitRecordedReminders(context, reminders, email, 1);
-
-  const { answered: stopped, atLeast: stoppedAt } = yield* sent(
+  const startResult = yield* sent({
     context,
-    "stop reminders after the first",
-    client.StopReminders({ userId: target }),
-  );
+    step: "start onboarding",
+    call: client.StartOnboarding({ userId: target }),
+  });
 
-  const afterStop = yield* stateAs(
+  const started = yield* stateAs({
     context,
-    "read the workflow after stopping reminders",
-    "NeedsProfile",
-    get(stoppedAt),
-  );
+    step: "read the started workflow",
+    tag: "NeedsProfile",
+    call: get(startResult.atLeast),
+  });
 
-  const churned = yield* stateAs(context, "read progress until the workflow churns", "Churned", untilChurned(get()));
+  const first = yield* Scenario.awaitRecordedReminders(context, reminders, email, 1);
+
+  const stopResult = yield* sent({
+    context,
+    step: "stop reminders after the first",
+    call: client.StopReminders({ userId: target }),
+  });
+
+  const afterStop = yield* stateAs({
+    context,
+    step: "read the workflow after stopping reminders",
+    tag: "NeedsProfile",
+    call: get(stopResult.atLeast),
+  });
+
+  const churned = yield* stateAs({
+    context,
+    step: "read progress until the workflow churns",
+    tag: "Churned",
+    call: untilChurned(get()),
+  });
 
   yield* Ref.set(context.currentStep, "wait for any late reminder to reach the recorder");
   yield* Effect.sleep(reminderSettleTime);
 
-  const recorded = yield* awaitRecordedReminders(context, reminders, email, 1);
+  const recorded = yield* Scenario.awaitRecordedReminders(context, reminders, email, 1);
 
   return {
     email,
     userId,
     first: viewReminders(started.startedAt, first),
-    stopped,
+    stopped: stopResult.answered,
     afterStop: { state: afterStop._tag, reminders: afterStop.reminders },
     churned: {
       secondsAfterStart: secondsAfter(started.startedAt, churned.churnedAt),
@@ -540,30 +632,44 @@ const activityDelay = "8 seconds";
 const reminderVisibilityWindow = "30 seconds";
 
 const activityResetsClock = Effect.fn("activityResetsClock")(function* (
-  context: ScenarioContext,
+  context: Scenario.ScenarioContext,
   reminders: Cloudflare.KV.ReadNamespaceClient,
 ) {
   const email = emailFor("activity", context);
-  const { browser, userId } = yield* signUpVerified(context, email);
-  const { client, target } = yield* onboardingFor(context, browser, userId);
+  const { browser, userId } = yield* Scenario.signUpVerified(context, email);
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
   const get = (atLeast?: Receipt) => client.ClientProgress.get(target, including(atLeast));
 
-  const { atLeast: startedAt } = yield* sent(context, "start onboarding", client.StartOnboarding({ userId: target }));
+  const startResult = yield* sent({
+    context,
+    step: "start onboarding",
+    call: client.StartOnboarding({ userId: target }),
+  });
 
-  const started = yield* stateAs(context, "read the started workflow", "NeedsProfile", get(startedAt));
+  const started = yield* stateAs({
+    context,
+    step: "read the started workflow",
+    tag: "NeedsProfile",
+    call: get(startResult.atLeast),
+  });
 
   yield* Ref.set(context.currentStep, `wait ${activityDelay} before saving the profile`);
   yield* Effect.sleep(activityDelay);
 
-  const { answered: saved, atLeast: savedAt } = yield* sent(
+  const saveResult = yield* sent({
     context,
-    "save the profile before the first reminder",
-    client.SaveProfile({ userId: target, profile: ada }),
-  );
+    step: "save the profile before the first reminder",
+    call: client.SaveProfile({ userId: target, profile: ada }),
+  });
 
-  const afterSave = yield* stateAs(context, "read the workflow after saving the profile", "NeedsTerms", get(savedAt));
+  const afterSave = yield* stateAs({
+    context,
+    step: "read the workflow after saving the profile",
+    tag: "NeedsTerms",
+    call: get(saveResult.atLeast),
+  });
 
-  yield* awaitRecordedReminders(context, reminders, email, 1);
+  yield* Scenario.awaitRecordedReminders(context, reminders, email, 1);
 
   yield* Ref.set(
     context.currentStep,
@@ -571,39 +677,44 @@ const activityResetsClock = Effect.fn("activityResetsClock")(function* (
   );
   yield* Effect.sleep(reminderVisibilityWindow);
 
-  const recorded: ReadonlyArray<RecordedReminder> = yield* awaitRecordedReminders(context, reminders, email, 1);
+  const recorded: ReadonlyArray<RecordedReminder> = yield* Scenario.awaitRecordedReminders(
+    context,
+    reminders,
+    email,
+    1,
+  );
 
   const savedNoEarlierThan = DateTime.addDuration(started.startedAt, activityDelay);
 
   return {
     email,
     userId,
-    saved,
+    saved: saveResult.answered,
     generations: { started: started.generation, saved: afterSave.generation },
-    remindersDue: Array.map(recorded, ({ subject, recordedAt }) => ({
-      subject,
-      secondsAfterSave: secondsAfter(savedNoEarlierThan, recordedAt),
+    remindersDue: Array.map(recorded, (item) => ({
+      subject: item.subject,
+      secondsAfterSave: secondsAfter(savedNoEarlierThan, item.recordedAt),
     })),
     recorded: viewRecipients(recorded),
   };
 }, Effect.scoped);
 
-const promoteToSuperadmin = Effect.fn("promoteToSuperadmin")(function* (
-  context: ScenarioContext,
-  connectionUrl: Redacted.Redacted,
-  userId: string,
-) {
+const promoteToSuperadmin = Effect.fn("promoteToSuperadmin")(function* (input: {
+  readonly context: Scenario.ScenarioContext;
+  readonly connectionUrl: Redacted.Redacted;
+  readonly userId: string;
+}) {
   const step = "promote the user to superadmin over the AuthRuntimeRestricted role";
 
-  yield* Ref.set(context.currentStep, step);
+  yield* Ref.set(input.context.currentStep, step);
 
-  const failed = (guidance: string) => ScenarioStepFailed.make({ step, status: null, guidance });
+  const failed = (guidance: string) => Scenario.ScenarioStepFailed.make({ step, status: null, guidance });
 
   const pool = yield* Effect.acquireRelease(
     Effect.sync(
       () =>
         new Pg.Pool({
-          connectionString: Redacted.value(connectionUrl),
+          connectionString: Redacted.value(input.connectionUrl),
           connectionTimeoutMillis: 10_000,
           query_timeout: 10_000,
           statement_timeout: 5_000,
@@ -615,7 +726,7 @@ const promoteToSuperadmin = Effect.fn("promoteToSuperadmin")(function* (
   const db = drizzle({ client: pool });
 
   yield* Effect.tryPromise({
-    try: () => db.update(user).set({ role: "superadmin" }).where(eq(user.id, userId)).returning({ id: user.id }),
+    try: () => db.update(user).set({ role: "superadmin" }).where(eq(user.id, input.userId)).returning({ id: user.id }),
     catch: () =>
       failed(
         "Updating the user's role on the test branch failed. Check that the branch is reachable and accepts the " +
@@ -633,15 +744,28 @@ const promoteToSuperadmin = Effect.fn("promoteToSuperadmin")(function* (
   );
 }, Effect.scoped);
 
-const superadmin = Effect.fn("superadmin")(function* (context: ScenarioContext, connectionUrl: Redacted.Redacted) {
-  const { browser, userId } = yield* signUpVerified(context, emailFor("superadmin", context));
+const superadmin = Effect.fn("superadmin")(function* (
+  context: Scenario.ScenarioContext,
+  connectionUrl: Redacted.Redacted,
+) {
+  const { browser, userId } = yield* Scenario.signUpVerified(context, emailFor("superadmin", context));
 
-  yield* promoteToSuperadmin(context, connectionUrl, userId);
+  yield* promoteToSuperadmin({ context, connectionUrl, userId });
 
-  const me = yield* meAs(browser, "GET /api/me as the superadmin");
-  const { client, target } = yield* onboardingFor(context, browser, userId);
-  const progress = yield* read(context, "read progress as the superadmin", client.ClientProgress.get(target));
-  const submitted = yield* command(context, "submit as the superadmin", client.Submit({ userId: target }));
+  const me = yield* Scenario.meAs(browser, "GET /api/me as the superadmin");
+  const { client, target } = yield* onboardingFor({ context, browser, userId });
+
+  const progress = yield* read({
+    context,
+    step: "read progress as the superadmin",
+    call: client.ClientProgress.get(target),
+  });
+
+  const submitted = yield* command({
+    context,
+    step: "submit as the superadmin",
+    call: client.Submit({ userId: target }),
+  });
 
   const statusWrite = yield* browser.post("set status through the admin API", "/api/auth/admin/update-user", {
     userId,
@@ -653,37 +777,45 @@ const superadmin = Effect.fn("superadmin")(function* (context: ScenarioContext, 
     data: { name: "Onboarding superadmin" },
   });
 
-  const meAfter = yield* meAs(browser, "GET /api/me after the admin writes");
+  const meAfter = yield* Scenario.meAs(browser, "GET /api/me after the admin writes");
 
   return {
     userId,
     me,
     progress,
     submitted,
-    statusWrite: authError(statusWrite),
+    statusWrite: Scenario.authError(statusWrite),
     nameWrite: { status: nameWrite.status },
     meAfter,
   };
 }, Effect.scoped);
 
-const runScenarios = (
-  run: RunContext,
-  reminders: Cloudflare.KV.ReadNamespaceClient,
-  onboardingUrl: string | undefined,
-  authRoleConnectionUrl: Redacted.Redacted,
-) =>
+const runScenarios = (input: {
+  readonly run: Scenario.RunContext;
+  readonly reminders: Cloudflare.KV.ReadNamespaceClient;
+  readonly onboardingUrl: string | undefined;
+  readonly authRoleConnectionUrl: Redacted.Redacted;
+}) =>
   Effect.all(
     {
-      journey: runScenario(run, journey),
-      resume: runScenario(run, resume),
-      outOfOrder: runScenario(run, outOfOrder),
-      crossUser: runScenario(run, crossUser),
-      clientCommandId: runScenario(run, clientCommandId),
-      anonymous: runScenario(run, (context) => anonymous(context, onboardingUrl)),
-      superadmin: runScenario(run, (context) => superadmin(context, authRoleConnectionUrl)),
-      remindersAndChurn: runScenario(run, (context) => remindersAndChurn(context, reminders), "420 seconds"),
-      stopReminders: runScenario(run, (context) => stopReminders(context, reminders), "360 seconds"),
-      activityResetsClock: runScenario(run, (context) => activityResetsClock(context, reminders)),
+      journey: Scenario.runScenario(input.run, journey),
+      resume: Scenario.runScenario(input.run, resume),
+      outOfOrder: Scenario.runScenario(input.run, outOfOrder),
+      crossUser: Scenario.runScenario(input.run, crossUser),
+      clientCommandId: Scenario.runScenario(input.run, clientCommandId),
+      anonymous: Scenario.runScenario(input.run, (context) => anonymous(context, input.onboardingUrl)),
+      superadmin: Scenario.runScenario(input.run, (context) => superadmin(context, input.authRoleConnectionUrl)),
+      remindersAndChurn: Scenario.runScenario(
+        input.run,
+        (context) => remindersAndChurn(context, input.reminders),
+        "420 seconds",
+      ),
+      stopReminders: Scenario.runScenario(
+        input.run,
+        (context) => stopReminders(context, input.reminders),
+        "360 seconds",
+      ),
+      activityResetsClock: Scenario.runScenario(input.run, (context) => activityResetsClock(context, input.reminders)),
     },
     { concurrency: "unbounded" },
   ).pipe(
@@ -707,7 +839,7 @@ const OnboardingScenarios = Alchemy.Action(
         readonly runId: string;
       }) {
         if (input.apiUrl === undefined) {
-          return yield* GatewayWithoutUrl.make({
+          return yield* Scenario.GatewayWithoutUrl.make({
             message:
               "The test stack deployed the gateway Worker without a URL, so no scenario can send requests. " +
               "Check that apps/backend/src/api/worker.ts keeps the workers.dev URL enabled.",
@@ -716,12 +848,12 @@ const OnboardingScenarios = Alchemy.Action(
 
         const origin = new URL(input.apiUrl).origin;
 
-        const outcomes = yield* runScenarios(
-          { origin, runId: input.runId, records },
+        const outcomes = yield* runScenarios({
+          run: { origin, runId: input.runId, records },
           reminders,
-          input.onboardingUrl,
-          input.authRoleConnectionUrl,
-        );
+          onboardingUrl: input.onboardingUrl,
+          authRoleConnectionUrl: input.authRoleConnectionUrl,
+        });
 
         return { origin, outcomes };
       },
@@ -733,10 +865,10 @@ const OnboardingScenarios = Alchemy.Action(
 );
 
 const Stack = Alchemy.Stack(
-  onboardingTest.name,
-  { providers, state: Cloudflare.state() },
+  TestStack.onboardingTest.name,
+  { providers: Providers.providers, state: Cloudflare.state() },
   Effect.gen(function* () {
-    const { authDatabase, auth, onboarding, api } = yield* composeTestStack();
+    const { authDatabase, auth, onboarding, api } = yield* TestStack.composeTestStack();
     const secureRandom = yield* SecureRandom.SecureRandom;
     const runId = yield* secureRandom.uuidV4();
 
@@ -755,9 +887,9 @@ const Stack = Alchemy.Stack(
 );
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers,
+  providers: Providers.providers,
   state: Cloudflare.state(),
-  stage: onboardingTest.stage,
+  stage: TestStack.onboardingTest.stage,
 });
 
 const stackHookTimeout = { timeout: 1_800_000 };
@@ -766,7 +898,7 @@ const observationTimeout = { timeout: 10_000 };
 
 const stack = beforeAll(deploy(Stack), stackHookTimeout);
 
-afterAll(destroyUnlessKept(destroy(Stack)), stackHookTimeout);
+afterAll(Scenario.destroyUnlessKept(destroy(Stack)), stackHookTimeout);
 
 const scenarios = Effect.map(stack, (outputs) => outputs.scenarios);
 
@@ -774,8 +906,8 @@ const decodeReplyTimes = Schema.decodeUnknownOption(
   Schema.Struct({
     ok: Schema.Struct({
       reply: Schema.Struct({
-        termsAcceptedAt: Schema.optionalKey(Schema.String),
-        submittedAt: Schema.optionalKey(Schema.String),
+        termsAcceptedAt: Schema.String.pipe(Schema.optionalKey),
+        submittedAt: Schema.String.pipe(Schema.optionalKey),
       }),
     }),
   }),
@@ -785,13 +917,19 @@ const decodeCompletedAt = Schema.decodeUnknownOption(
   Schema.Struct({ ok: Schema.Struct({ completedAt: Schema.String }) }),
 );
 
-const recordedAt = (observation: Answer, field: "termsAcceptedAt" | "submittedAt", missing: string): string =>
-  Option.getOrElse(
-    Option.flatMapNullishOr(decodeReplyTimes(observation), ({ ok }) => ok.reply[field]),
-    () => assert.fail(missing),
+const recordedAt = (input: {
+  readonly observation: Answer;
+  readonly field: "termsAcceptedAt" | "submittedAt";
+  readonly missing: string;
+}): string =>
+  Function.pipe(
+    input.observation,
+    decodeReplyTimes,
+    Option.flatMapNullishOr((decoded) => decoded.ok.reply[input.field]),
+    Option.getOrElse(() => assert.fail(input.missing)),
   );
 
-const refusedWith = Effect.fnUntraced(function* (error: typeof Refusal.Type) {
+const refusedWith = Effect.fnUntraced(function* (error: Refusal) {
   const refused = yield* encodeRefusal(error).pipe(Effect.orDie);
 
   return { refused };
@@ -801,7 +939,7 @@ test(
   "a Domain call through the gateway reaches the client's aggregate on the Onboarding Worker",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { userId, fresh, started, profile } = observed("journey", outcomes.journey);
+    const { userId, fresh, started, profile } = Scenario.observed("journey", outcomes.journey);
 
     assert.deepStrictEqual(
       { fresh, started, profile },
@@ -827,7 +965,7 @@ test(
   "a fresh client completes onboarding through the account write, repeats change nothing, and /api/me turns onboarded",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("journey", outcomes.journey);
+    const scenario = Scenario.observed("journey", outcomes.journey);
     const stream = `ClientOnboarding/${scenario.userId}`;
 
     assert.deepStrictEqual(scenario.meBefore, {
@@ -835,11 +973,11 @@ test(
       body: { userId: scenario.userId, role: "client", status: "created" },
     });
 
-    const termsAcceptedAt = recordedAt(
-      scenario.terms,
-      "termsAcceptedAt",
-      "Accepting the terms did not record termsAcceptedAt.",
-    );
+    const termsAcceptedAt = recordedAt({
+      observation: scenario.terms,
+      field: "termsAcceptedAt",
+      missing: "Accepting the terms did not record termsAcceptedAt.",
+    });
 
     assert.deepStrictEqual(scenario.terms, {
       ok: { reply: { state: "in-progress", profile: ada, termsAcceptedAt, next: ["profile", "submit"] }, stream },
@@ -851,7 +989,11 @@ test(
         "(packages/onboarding/src/Client/ClientOnboarding.aggregate.ts).",
     );
 
-    const submittedAt = recordedAt(scenario.submitted, "submittedAt", "Submitting did not record submittedAt.");
+    const submittedAt = recordedAt({
+      observation: scenario.submitted,
+      field: "submittedAt",
+      missing: "Submitting did not record submittedAt.",
+    });
 
     assert.deepStrictEqual(
       scenario.submitted,
@@ -871,9 +1013,11 @@ test(
       "Submit must reply finishing and leave the account write to the AccountWrite policy.",
     );
 
-    const completedAt = Option.getOrElse(
-      Option.map(decodeCompletedAt(scenario.settled), ({ ok }) => ok.completedAt),
-      () => "missing",
+    const completedAt = Function.pipe(
+      scenario.settled,
+      decodeCompletedAt,
+      Option.map((decoded) => decoded.ok.completedAt),
+      Option.getOrElse(() => "missing"),
     );
 
     assert.deepStrictEqual(
@@ -905,13 +1049,13 @@ test(
   "a second session for the same client resumes the same workflow",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { userId, accepted, phoneSignIn, resumed } = observed("resume", outcomes.resume);
+    const { userId, accepted, phoneSignIn, resumed } = Scenario.observed("resume", outcomes.resume);
 
-    const termsAcceptedAt = recordedAt(
-      accepted,
-      "termsAcceptedAt",
-      "Accepting the terms on the laptop did not record termsAcceptedAt.",
-    );
+    const termsAcceptedAt = recordedAt({
+      observation: accepted,
+      field: "termsAcceptedAt",
+      missing: "Accepting the terms on the laptop did not record termsAcceptedAt.",
+    });
 
     assert.deepStrictEqual(accepted, {
       ok: {
@@ -935,7 +1079,7 @@ test(
   "submitting before accepting the terms is refused with StepNotAllowed and the current progress",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { early, after } = observed("outOfOrder", outcomes.outOfOrder);
+    const { early, after } = Scenario.observed("outOfOrder", outcomes.outOfOrder);
 
     assert.deepStrictEqual(early, {
       refused: {
@@ -959,7 +1103,11 @@ test(
   "a client cannot read or change another user's workflow",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { ownerId, ownerSaved, otherRead, otherSaved, ownerAfter } = observed("crossUser", outcomes.crossUser);
+
+    const { ownerId, ownerSaved, otherRead, otherSaved, ownerAfter } = Scenario.observed(
+      "crossUser",
+      outcomes.crossUser,
+    );
 
     const forbidden = yield* refusedWith(OnboardingForbidden.make({}));
 
@@ -990,7 +1138,7 @@ test(
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
 
-    const { ownerId, ownersId, own, resent, reused, replayed, scheduled, after } = observed(
+    const { ownerId, ownersId, own, resent, reused, replayed, scheduled, after } = Scenario.observed(
       "clientCommandId",
       outcomes.clientCommandId,
     );
@@ -1040,7 +1188,7 @@ test(
   "every onboarding call is Unauthorized without a session, and the Onboarding Worker has no URL",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { onboardingUrl, ...answers } = observed("anonymous", outcomes.anonymous);
+    const { onboardingUrl, ...answers } = Scenario.observed("anonymous", outcomes.anonymous);
     const unauthorized = yield* refusedWith(Unauthorized.make({}));
 
     assert.deepStrictEqual(answers, {
@@ -1063,7 +1211,7 @@ test(
   "a superadmin is forbidden from client onboarding and cannot set status through the admin API",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("superadmin", outcomes.superadmin);
+    const scenario = Scenario.observed("superadmin", outcomes.superadmin);
     const created = { status: 200, body: { userId: scenario.userId, role: "superadmin", status: "created" } };
     const forbidden = yield* refusedWith(OnboardingForbidden.make({}));
 
@@ -1098,15 +1246,15 @@ const reminderSubjects = {
   "1m": "Last reminder: finish your Pourover account",
 } as const;
 
-const churnAfter = reminderOffsets["1m"] + reminderOffsets.churnGrace;
+const churnAfter = TestStack.reminderOffsets["1m"] + TestStack.reminderOffsets.churnGrace;
 
 type ReminderView = { readonly to: string; readonly subject: string; readonly secondsAfter: number };
 
 const notBefore = (recorded: ReadonlyArray<ReminderView>, offsets: ReadonlyArray<number>) =>
-  Array.map(recorded, ({ to, subject, secondsAfter: elapsed }, index) => ({
-    to,
-    subject,
-    notEarly: elapsed >= (offsets[index] ?? Number.POSITIVE_INFINITY),
+  Array.map(recorded, (item, index) => ({
+    to: item.to,
+    subject: item.subject,
+    notEarly: item.secondsAfter >= (offsets[index] ?? Number.POSITIVE_INFINITY),
   }));
 
 const reminderMail = (to: string, stage: keyof typeof reminderSubjects) => ({
@@ -1128,11 +1276,15 @@ test(
   "the 12 h, 1 w and 1 m reminders are recorded in order, churn follows the last, and a step afterwards resumes with new timers",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("remindersAndChurn", outcomes.remindersAndChurn);
+    const scenario = Scenario.observed("remindersAndChurn", outcomes.remindersAndChurn);
     const { email } = scenario;
 
     assert.deepStrictEqual(
-      notBefore(scenario.scheduled, [reminderOffsets["12h"], reminderOffsets["1w"], reminderOffsets["1m"]]),
+      notBefore(scenario.scheduled, [
+        TestStack.reminderOffsets["12h"],
+        TestStack.reminderOffsets["1w"],
+        TestStack.reminderOffsets["1m"],
+      ]),
       [reminderMail(email, "12h"), reminderMail(email, "1w"), reminderMail(email, "1m")],
       `The recorded reminders differ from the three stages in order, each no earlier than its offset after the start. ${timersFrom}`,
     );
@@ -1153,7 +1305,7 @@ test(
       "Resuming after churn did not start a new generation, so the old timers would still count.",
     );
     assert.deepStrictEqual(
-      notBefore(scenario.afterResume, [reminderOffsets["12h"]]),
+      notBefore(scenario.afterResume, [TestStack.reminderOffsets["12h"]]),
       [reminderMail(email, "12h")],
       `No new 12 h reminder followed the resume. OnboardingResumed must start new timers. ${timersFrom}`,
     );
@@ -1165,16 +1317,16 @@ test(
   "StopReminders after the first reminder records no further reminder, and churn still lands",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("stopReminders", outcomes.stopReminders);
+    const scenario = Scenario.observed("stopReminders", outcomes.stopReminders);
     const { email } = scenario;
 
-    assert.deepStrictEqual(notBefore(scenario.first, [reminderOffsets["12h"]]), [reminderMail(email, "12h")]);
+    assert.deepStrictEqual(notBefore(scenario.first, [TestStack.reminderOffsets["12h"]]), [reminderMail(email, "12h")]);
     assert.deepStrictEqual(
       { stopped: scenario.stopped, afterStop: scenario.afterStop },
       { stopped: startedReply(scenario.userId), afterStop: { state: "NeedsProfile", reminders: "stopped" } },
     );
     assert.deepStrictEqual(
-      notBefore(scenario.recorded, [reminderOffsets["12h"]]),
+      notBefore(scenario.recorded, [TestStack.reminderOffsets["12h"]]),
       [reminderMail(email, "12h")],
       `A reminder was recorded after StopReminders, or the first one is gone. RemindClient must record nothing once ` +
         `reminders are stopped (packages/onboarding/src/Client/ClientOnboarding.aggregate.ts). The test waited ` +
@@ -1193,7 +1345,7 @@ test(
   "a SaveProfile before the first reminder moves it to the save's time",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("activityResetsClock", outcomes.activityResetsClock);
+    const scenario = Scenario.observed("activityResetsClock", outcomes.activityResetsClock);
 
     assert.deepStrictEqual(scenario.saved, {
       ok: {
@@ -1207,28 +1359,25 @@ test(
       "Saving the profile did not start a new generation, so the start's timers would still count.",
     );
 
-    const twelveHourReminders = Array.filter(
-      scenario.remindersDue,
-      ({ subject }) => subject === reminderSubjects["12h"],
-    );
+    const twelveHourReminders = Array.filter(scenario.remindersDue, (item) => item.subject === reminderSubjects["12h"]);
 
     const observedReminders = yield* Effect.orDie(encodeJson(scenario.remindersDue));
     const recordedReminders = yield* Effect.orDie(encodeJson(scenario.recorded));
 
     assert.deepStrictEqual(
-      Array.map(twelveHourReminders, ({ subject, secondsAfterSave }) => ({
-        subject,
-        notEarly: secondsAfterSave >= reminderOffsets["12h"],
+      Array.map(twelveHourReminders, (item) => ({
+        subject: item.subject,
+        notEarly: item.secondsAfterSave >= TestStack.reminderOffsets["12h"],
       })),
       [{ subject: reminderSubjects["12h"], notEarly: true }],
       `ReminderRecords, read ${reminderVisibilityWindow} after the first reminder reached it, does not hold ` +
-        `exactly one 12 h reminder, or the 12 h one came less than ${reminderOffsets["12h"]} seconds after the earliest the save ` +
+        `exactly one 12 h reminder, or the 12 h one came less than ${TestStack.reminderOffsets["12h"]} seconds after the earliest the save ` +
         "could commit. RemindClient must record nothing for the start's generation. A record carries no generation, " +
         `so a 12 h reminder of the start's generation that is mailed ${activityDelay} or more late passes this check. ` +
         `Observed: ${observedReminders}. ${timersFrom}`,
     );
     assert.deepStrictEqual(
-      Array.filter(scenario.recorded, ({ subject }) => subject === reminderSubjects["12h"]),
+      Array.filter(scenario.recorded, (item) => item.subject === reminderSubjects["12h"]),
       [{ to: scenario.email, subject: reminderSubjects["12h"] }],
       `${reminderVisibilityWindow} after the first reminder was recorded, ReminderRecords does not hold exactly one 12 h ` +
         `reminder for the client. Recorded: ${recordedReminders}.`,

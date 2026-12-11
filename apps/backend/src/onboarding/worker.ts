@@ -28,57 +28,38 @@ import { OnboardingTelemetry } from "./OnboardingTelemetry.ts";
 import { ReminderMailLive } from "./ReminderMail.ts";
 import { withRequestBounds } from "./RequestBounds.ts";
 
-const onboardingLive = <RMailer, ROffsets, RTimings>(
-  mailer: Layer.Layer<Mailer, Config.ConfigError, RMailer>,
-  offsets: Layer.Layer<ReminderOffsets, Config.ConfigError, ROffsets>,
-  timings: Layer.Layer<CaseTimings, Config.ConfigError, RTimings>,
-) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const accountResolution = yield* readAccountResolution;
-      const capability = yield* readClientMaintenanceCapability;
-      const caseTimings = yield* CaseTimings;
+const onboardingLive = <RMailer, ROffsets, RTimings>(layers: {
+  readonly mailer: Layer.Layer<Mailer, Config.ConfigError, RMailer>;
+  readonly offsets: Layer.Layer<ReminderOffsets, Config.ConfigError, ROffsets>;
+  readonly timings: Layer.Layer<CaseTimings, Config.ConfigError, RTimings>;
+}) =>
+  Effect.gen(function* () {
+    const accountResolution = yield* readAccountResolution;
+    const capability = yield* readClientMaintenanceCapability;
+    const caseTimings = yield* CaseTimings;
 
-      const accountStatus = accountStatusLive(accountResolution);
+    const accountStatus = accountStatusLive(accountResolution);
 
-      const adapters = Layer.mergeAll(
-        ActorLookup.layer,
-        accountStatus,
-        ReminderMailLive.pipe(Layer.provide(mailer)),
-        offsets,
-        HostedCaseStore,
-        AccountCaseAlertLive,
-      );
+    const adapters = Layer.mergeAll(
+      ActorLookup.layer,
+      accountStatus,
+      ReminderMailLive.pipe(Layer.provide(layers.mailer)),
+      layers.offsets,
+      HostedCaseStore,
+      AccountCaseAlertLive,
+    );
 
-      return Layer.mergeAll(
-        HostedCaseReapply.pipe(
-          Layer.provideMerge(composeOnboarding(accountResolution, caseTimings)),
-          Layer.provide(adapters),
-        ),
-        MaintenanceAdmission.layer(capability, accountResolution),
-        AuthUserDirectory.layer,
-      );
-    }),
-  ).pipe(Layer.provideMerge(timings), Layer.provide(onboardingPlatform));
+    return Layer.mergeAll(
+      HostedCaseReapply.pipe(
+        Layer.provideMerge(composeOnboarding(accountResolution, caseTimings)),
+        Layer.provide(adapters),
+      ),
+      MaintenanceAdmission.layer(capability, accountResolution),
+      AuthUserDirectory.layer,
+    );
+  }).pipe(Layer.unwrap, Layer.provideMerge(layers.timings), Layer.provide(onboardingPlatform));
 
-const make = Effect.gen(function* () {
-  const api = yield* ClientOnboardingApi;
-  const receiver = yield* clientMaintenanceReceiver;
-  const client = withRequestBounds(api.fetch);
-
-  const fetch = Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-
-    if (isMaintenancePath(request.url)) {
-      return yield* receiver.fetch;
-    }
-
-    return yield* client;
-  });
-
-  return { fetch };
-});
-
+/** Builds the Onboarding Worker from its entrypoint and configurable mailer, reminder-offset, and case-timing layers. */
 export const composeOnboardingWorker = <RMailer, ROffsets, RTimings>(
   main: string,
   mailer: Layer.Layer<Mailer, Config.ConfigError, RMailer>,
@@ -97,16 +78,33 @@ export const composeOnboardingWorker = <RMailer, ROffsets, RTimings>(
         redactQueryString: true,
       },
     },
-    make.pipe(
+    Effect.gen(function* () {
+      const api = yield* ClientOnboardingApi;
+      const receiver = yield* clientMaintenanceReceiver;
+      const client = withRequestBounds(api.fetch);
+
+      const fetch = Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+
+        if (isMaintenancePath(request.url)) {
+          return yield* receiver.fetch;
+        }
+
+        return yield* client;
+      });
+
+      return { fetch };
+    }).pipe(
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the Worker implementation is this runtime's entry point and hosts the Domain model it provides.
       Effect.provide(
-        Layer.mergeAll(onboardingLive(mailer, offsets, timings), OnboardingTelemetry, RedactedQueryNames).pipe(
+        Layer.mergeAll(onboardingLive({ mailer, offsets, timings }), OnboardingTelemetry, RedactedQueryNames).pipe(
           Layer.provideMerge(Alchemy.RuntimeContext.phantom),
         ),
       ),
     ),
   );
 
+/** Onboarding Worker entry that sends reminder mail through Cloudflare Email and uses default offsets and timings. */
 export const SendingOnboardingWorker = composeOnboardingWorker(
   import.meta.url,
   MailerCloudflare.pipe(Layer.provide(Cloudflare.Email.SendBinding)),

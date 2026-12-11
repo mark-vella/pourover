@@ -8,6 +8,7 @@ import { Session } from "../Session.middleware.ts";
 import { UserId } from "../UserId.ts";
 import { ReauthenticationRequired } from "./ReauthenticationRequired.rejection.ts";
 
+/** Event recording an account deletion request that triggers onboarding history erasure and client auth-user deletion. */
 export class AccountDeletionRequested extends Domain.Event(
   "AccountDeletionRequested",
   { at: Schema.DateTimeUtc },
@@ -17,6 +18,7 @@ export class AccountDeletionRequested extends Domain.Event(
   },
 ) {}
 
+/** Command that requests deletion of the signed-in client's own account, requiring a sign-in within the last 10 minutes. */
 export class DeleteAccount extends Domain.Command(
   "DeleteAccount",
   {

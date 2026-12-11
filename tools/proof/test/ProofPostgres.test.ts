@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
@@ -23,25 +24,19 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  DockerUnavailable,
-  PostgresNotStarted,
-  ProofPostgres,
-  dockerDeadlines,
-  readWorld,
-} from "../src/ProofPostgres.ts";
+import * as ProofPostgresModule from "../src/ProofPostgres.ts";
 import { signal } from "./support/processes.ts";
 
 // The run's Postgres start-up (support/withPostgres.ts) in its own Node process, over a stand-in Docker CLI
 // (support/fakeDocker.sh) that hangs where asked and records every call, so these need no daemon.
 const startUp = Effect.fnUntraced(function* (options: {
-  readonly hang?: "create" | "stop";
-  readonly list?: ReadonlyArray<string>;
-  readonly gone?: boolean;
-  readonly busy?: boolean;
-  readonly noImage?: boolean;
+  readonly hang?: "create" | "stop" | undefined;
+  readonly list?: ReadonlyArray<string> | undefined;
+  readonly gone?: boolean | undefined;
+  readonly busy?: boolean | undefined;
+  readonly noImage?: boolean | undefined;
   // The stage to name; with none, the entry makes its own, as the guides' one-suite command does.
-  readonly stage?: Option.Option<string>;
+  readonly stage?: Option.Option<string> | undefined;
   readonly deadline: string;
   readonly command: ReadonlyArray<string>;
 }) {
@@ -95,14 +90,22 @@ const startUp = Effect.fnUntraced(function* (options: {
       Effect.retry({ schedule: Schedule.spaced(Duration.millis(50)), times: 400 }),
     );
 
-  const calls = fs
-    .readFileString(log)
-    .pipe(Effect.map((text) => Array.filter(String.split("\n")(text), (line) => line !== "")));
+  const calls = fs.readFileString(log).pipe(
+    Effect.map(
+      Function.flow(
+        String.split("\n"),
+        Array.filter((line) => line !== ""),
+      ),
+    ),
+  );
 
   return { handle, output, calls, waitFor };
 });
 
-const lines = (text: string) => Array.filter(String.split("\n")(text), (line) => String.startsWith("proof: ")(line));
+const lines = Function.flow(
+  String.split("\n"),
+  Array.filter((line) => String.startsWith(line, "proof: ")),
+);
 
 // A process id that no process holds now: a shell that has exited.
 const endedPid = Effect.gen(function* () {
@@ -118,8 +121,8 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
       "removes only a leftover whose runner ran in this run's world and has ended, names every other one, and takes one already gone as removed",
       () =>
         Effect.gen(function* () {
-          const world = yield* readWorld;
-          const here = Option.getOrElse(world, () => "unreadable");
+          const maybeWorld = yield* ProofPostgresModule.readWorld;
+          const here = Option.getOrElse(maybeWorld, () => "unreadable");
           const ended = yield* endedPid;
           const alive = `${process.pid}`;
 
@@ -137,10 +140,10 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
           const calls = yield* run.calls;
 
           expect({
-            world: Option.isSome(world),
+            world: Option.isSome(maybeWorld),
             code,
-            removals: Array.filter(calls, (call) => String.startsWith("container rm id-")(call)),
-            printed: Array.filter(lines(output), (line) => !String.startsWith("proof: making")(line)),
+            removals: Array.filter(calls, (call) => String.startsWith(call, "container rm id-")),
+            printed: Array.filter(lines(output), (line) => !String.startsWith(line, "proof: making")),
           }).toEqual({
             world: true,
             code: 0,
@@ -162,8 +165,8 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
       "goes on when another run is removing the same leftover, and names the command that removes it",
       () =>
         Effect.gen(function* () {
-          const world = yield* readWorld;
-          const here = Option.getOrElse(world, () => "unreadable");
+          const maybeWorld = yield* ProofPostgresModule.readWorld;
+          const here = Option.getOrElse(maybeWorld, () => "unreadable");
           const ended = yield* endedPid;
 
           const run = yield* startUp({
@@ -179,8 +182,8 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
 
           expect({
             code,
-            started: Array.some(calls, (call) => String.startsWith("container create")(call)),
-            printed: Array.filter(lines(output), (line) => String.includes("dead-here")(line)),
+            started: Array.some(calls, (call) => String.startsWith(call, "container create")),
+            printed: Array.filter(lines(output), (line) => String.includes(line, "dead-here")),
           }).toEqual({
             code: 0,
             started: true,
@@ -201,9 +204,9 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
             const run = yield* startUp({ stage: Option.none(), deadline: "20 seconds", command: ["true"] });
             const code = yield* run.handle.exitCode;
             const output = yield* run.output;
-            const made = Array.findFirst(lines(output), (line) => String.startsWith("proof: making")(line));
+            const maybeMade = Array.findFirst(lines(output), (line) => String.startsWith(line, "proof: making"));
 
-            return { code, container: Option.map(made, (line) => String.split(";")(line)[0] ?? "") };
+            return { code, container: Option.map(maybeMade, (line) => String.split(line, ";")[0] ?? "") };
           }, Effect.scoped);
 
           const [one, two] = yield* Effect.all([containerOf(), containerOf()], { concurrency: 2 });
@@ -231,11 +234,12 @@ describe("the run's own Postgres, over a stand-in Docker", () => {
 
           expect({
             code,
-            pulls: Array.filter(calls, (call) => String.startsWith("image pull")(call)),
+            pulls: Array.filter(calls, (call) => String.startsWith(call, "image pull")),
             pulling: String.includes(
+              output,
               "proof: pulling postgres:18 (about 170 MB), which this machine does not have yet; Ctrl-C stops it",
-            )(output),
-            image: String.includes("on 127.0.0.1:15998, image sha256:fake")(output),
+            ),
+            image: String.includes(output, "on 127.0.0.1:15998, image sha256:fake"),
           }).toEqual({ code: 0, pulls: ["image pull postgres:18"], pulling: true, image: true });
         }).pipe(Effect.scoped),
       60_000,
@@ -285,11 +289,7 @@ type Answer = { readonly exitCode: number; readonly stderr: string };
 // other call answers as `answers` says, by its first words, and one it does not name fails.
 const exitStatus = Data.taggedEnum<ChildProcessSpawner.ExitStatus>();
 
-const standInDocker = ({
-  answers,
-  silent,
-  asked,
-}: {
+const standInDocker = (input: {
   readonly answers: Record.ReadonlyRecord<string, Answer>;
   readonly silent: string;
   readonly asked: Deferred.Deferred<string>;
@@ -313,17 +313,18 @@ const standInDocker = ({
   return ChildProcessSpawner.make((command) => {
     const words = ChildProcess.isStandardCommand(command) ? command.args : [];
 
-    const call = Array.join(
-      Array.map(words, (word) => (Predicate.isString(word) ? word : "<redacted>")),
-      " ",
+    const call = Function.pipe(
+      words,
+      Array.map((word) => (Predicate.isString(word) ? word : "<redacted>")),
+      Array.join(" "),
     );
 
-    if (String.startsWith(silent)(call)) {
-      return Effect.as(Deferred.succeed(asked, call), handle(Effect.never, Stream.never));
+    if (String.startsWith(call, input.silent)) {
+      return Effect.as(Deferred.succeed(input.asked, call), handle(Effect.never, Stream.never));
     }
 
     const { exitCode, stderr } = Option.match(
-      Record.findFirst(answers, (_, step) => String.startsWith(step)(call)),
+      Record.findFirst(input.answers, (_, step) => String.startsWith(call, step)),
       { onNone: () => ({ exitCode: 1, stderr: `stand-in docker: unexpected ${call}` }), onSome: ([, given]) => given },
     );
 
@@ -335,13 +336,13 @@ const standInDocker = ({
 
 // The run's Docker steps over that stand-in, with the run's own deadlines, on the test clock.
 const overSilentDocker = Effect.fnUntraced(function* (options: {
-  readonly answers?: Record.ReadonlyRecord<string, Answer>;
+  readonly answers?: Record.ReadonlyRecord<string, Answer> | undefined;
   readonly silent: string;
 }) {
   const asked = yield* Deferred.make<string>();
   const docker = standInDocker({ answers: options.answers ?? {}, silent: options.silent, asked });
 
-  const postgres = yield* ProofPostgres.make(dockerDeadlines).pipe(
+  const postgres = yield* ProofPostgresModule.ProofPostgres.make(ProofPostgresModule.dockerDeadlines).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, docker),
   );
 
@@ -372,13 +373,13 @@ describe("the run's Docker deadlines, over a Docker that never answers", () => {
         const ended = yield* endOf(postgres.check);
         const call = yield* asked;
 
-        yield* TestClock.adjust(dockerDeadlines.answer);
+        yield* TestClock.adjust(ProofPostgresModule.dockerDeadlines.answer);
 
         const end = yield* Fiber.join(ended);
 
         expect({ call, ...end }).toEqual({
           call: "version --format {{.Server.Version}}",
-          error: DockerUnavailable.make({ message: "no answer within 10s" }),
+          error: ProofPostgresModule.DockerUnavailable.make({ message: "no answer within 10s" }),
           printed: "DockerUnavailable: no answer within 10s",
           after: 10_000,
         });
@@ -391,12 +392,12 @@ describe("the run's Docker deadlines, over a Docker that never answers", () => {
         const ended = yield* endOf(postgres.start({ stage: "test_g3t_fake", variables: [] }).pipe(Effect.scoped));
 
         yield* asked;
-        yield* TestClock.adjust(dockerDeadlines.answer);
+        yield* TestClock.adjust(ProofPostgresModule.dockerDeadlines.answer);
 
         const end = yield* Fiber.join(ended);
 
         expect(end).toEqual({
-          error: PostgresNotStarted.make({
+          error: ProofPostgresModule.PostgresNotStarted.make({
             container: "pourover-proof-test_g3t_fake",
             message: '"Docker listed no containers within 10s"',
           }),
@@ -421,13 +422,13 @@ describe("the run's Docker deadlines, over a Docker that never answers", () => {
           const ended = yield* endOf(postgres.start({ stage: "test_g3t_fake", variables: [] }).pipe(Effect.scoped));
 
           yield* asked;
-          yield* TestClock.adjust(dockerDeadlines.pull);
+          yield* TestClock.adjust(ProofPostgresModule.dockerDeadlines.pull);
 
           const end = yield* Fiber.join(ended);
           const printed = yield* TestConsole.errorLines;
 
           expect({ ...end, lines: printed.length, first: Array.take(printed, 3), last: Array.last(printed) }).toEqual({
-            error: PostgresNotStarted.make({
+            error: ProofPostgresModule.PostgresNotStarted.make({
               container: "pourover-proof-test_g3t_fake",
               message: "postgres:18 was not pulled within 10m",
             }),

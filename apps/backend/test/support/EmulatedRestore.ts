@@ -48,22 +48,36 @@ const snapshots: globalThis.Record<string, globalThis.Record<string, Snapshot>> 
 
 const pendingActions: globalThis.Record<string, Action> = {};
 
-const nativeStorage = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (state) =>
-  Option.match(state, {
-    onNone: () => Effect.die(new Error("The fixture ran outside a Durable Object")),
-    onSome: (found) => Effect.succeed(found.raw.storage),
-  }),
+const nativeStorage = Effect.serviceOption(Cloudflare.DurableObjectState).pipe(
+  Effect.flatMap(
+    Option.match({
+      onNone: () => Effect.die(new Error("The fixture ran outside a Durable Object")),
+      onSome: (found) => Effect.succeed(found.raw.storage),
+    }),
+  ),
 );
 
 type NativeStorage = Effect.Success<typeof nativeStorage>;
 
-const seqOf = (key: string) => Number(String.slice(Option.getOrElse(String.lastIndexOf(":")(key), () => -1) + 1)(key));
+const seqOf = (key: string) =>
+  Function.pipe(
+    key,
+    String.lastIndexOf(":"),
+    Option.getOrElse(() => -1),
+    (index) => Function.pipe(key, String.slice(index + 1)),
+    Number,
+  );
 
-/** An accepted command's version, in the receipt beta.88 stores or the copy stored before it; -1 for a rejection. */
-export const receiptVersion = (sent: StoredResult) =>
-  Predicate.isTagged(sent, "Rejected") ? -1 : "stored" in sent ? sent.stored.version : sent.receipt.version;
+/** Returns an accepted command's stored version across beta.88 and legacy receipts, or `-1` for a rejection. */
+export const receiptVersion = (sent: StoredResult) => {
+  if (Predicate.isTagged(sent, "Rejected")) {
+    return -1;
+  }
 
-/** Cloudflare's own `_cf_` tables are neither readable nor writable. */
+  return "stored" in sent ? sent.stored.version : sent.receipt.version;
+};
+
+/** Returns non-system SQLite table names, excluding Cloudflare's inaccessible `_cf_` tables. */
 const userTables = (native: NativeStorage) =>
   Array.map(
     native.sql
@@ -71,7 +85,7 @@ const userTables = (native: NativeStorage) =>
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'",
       )
       .toArray(),
-    ({ name }) => name,
+    (table) => table.name,
   );
 
 const scheduledIds = (native: NativeStorage) =>
@@ -80,7 +94,7 @@ const scheduledIds = (native: NativeStorage) =>
         native.sql
           .exec<{ id: string }>("SELECT id FROM alchemy_alarm_callbacks WHERE callback = 'domain:schedule' ORDER BY id")
           .toArray(),
-        ({ id }) => id,
+        (row) => row.id,
       )
     : [];
 
@@ -103,7 +117,11 @@ const batches = <A>(items: ReadonlyArray<A>) =>
     items.slice(index * DELETE_BATCH, (index + 1) * DELETE_BATCH),
   );
 
-const restoreWhole = Effect.fnUntraced(function* (native: NativeStorage, snapshot: Snapshot, alarm: "keep" | "drop") {
+const restoreWhole = Effect.fnUntraced(function* (
+  native: NativeStorage,
+  input: { readonly snapshot: Snapshot; readonly alarm: "keep" | "drop" },
+) {
+  const { snapshot, alarm } = input;
   const current = yield* Effect.promise(() => native.list());
 
   yield* Effect.forEach(batches([...current.keys()]), (keys) => Effect.promise(() => native.delete(keys)), {
@@ -117,7 +135,11 @@ const restoreWhole = Effect.fnUntraced(function* (native: NativeStorage, snapsho
     { concurrency: "unbounded", discard: true },
   );
 
-  const restoredTables = new Set(Array.map(snapshot.tables, ({ name }) => name));
+  const restoredTables = Function.pipe(
+    snapshot.tables,
+    Array.map((table) => table.name),
+    (names) => new Set(names),
+  );
 
   for (const name of userTables(native)) {
     native.sql.exec(restoredTables.has(name) ? `DELETE FROM "${name}"` : `DROP TABLE "${name}"`);
@@ -162,8 +184,8 @@ const observationOf = Effect.fnUntraced(function* (native: NativeStorage, comman
     command,
     state: Predicate.isObject(stored) && Predicate.isString(stored._tag) ? stored._tag : "NotStarted",
     version: meta?.version ?? 0,
-    events: Array.map(Array.fromIterable(events.keys()), seqOf),
-    receipts: Array.sort(Array.map(Array.fromIterable(receipts.values()), receiptVersion), Order.Number),
+    events: Function.pipe(events.keys(), Array.fromIterable, Array.map(seqOf)),
+    receipts: Function.pipe(receipts.values(), Array.fromIterable, Array.map(receiptVersion), Array.sort(Order.Number)),
     scheduled: scheduledIds(native),
   } satisfies Observed;
 });
@@ -190,7 +212,7 @@ const observedHandle =
       if (action !== undefined && Predicate.isTagged(action, "Restore")) {
         const snapshot = yield* Effect.fromNullishOr(snapshots[input.id]?.[action.point]).pipe(Effect.orDie);
 
-        yield* restoreWhole(native, snapshot, action.alarm);
+        yield* restoreWhole(native, { snapshot, alarm: action.alarm });
       }
 
       const snapshotPoint = action !== undefined && Predicate.isTagged(action, "Snapshot") ? action.point : automatic;
@@ -205,15 +227,18 @@ const observedHandle =
 
       (observed[input.id] ??= []).push(observation);
 
-      const result = yield* kit.handle(input);
-
-      if (action !== undefined && !Predicate.isTagged(result, "Rejected")) {
-        return yield* Effect.die(new Error(`The fixture's ${command} must be refused`));
-      }
-
-      return result;
+      return yield* kit
+        .handle(input)
+        .pipe(
+          Effect.tap((result) =>
+            action !== undefined && !Predicate.isTagged(result, "Rejected")
+              ? Effect.die(new Error(`The fixture's ${command} must be refused`))
+              : Effect.void,
+          ),
+        );
     });
 
+/** Creates a `Platform` layer that records aggregate observations and applies scheduled snapshots and restores. */
 export const observedPlatform = (snapshotPointByCommand: SnapshotPointByCommand) =>
   Layer.effect(
     Platform,
@@ -232,10 +257,12 @@ export const observedPlatform = (snapshotPointByCommand: SnapshotPointByCommand)
     }),
   );
 
+/** Schedules a storage snapshot under `point` on the next command handled for `userId`. */
 export const requestSnapshot = (userId: string, point: string) => {
   pendingActions[userId] = Action.Snapshot({ point });
 };
 
+/** Schedules a storage restore from `point` on the next command handled for `userId`. */
 export const requestRestore = (userId: string, point: string, alarm: "keep" | "drop") => {
   pendingActions[userId] = Action.Restore({ point, alarm });
 };
@@ -246,10 +273,12 @@ const forget = (records: globalThis.Record<string, unknown>) => {
   }
 };
 
+/** Effect that clears all recorded observations, snapshots, and pending restore actions between tests. */
 export const forgetRestores = Effect.sync(() => {
   forget(observed);
   forget(snapshots);
   forget(pendingActions);
 });
 
+/** Returns all aggregate observations recorded for `userId` in the current run. */
 export const observationsOf = (userId: string): ReadonlyArray<Observed> => observed[userId] ?? [];

@@ -2,6 +2,7 @@ import * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -19,61 +20,28 @@ import type { StepFailure } from "@pourover/www-app/service/Onboarding";
 
 import { providers } from "../src/providers.ts";
 import { authTest, composeTestStack } from "./composeTestStack.ts";
-import {
-  GatewayWithoutUrl,
-  type LinkView,
-  type Observed,
-  type RunContext,
-  type ScenarioContext,
-  ScenarioStepFailed,
-  SignedUp,
-  authError,
-  awaitRecordedLink,
-  decodeBody,
-  decodeSessionUser,
-  describeLink,
-  destroyUnlessKept,
-  meAs,
-  observed,
-  openAppOnboarding,
-  openBrowser,
-  openLink,
-  outcome,
-  password,
-  passwordUser,
-  progressSummary,
-  runScenario,
-  sessionCookie,
-  signIn,
-  signUp,
-  signUpVerified,
-  signedInRedirect,
-  unauthorized,
-  viewLink,
-  watchProgress,
-} from "./Scenario.ts";
+import * as Scenario from "./Scenario.ts";
 
 // Cloudflare KV accepts one write per second to the same key, and the recorder writes every link under the
 // recipient's address: https://developers.cloudflare.com/kv/api/write-key-value-pairs/#limits-to-kv-writes-to-the-same-key
 const kvSameKeyWriteInterval = "1 second";
 
-const emailFor = (scenario: string, { runId }: ScenarioContext) => `auth-${scenario}-${runId}@example.com`;
-
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const emailFor = (scenario: string, context: Scenario.ScenarioContext) =>
+  `auth-${scenario}-${context.runId}@example.com`;
 
 const decodeStatusBody = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Boolean }));
 
 const decodeSuccessBody = Schema.decodeUnknownOption(Schema.Struct({ success: Schema.Boolean }));
 
-const passwordSignUp = Effect.fn("passwordSignUp")(function* (context: ScenarioContext) {
+const passwordSignUp = Effect.fn("passwordSignUp")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("password", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
-  const signedUp = yield* signUp(browser, passwordUser(email));
-  const { token, user } = yield* decodeBody(SignedUp, "sign up", signedUp);
-  const link = yield* awaitRecordedLink(context, email, "verification", { callbackURL: "/" });
-  const verified = yield* openLink(browser, "open the verification link", link);
-  const me = yield* meAs(browser, "GET /api/me after verification");
+  const signedUp = yield* Scenario.signUp(browser, Scenario.passwordUser(email));
+  const { token, user } = yield* Scenario.decodeBody(Scenario.SignedUp, "sign up", signedUp);
+  const link = yield* Scenario.awaitRecordedLink(context, email, "verification", { callbackURL: "/" });
+  const verified = yield* Scenario.openLink(browser, "open the verification link", link);
+  const me = yield* Scenario.meAs(browser, "GET /api/me after verification");
 
   return {
     email,
@@ -86,87 +54,94 @@ const passwordSignUp = Effect.fn("passwordSignUp")(function* (context: ScenarioC
       emailVerified: user.emailVerified,
       userId: user.id,
     },
-    link: viewLink(link),
-    verified: signedInRedirect(verified),
+    link: Scenario.viewLink(link),
+    verified: Scenario.signedInRedirect(verified),
     me,
   };
 });
 
-const unverifiedSignIn = Effect.fn("unverifiedSignIn")(function* (context: ScenarioContext) {
+const unverifiedSignIn = Effect.fn("unverifiedSignIn")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("unverified", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
-  const signedUp = yield* signUp(browser, passwordUser(email));
-  yield* decodeBody(SignedUp, "sign up", signedUp);
-  yield* awaitRecordedLink(context, email, "verification", { callbackURL: "/" });
+  const signedUp = yield* Scenario.signUp(browser, Scenario.passwordUser(email));
+  yield* Scenario.decodeBody(Scenario.SignedUp, "sign up", signedUp);
+  yield* Scenario.awaitRecordedLink(context, email, "verification", { callbackURL: "/" });
   yield* Effect.sleep(kvSameKeyWriteInterval);
 
-  const refused = yield* signIn(browser, "sign in before verification", { email, password, callbackURL: "/resent" });
+  const refused = yield* Scenario.signIn(browser, "sign in before verification", {
+    email,
+    password: Scenario.password,
+    callbackURL: "/resent",
+  });
 
-  const resend = yield* outcome(
+  const resend = yield* Scenario.outcome(
     Effect.gen(function* () {
-      const resent = yield* awaitRecordedLink(context, email, "verification", { callbackURL: "/resent" });
-      const verified = yield* openLink(browser, "open the resent verification link", resent);
+      const resent = yield* Scenario.awaitRecordedLink(context, email, "verification", { callbackURL: "/resent" });
+      const verified = yield* Scenario.openLink(browser, "open the resent verification link", resent);
 
-      return { resent: viewLink(resent), verified: signedInRedirect(verified) };
+      return { resent: Scenario.viewLink(resent), verified: Scenario.signedInRedirect(verified) };
     }),
   );
 
-  return { email, refused: { ...authError(refused), setCookies: refused.setCookies }, resend };
+  return { email, refused: { ...Scenario.authError(refused), setCookies: refused.setCookies }, resend };
 });
 
-const roleInjection = Effect.fn("roleInjection")(function* (context: ScenarioContext) {
+const roleInjection = Effect.fn("roleInjection")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("role", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
-  const injected = yield* signUp(browser, { ...passwordUser(email), role: "superadmin" });
+  const injected = yield* Scenario.signUp(browser, { ...Scenario.passwordUser(email), role: "superadmin" });
 
-  const roleUpdate = yield* outcome(
+  const roleUpdate = yield* Scenario.outcome(
     Effect.gen(function* () {
-      const { browser: signedIn, userId, ...verification } = yield* signUpVerified(context, email);
+      const { browser: signedIn, userId, ...verification } = yield* Scenario.signUpVerified(context, email);
       const updated = yield* signedIn.post("update the role", "/api/auth/update-user", { role: "superadmin" });
-      const me = yield* meAs(signedIn, "GET /api/me after the role update");
+      const me = yield* Scenario.meAs(signedIn, "GET /api/me after the role update");
 
       return {
         userId,
         ...verification,
-        updated: authError(updated),
+        updated: Scenario.authError(updated),
         me,
       };
     }),
   );
 
-  return { email, injected: authError(injected), roleUpdate };
+  return { email, injected: Scenario.authError(injected), roleUpdate };
 });
 
-const revocation = Effect.fn("revocation")(function* (context: ScenarioContext) {
+const revocation = Effect.fn("revocation")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("revocation", context);
-  const { browser: laptop, userId, ...verification } = yield* signUpVerified(context, email);
-  const phone = yield* openBrowser(context);
+  const { browser: laptop, userId, ...verification } = yield* Scenario.signUpVerified(context, email);
+  const phone = yield* Scenario.openBrowser(context);
 
-  const phoneSignIn = yield* signIn(phone, "sign in on the phone", { email, password });
-  const laptopBeforeRevoke = yield* meAs(laptop, "GET /api/me on the laptop");
-  const phoneBeforeRevoke = yield* meAs(phone, "GET /api/me on the phone");
+  const phoneSignIn = yield* Scenario.signIn(phone, "sign in on the phone", { email, password: Scenario.password });
+  const laptopBeforeRevoke = yield* Scenario.meAs(laptop, "GET /api/me on the laptop");
+  const phoneBeforeRevoke = yield* Scenario.meAs(phone, "GET /api/me on the phone");
   const beforeRevoke = [laptopBeforeRevoke, phoneBeforeRevoke];
   const revoked = yield* laptop.post("revoke other sessions", "/api/auth/revoke-other-sessions", {});
 
-  const laptopAfterRevoke = yield* meAs(laptop, "GET /api/me on the laptop after revoking");
-  const phoneAfterRevoke = yield* meAs(phone, "GET /api/me on the phone after revoking");
+  const laptopAfterRevoke = yield* Scenario.meAs(laptop, "GET /api/me on the laptop after revoking");
+  const phoneAfterRevoke = yield* Scenario.meAs(phone, "GET /api/me on the phone after revoking");
   const afterRevoke = [laptopAfterRevoke, phoneAfterRevoke];
 
   const signedInCookies = yield* laptop.cookies;
   const signedOut = yield* laptop.post("sign out", "/api/auth/sign-out", {});
-  const replay = yield* openBrowser(context);
+  const replay = yield* Scenario.openBrowser(context);
 
   yield* replay.replaceCookies(signedInCookies);
 
-  const replayed = yield* meAs(replay, "GET /api/me with the cookie from before sign-out");
+  const replayed = yield* Scenario.meAs(replay, "GET /api/me with the cookie from before sign-out");
 
   return {
     email,
     userId,
     ...verification,
-    phoneSignIn: { status: phoneSignIn.status, sessionCookieSet: phoneSignIn.setCookies.includes(sessionCookie) },
+    phoneSignIn: {
+      status: phoneSignIn.status,
+      sessionCookieSet: phoneSignIn.setCookies.includes(Scenario.sessionCookie),
+    },
     beforeRevoke,
     revoked: { status: revoked.status, body: Option.getOrNull(decodeStatusBody(revoked.body)) },
     afterRevoke,
@@ -175,25 +150,30 @@ const revocation = Effect.fn("revocation")(function* (context: ScenarioContext) 
   };
 });
 
-const magicLink = Effect.fn("magicLink")(function* (context: ScenarioContext) {
+const magicLink = Effect.fn("magicLink")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("magic", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
   const requested = yield* browser.post("request a magic link", "/api/auth/sign-in/magic-link", { email });
 
-  const signedIn = yield* outcome(
+  const signedIn = yield* Scenario.outcome(
     Effect.gen(function* () {
-      const link = yield* awaitRecordedLink(context, email, "magic-link", { callbackURL: "/" });
-      const verified = yield* openLink(browser, "open the magic link", link);
+      const link = yield* Scenario.awaitRecordedLink(context, email, "magic-link", { callbackURL: "/" });
+      const verified = yield* Scenario.openLink(browser, "open the magic link", link);
       const session = yield* browser.get("GET /api/auth/get-session", "/api/auth/get-session");
-      const me = yield* meAs(browser, "GET /api/me after the magic link");
+      const me = yield* Scenario.meAs(browser, "GET /api/me after the magic link");
 
       return {
-        link: viewLink(link),
-        verified: signedInRedirect(verified),
+        link: Scenario.viewLink(link),
+        verified: Scenario.signedInRedirect(verified),
         session: {
           status: session.status,
-          user: Option.getOrNull(Option.map(decodeSessionUser(session.body), ({ user }) => user)),
+          user: Function.pipe(
+            session.body,
+            Scenario.decodeSessionUser,
+            Option.map((decoded) => decoded.user),
+            Option.getOrNull,
+          ),
         },
         me,
       };
@@ -207,16 +187,16 @@ const magicLink = Effect.fn("magicLink")(function* (context: ScenarioContext) {
   };
 });
 
-const surfaces = Effect.fn("surfaces")(function* (context: ScenarioContext, authUrl: string | undefined) {
-  const anonymous = yield* openBrowser(context);
+const surfaces = Effect.fn("surfaces")(function* (context: Scenario.ScenarioContext, authUrl: string | undefined) {
+  const anonymous = yield* Scenario.openBrowser(context);
 
   const unrouted = yield* Effect.forEach(
     ["/unknown", "/api/authx", "/rpc"],
-    (path) => anonymous.get(`GET ${path}`, path).pipe(Effect.map(({ status }) => ({ path, status }))),
+    (path) => anonymous.get(`GET ${path}`, path).pipe(Effect.map((response) => ({ path, status: response.status }))),
     { concurrency: 1 },
   );
 
-  const me = yield* meAs(anonymous, "GET /api/me without a session");
+  const me = yield* Scenario.meAs(anonymous, "GET /api/me without a session");
 
   return { me, unrouted, authUrl: authUrl ?? null };
 });
@@ -227,31 +207,33 @@ const ada = { displayName: "Ada", countryCode: "MT" } as const;
 
 const foreignOrigin = "https://attacker.example";
 
-const decodeText = Schema.decodeUnknownOption(Schema.String);
-
-const pageTitle = (page: Observed) =>
-  Option.getOrNull(
-    Option.flatMap(decodeText(page.body), (html) => Option.fromNullishOr(/<title>([^<]*)<\/title>/u.exec(html)?.[1])),
+const pageTitle = (page: Scenario.Observed) =>
+  Function.pipe(
+    page.body,
+    Schema.decodeUnknownOption(Schema.String),
+    Option.flatMap((html) => Option.fromNullishOr(/<title>([^<]*)<\/title>/u.exec(html)?.[1])),
+    Option.getOrNull,
   );
 
-const appPasswordSignUp = Effect.fn("appPasswordSignUp")(function* (context: ScenarioContext) {
+const appPasswordSignUp = Effect.fn("appPasswordSignUp")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("app-password", context);
-  const { browser, userId, link, verified } = yield* signUpVerified(context, email, appLanding);
+  const { browser, userId, link, verified } = yield* Scenario.signUpVerified(context, email, appLanding);
   const jar = yield* browser.cookies;
 
-  const cookie = Option.map(
-    Array.findFirst(jar, ({ name }) => name === sessionCookie),
-    ({ options }) => ({
-      domain: options?.hostOnly === true ? null : (options?.domain ?? null),
-      path: options?.path ?? null,
-      httpOnly: options?.httpOnly ?? false,
-      secure: options?.secure ?? false,
-      sameSite: options?.sameSite ?? null,
-    }),
+  const maybeCookie = Function.pipe(
+    jar,
+    Array.findFirst((entry) => entry.name === Scenario.sessionCookie),
+    Option.map((entry) => ({
+      domain: entry.options?.hostOnly === true ? null : (entry.options?.domain ?? null),
+      path: entry.options?.path ?? null,
+      httpOnly: entry.options?.httpOnly ?? false,
+      secure: entry.options?.secure ?? false,
+      sameSite: entry.options?.sameSite ?? null,
+    })),
   );
 
   const landing = yield* browser.get("open the onboarding page", appLanding);
-  const me = yield* meAs(browser, "GET /api/me through the app");
+  const me = yield* Scenario.meAs(browser, "GET /api/me through the app");
 
   const foreignSignOut = yield* browser.postFrom(
     foreignOrigin,
@@ -260,79 +242,87 @@ const appPasswordSignUp = Effect.fn("appPasswordSignUp")(function* (context: Sce
     {},
   );
 
-  const meAfterForeign = yield* meAs(browser, "GET /api/me after the foreign sign-out");
+  const meAfterForeign = yield* Scenario.meAs(browser, "GET /api/me after the foreign sign-out");
   const signedOut = yield* browser.post("sign out through the app", "/api/auth/sign-out", {});
-  const meAfterSignOut = yield* meAs(browser, "GET /api/me after signing out");
+  const meAfterSignOut = yield* Scenario.meAs(browser, "GET /api/me after signing out");
 
   return {
     userId,
     link,
     verified,
-    cookie: Option.getOrNull(cookie),
+    cookie: Option.getOrNull(maybeCookie),
     landing: { status: landing.status, title: pageTitle(landing) },
     me,
-    foreignSignOut: authError(foreignSignOut),
+    foreignSignOut: Scenario.authError(foreignSignOut),
     meAfterForeign,
     signedOut: { status: signedOut.status, body: Option.getOrNull(decodeSuccessBody(signedOut.body)) },
     meAfterSignOut,
   };
 });
 
-const appCredentials = Effect.fn("appCredentials")(function* (context: ScenarioContext) {
+const appCredentials = Effect.fn("appCredentials")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("app-credentials", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
-  const signedUp = yield* signUp(browser, { ...passwordUser(email), callbackURL: appLanding });
-  yield* decodeBody(SignedUp, "sign up", signedUp);
+  const signedUp = yield* Scenario.signUp(browser, { ...Scenario.passwordUser(email), callbackURL: appLanding });
+  yield* Scenario.decodeBody(Scenario.SignedUp, "sign up", signedUp);
 
-  const wrongPassword = yield* signIn(browser, "sign in with a wrong password", {
+  const wrongPassword = yield* Scenario.signIn(browser, "sign in with a wrong password", {
     email,
-    password: `${password}-wrong`,
+    password: `${Scenario.password}-wrong`,
     callbackURL: appLanding,
   });
 
-  const unverified = yield* signIn(browser, "sign in before verification", {
+  const unverified = yield* Scenario.signIn(browser, "sign in before verification", {
     email,
-    password,
+    password: Scenario.password,
     callbackURL: appLanding,
   });
 
   return {
-    wrongPassword: { ...authError(wrongPassword), setCookies: wrongPassword.setCookies },
-    unverified: { ...authError(unverified), setCookies: unverified.setCookies },
+    wrongPassword: { ...Scenario.authError(wrongPassword), setCookies: wrongPassword.setCookies },
+    unverified: { ...Scenario.authError(unverified), setCookies: unverified.setCookies },
   };
 });
 
-const appMagicLink = Effect.fn("appMagicLink")(function* (context: ScenarioContext) {
+const appMagicLink = Effect.fn("appMagicLink")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("app-magic", context);
-  const browser = yield* openBrowser(context);
+  const browser = yield* Scenario.openBrowser(context);
 
   const requested = yield* browser.post("request a magic link", "/api/auth/sign-in/magic-link", {
     email,
     callbackURL: appLanding,
   });
 
-  const link = yield* awaitRecordedLink(context, email, "magic-link", { callbackURL: appLanding });
-  const verified = yield* openLink(browser, "open the magic link", link);
+  const link = yield* Scenario.awaitRecordedLink(context, email, "magic-link", { callbackURL: appLanding });
+  const verified = yield* Scenario.openLink(browser, "open the magic link", link);
   const session = yield* browser.get("GET /api/auth/get-session", "/api/auth/get-session");
-  const me = yield* meAs(browser, "GET /api/me after the magic link");
+  const me = yield* Scenario.meAs(browser, "GET /api/me after the magic link");
 
   return {
     email,
     requested: { status: requested.status, body: Option.getOrNull(decodeStatusBody(requested.body)) },
-    link: viewLink(link),
-    verified: signedInRedirect(verified),
-    sessionUser: Option.getOrNull(Option.map(decodeSessionUser(session.body), ({ user }) => user)),
+    link: Scenario.viewLink(link),
+    verified: Scenario.signedInRedirect(verified),
+    sessionUser: Function.pipe(
+      session.body,
+      Scenario.decodeSessionUser,
+      Option.map((decoded) => decoded.user),
+      Option.getOrNull,
+    ),
     me,
   };
 });
 
-const appStep = <A, E extends StepFailure>(context: ScenarioContext, step: string, effect: Effect.Effect<A, E>) =>
-  Ref.set(context.currentStep, step).pipe(
-    Effect.andThen(effect),
+const appStep = <A, E extends StepFailure>(
+  context: Scenario.ScenarioContext,
+  action: { readonly step: string; readonly effect: Effect.Effect<A, E> },
+) =>
+  Ref.set(context.currentStep, action.step).pipe(
+    Effect.andThen(action.effect),
     Effect.mapError((error) =>
-      ScenarioStepFailed.make({
-        step,
+      Scenario.ScenarioStepFailed.make({
+        step: action.step,
         status: null,
         guidance:
           `The www-app Onboarding service failed with ${error._tag}. It speaks Effect RPC over a WebSocket to ` +
@@ -345,46 +335,46 @@ const appStep = <A, E extends StepFailure>(context: ScenarioContext, step: strin
 
 const completionBudget = "60 seconds";
 
-const appOnboarding = Effect.fn("appOnboarding")(function* (context: ScenarioContext) {
+const appOnboarding = Effect.fn("appOnboarding")(function* (context: Scenario.ScenarioContext) {
   const email = emailFor("app-onboarding", context);
-  const { browser, userId } = yield* signUpVerified(context, email, appLanding);
-  const onboarding = yield* openAppOnboarding(browser);
+  const { browser, userId } = yield* Scenario.signUpVerified(context, email, appLanding);
+  const onboarding = yield* Scenario.openAppOnboarding(browser);
   const target = UserId.make(userId);
-  const watched = yield* watchProgress(context, onboarding.watch(target));
+  const watched = yield* Scenario.watchProgress(context, onboarding.watch(target));
 
   yield* watched.reached("watch the workflow through the app", ["not-started", ["profile"]], "30 seconds");
 
-  const started = yield* appStep(context, "start onboarding through the app", onboarding.start({ userId: target }));
+  const started = yield* appStep(context, {
+    step: "start onboarding through the app",
+    effect: onboarding.start({ userId: target }),
+  });
 
   yield* watched.reached("watch the start", ["in-progress", ["profile"]], "30 seconds");
 
   const savedId = yield* makeClientCommandId(target);
 
-  const saved = yield* appStep(
-    context,
-    "save the profile through the app",
-    onboarding.saveProfile({ userId: target, profile: ada, commandId: savedId }),
-  );
+  const saved = yield* appStep(context, {
+    step: "save the profile through the app",
+    effect: onboarding.saveProfile({ userId: target, profile: ada, commandId: savedId }),
+  });
 
   yield* watched.reached("watch the saved profile", ["in-progress", ["profile", "terms"]], "30 seconds");
 
   const acceptedId = yield* makeClientCommandId(target);
 
-  const accepted = yield* appStep(
-    context,
-    "accept the terms through the app",
-    onboarding.acceptTerms({ userId: target, commandId: acceptedId }),
-  );
+  const accepted = yield* appStep(context, {
+    step: "accept the terms through the app",
+    effect: onboarding.acceptTerms({ userId: target, commandId: acceptedId }),
+  });
 
   yield* watched.reached("watch the accepted terms", ["in-progress", ["profile", "submit"]], "30 seconds");
 
   const submittedId = yield* makeClientCommandId(target);
 
-  const submitted = yield* appStep(
-    context,
-    "submit through the app",
-    onboarding.submit({ userId: target, commandId: submittedId }),
-  );
+  const submitted = yield* appStep(context, {
+    step: "submit through the app",
+    effect: onboarding.submit({ userId: target, commandId: submittedId }),
+  });
 
   const transitions = yield* watched.reached(
     "watch the account write complete the workflow",
@@ -393,30 +383,34 @@ const appOnboarding = Effect.fn("appOnboarding")(function* (context: ScenarioCon
   );
 
   const frames = yield* watched.raw;
-  const me = yield* meAs(browser, "GET /api/me through the app after completing");
+  const me = yield* Scenario.meAs(browser, "GET /api/me through the app after completing");
 
   return {
     userId,
-    replies: Array.map([started, saved, accepted, submitted], progressSummary),
+    replies: Array.map([started, saved, accepted, submitted], Scenario.progressSummary),
     transitions,
     frames,
     me,
   };
 }, Effect.scoped);
 
-const runScenarios = (run: RunContext, appRun: RunContext, authUrl: string | undefined) =>
+const runScenarios = (runs: {
+  readonly run: Scenario.RunContext;
+  readonly appRun: Scenario.RunContext;
+  readonly authUrl: string | undefined;
+}) =>
   Effect.all(
     {
-      passwordSignUp: runScenario(run, passwordSignUp),
-      unverifiedSignIn: runScenario(run, unverifiedSignIn),
-      roleInjection: runScenario(run, roleInjection),
-      revocation: runScenario(run, revocation),
-      magicLink: runScenario(run, magicLink),
-      surfaces: runScenario(run, (context) => surfaces(context, authUrl)),
-      appPasswordSignUp: runScenario(appRun, appPasswordSignUp),
-      appCredentials: runScenario(appRun, appCredentials),
-      appMagicLink: runScenario(appRun, appMagicLink),
-      appOnboarding: runScenario(appRun, appOnboarding),
+      passwordSignUp: Scenario.runScenario(runs.run, passwordSignUp),
+      unverifiedSignIn: Scenario.runScenario(runs.run, unverifiedSignIn),
+      roleInjection: Scenario.runScenario(runs.run, roleInjection),
+      revocation: Scenario.runScenario(runs.run, revocation),
+      magicLink: Scenario.runScenario(runs.run, magicLink),
+      surfaces: Scenario.runScenario(runs.run, (context) => surfaces(context, runs.authUrl)),
+      appPasswordSignUp: Scenario.runScenario(runs.appRun, appPasswordSignUp),
+      appCredentials: Scenario.runScenario(runs.appRun, appCredentials),
+      appMagicLink: Scenario.runScenario(runs.appRun, appMagicLink),
+      appOnboarding: Scenario.runScenario(runs.appRun, appOnboarding),
     },
     { concurrency: "unbounded" },
   ).pipe(
@@ -439,7 +433,7 @@ const AuthScenarios = Alchemy.Action(
         readonly runId: string;
       }) {
         if (input.apiUrl === undefined) {
-          return yield* GatewayWithoutUrl.make({
+          return yield* Scenario.GatewayWithoutUrl.make({
             message:
               "The test stack deployed the gateway Worker without a URL, so no scenario can send requests. " +
               "Check that apps/backend/src/api/worker.ts keeps the workers.dev URL enabled.",
@@ -450,11 +444,11 @@ const AuthScenarios = Alchemy.Action(
 
         const appOrigin = new URL(input.appUrl).origin;
 
-        const outcomes = yield* runScenarios(
-          { origin, runId: input.runId, records },
-          { origin: appOrigin, runId: input.runId, records },
-          input.authUrl,
-        );
+        const outcomes = yield* runScenarios({
+          run: { origin, runId: input.runId, records },
+          appRun: { origin: appOrigin, runId: input.runId, records },
+          authUrl: input.authUrl,
+        });
 
         return { origin, appOrigin, outcomes };
       },
@@ -499,23 +493,23 @@ const observationTimeout = { timeout: 10_000 };
 
 const stack = beforeAll(deploy(Stack), stackHookTimeout);
 
-afterAll(destroyUnlessKept(destroy(Stack)), stackHookTimeout);
+afterAll(Scenario.destroyUnlessKept(destroy(Stack)), stackHookTimeout);
 
 const scenarios = Effect.map(stack, (outputs) => outputs.scenarios);
 
-const gatewayLink = (link: LinkView, origin: string, pathname: string) =>
+const gatewayLink = (link: Scenario.LinkView, expected: { readonly origin: string; readonly pathname: string }) =>
   assert.deepStrictEqual(
     { origin: link.origin, pathname: link.pathname },
-    { origin, pathname },
-    `${describeLink(link)} does not open ${pathname} on the gateway. ` +
+    expected,
+    `${Scenario.describeLink(link)} does not open ${expected.pathname} on the gateway. ` +
       "The auth Worker builds links on the host the request came through when authBaseUrl allows it " +
       "(apps/backend/src/auth/authBaseUrl.ts), from PUBLIC_APP_URL and PUBLIC_API_URL, which composeAuth binds " +
       "(apps/infra/src/composeAuth.ts). A different origin means the gateway's host is missing from those bindings; " +
       "a different path means Better Auth's basePath changed in packages/auth/src/AuthOptions.ts.",
   );
 
-const notSignedInByRedirect = (link: LinkView) =>
-  `Opening ${describeLink(link)} did not answer with a 302 that sets ${sessionCookie}. ` +
+const notSignedInByRedirect = (link: Scenario.LinkView) =>
+  `Opening ${Scenario.describeLink(link)} did not answer with a 302 that sets ${Scenario.sessionCookie}. ` +
   "Better Auth signs the user in on that redirect, so a 200, another Location, or a missing cookie means the " +
   "gateway followed or rewrote the auth Worker's response. Check that apps/backend/src/api/AuthRoutes.ts hands the " +
   "auth Worker the original request and returns its response unchanged.";
@@ -525,16 +519,23 @@ const notTheClient =
   "A 503 means the gateway could not reach the auth Worker's call method over its service binding. " +
   "Another role means the stored role is wrong. Check the gateway and auth Worker logs for the /api/me request.";
 
-const verifiedThroughLink = (origin: string, { link, verified }: { link: LinkView; verified: unknown }) => {
-  gatewayLink(link, origin, "/api/auth/verify-email");
-  assert.deepStrictEqual(verified, { status: 302, location: "/", sessionCookieSet: true }, notSignedInByRedirect(link));
+const verifiedThroughLink = (
+  origin: string,
+  result: { readonly link: Scenario.LinkView; readonly verified: unknown },
+) => {
+  gatewayLink(result.link, { origin, pathname: "/api/auth/verify-email" });
+  assert.deepStrictEqual(
+    result.verified,
+    { status: 302, location: "/", sessionCookieSet: true },
+    notSignedInByRedirect(result.link),
+  );
 };
 
 test(
   "a password sign-up is verified through the recorded link, which signs the user in as a client",
   Effect.gen(function* () {
     const { origin, outcomes } = yield* scenarios;
-    const { email, signedUp, link, verified, me } = observed("passwordSignUp", outcomes.passwordSignUp);
+    const { email, signedUp, link, verified, me } = Scenario.observed("passwordSignUp", outcomes.passwordSignUp);
 
     assert.deepStrictEqual(
       {
@@ -561,7 +562,7 @@ test(
   "a password sign-in before verification is refused and records a fresh verification link",
   Effect.gen(function* () {
     const { origin, outcomes } = yield* scenarios;
-    const { refused, resend } = observed("unverifiedSignIn", outcomes.unverifiedSignIn);
+    const { refused, resend } = Scenario.observed("unverifiedSignIn", outcomes.unverifiedSignIn);
 
     assert.deepStrictEqual(
       refused,
@@ -570,14 +571,14 @@ test(
         "emailAndPassword.requireEmailVerification is still true in packages/auth/src/AuthOptions.ts.",
     );
 
-    const { resent, verified } = observed(
+    const { resent, verified } = Scenario.observed(
       "unverifiedSignIn",
       resend,
       "Better Auth refused the sign-in, so it should have sent a fresh verification link. Check first that " +
         "emailVerification.sendOnSignIn is still true in packages/auth/src/AuthOptions.ts. ",
     );
 
-    gatewayLink(resent, origin, "/api/auth/verify-email");
+    gatewayLink(resent, { origin, pathname: "/api/auth/verify-email" });
     assert.deepStrictEqual(
       verified,
       { status: 302, location: "/resent", sessionCookieSet: true },
@@ -591,7 +592,7 @@ test(
   "sign-up and profile updates cannot set the application role",
   Effect.gen(function* () {
     const { origin, outcomes } = yield* scenarios;
-    const { injected, roleUpdate } = observed("roleInjection", outcomes.roleInjection);
+    const { injected, roleUpdate } = Scenario.observed("roleInjection", outcomes.roleInjection);
 
     assert.deepStrictEqual(
       injected,
@@ -601,7 +602,7 @@ test(
         "packages/auth/src/AuthOptions.ts still registers admin() and adds no user field named role.",
     );
 
-    const scenario = observed(
+    const scenario = Scenario.observed(
       "roleInjection",
       roleUpdate,
       "Better Auth refused the role at sign-up, so the same email should then have signed up and verified as a client. ",
@@ -625,7 +626,7 @@ test(
   "revoking other sessions and signing out end those sessions for GET /api/me",
   Effect.gen(function* () {
     const { origin, outcomes } = yield* scenarios;
-    const scenario = observed("revocation", outcomes.revocation);
+    const scenario = Scenario.observed("revocation", outcomes.revocation);
     const client = { status: 200, body: { userId: scenario.userId, role: "client", status: "created" } };
 
     verifiedThroughLink(origin, scenario);
@@ -634,7 +635,7 @@ test(
     assert.deepStrictEqual(scenario.revoked, { status: 200, body: { status: true } });
     assert.deepStrictEqual(
       scenario.afterRevoke,
-      [client, unauthorized],
+      [client, Scenario.unauthorized],
       "After revoke-other-sessions only the laptop's session may still reach GET /api/me. " +
         "If the phone still gets 200, the gateway or auth Worker is answering from something other than the session " +
         "rows in Postgres, such as Better Auth's cookie cache, which loadActor must bypass.",
@@ -642,7 +643,7 @@ test(
     assert.deepStrictEqual(scenario.signedOut, { status: 200, body: { success: true } });
     assert.deepStrictEqual(
       scenario.replayed,
-      unauthorized,
+      Scenario.unauthorized,
       "The session cookie from before sign-out still reaches GET /api/me, so sign-out did not delete the session row.",
     );
   }),
@@ -653,7 +654,7 @@ test(
   "a magic link for a new email signs that user in as a client",
   Effect.gen(function* () {
     const { origin, outcomes } = yield* scenarios;
-    const { email, requested, signedIn } = observed("magicLink", outcomes.magicLink);
+    const { email, requested, signedIn } = Scenario.observed("magicLink", outcomes.magicLink);
 
     assert.deepStrictEqual(
       requested,
@@ -662,9 +663,9 @@ test(
         "POST /api/auth/sign-in/magic-link request, and check the magicLink plugin in packages/auth/src/AuthOptions.ts.",
     );
 
-    const { link, verified, session, me } = observed("magicLink", signedIn);
+    const { link, verified, session, me } = Scenario.observed("magicLink", signedIn);
 
-    gatewayLink(link, origin, "/api/auth/magic-link/verify");
+    gatewayLink(link, { origin, pathname: "/api/auth/magic-link/verify" });
     assert.deepStrictEqual(
       verified,
       { status: 302, location: `${origin}/`, sessionCookieSet: true },
@@ -691,9 +692,9 @@ test(
   "the gateway answers 401 without a session and 404 outside its routes, and the auth Worker has no URL",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const { me, unrouted, authUrl } = observed("surfaces", outcomes.surfaces);
+    const { me, unrouted, authUrl } = Scenario.observed("surfaces", outcomes.surfaces);
 
-    assert.deepStrictEqual(me, unauthorized);
+    assert.deepStrictEqual(me, Scenario.unauthorized);
     assert.deepStrictEqual(unrouted, [
       { path: "/unknown", status: 404 },
       { path: "/api/authx", status: 404 },
@@ -709,11 +710,11 @@ test(
   observationTimeout,
 );
 
-const appLink = (link: LinkView, appOrigin: string, pathname: string) =>
+const appLink = (link: Scenario.LinkView, expected: { readonly appOrigin: string; readonly pathname: string }) =>
   assert.deepStrictEqual(
     { origin: link.origin, pathname: link.pathname, callbackURL: link.callbackURL },
-    { origin: appOrigin, pathname, callbackURL: appLanding },
-    `${describeLink(link)} does not open ${pathname} on the app host. The www-app Worker forwards /api/* to the ` +
+    { origin: expected.appOrigin, pathname: expected.pathname, callbackURL: appLanding },
+    `${Scenario.describeLink(link)} does not open ${expected.pathname} on the app host. The www-app Worker forwards /api/* to the ` +
       "gateway with the browser's host, and the auth Worker builds links on that host because authBaseUrl allows " +
       "PUBLIC_APP_URL (apps/backend/src/auth/authBaseUrl.ts, bound in apps/infra/src/composeAuth.ts).",
   );
@@ -722,10 +723,10 @@ test(
   "through the app origin, the verification link lands on the app signed in with a first-party cookie, and Better Auth checks the Origin",
   Effect.gen(function* () {
     const { appOrigin, outcomes } = yield* scenarios;
-    const scenario = observed("appPasswordSignUp", outcomes.appPasswordSignUp);
+    const scenario = Scenario.observed("appPasswordSignUp", outcomes.appPasswordSignUp);
     const client = { status: 200, body: { userId: scenario.userId, role: "client", status: "created" } };
 
-    appLink(scenario.link, appOrigin, "/api/auth/verify-email");
+    appLink(scenario.link, { appOrigin, pathname: "/api/auth/verify-email" });
     assert.deepStrictEqual(
       scenario.verified,
       { status: 302, location: appLanding, sessionCookieSet: true },
@@ -734,7 +735,7 @@ test(
     assert.deepStrictEqual(
       scenario.cookie,
       { domain: null, path: "/", httpOnly: true, secure: true, sameSite: "lax" },
-      `${sessionCookie} is not a host-only cookie of the app origin. Better Auth sets a Domain only with ` +
+      `${Scenario.sessionCookie} is not a host-only cookie of the app origin. Better Auth sets a Domain only with ` +
         "crossSubdomainCookies, which packages/auth/src/AuthOptions.ts leaves off.",
     );
     assert.deepStrictEqual(
@@ -756,7 +757,7 @@ test(
       { status: 200, body: { success: true } },
       "Better Auth refused the app's own Origin on sign-out. The app host must be among its trusted origins.",
     );
-    assert.deepStrictEqual(scenario.meAfterSignOut, unauthorized);
+    assert.deepStrictEqual(scenario.meAfterSignOut, Scenario.unauthorized);
   }),
   observationTimeout,
 );
@@ -765,7 +766,7 @@ test(
   "through the app origin, a wrong password and an unverified account are refused without a cookie",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("appCredentials", outcomes.appCredentials);
+    const scenario = Scenario.observed("appCredentials", outcomes.appCredentials);
 
     assert.deepStrictEqual(scenario, {
       wrongPassword: {
@@ -783,10 +784,10 @@ test(
   "through the app origin, a magic link opens on the app and signs the user in as a client",
   Effect.gen(function* () {
     const { appOrigin, outcomes } = yield* scenarios;
-    const scenario = observed("appMagicLink", outcomes.appMagicLink);
+    const scenario = Scenario.observed("appMagicLink", outcomes.appMagicLink);
 
     assert.deepStrictEqual(scenario.requested, { status: 200, body: { status: true } });
-    appLink(scenario.link, appOrigin, "/api/auth/magic-link/verify");
+    appLink(scenario.link, { appOrigin, pathname: "/api/auth/magic-link/verify" });
     assert.deepStrictEqual(
       scenario.verified,
       { status: 302, location: `${appOrigin}${appLanding}`, sessionCookieSet: true },
@@ -807,7 +808,7 @@ test(
   "through the app origin, a live read follows onboarding to Completed by the real account write, and /api/me turns onboarded",
   Effect.gen(function* () {
     const { outcomes } = yield* scenarios;
-    const scenario = observed("appOnboarding", outcomes.appOnboarding);
+    const scenario = Scenario.observed("appOnboarding", outcomes.appOnboarding);
 
     assert.deepStrictEqual(scenario.replies, [
       ["in-progress", ["profile"]],
@@ -816,7 +817,11 @@ test(
       ["finishing", ["submit"]],
     ]);
 
-    const rawFrames = yield* Effect.orDie(encodeJson(scenario.frames));
+    const rawFrames = yield* Function.pipe(
+      scenario.frames,
+      Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)),
+      Effect.orDie,
+    );
 
     assert.deepStrictEqual(
       scenario.transitions,

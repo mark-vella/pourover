@@ -9,164 +9,177 @@ import * as UiStruct from "effect/ui/UiStruct";
 import type { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { Profile } from "@pourover/onboarding/Profile";
 import { type Progress, dropsShownProfile, isErased } from "@pourover/onboarding/Progress";
-import { NotValidated, Valid } from "@pourover/ui-www/Field";
+import * as FieldModule from "@pourover/ui-www/Field";
 
 import { ApplicationRoute, carriesStopReminders } from "../../routes.ts";
-import { SendStep, StopReminders, focusScreenHeading, startOnboarding } from "./command.ts";
+import * as OnboardingCommand from "./command.ts";
 import { OnboardingPageEvents, OnboardingPageMessage } from "./message.ts";
-import { Action, Intent, type OnboardingPageModel, Problem, ReminderStop, Workflow, canTake, stepOf } from "./model.ts";
-import { profileOf, validateCountryCode, validateDisplayName } from "./profileForm.ts";
+import * as Model from "./model.ts";
+import * as ProfileForm from "./profileForm.ts";
 import { pageScreenOf } from "./screen.ts";
 
-type Update = Component.Update<OnboardingPageModel, OnboardingPageMessage, OnboardingPageEvents, {}>;
-
-type Field = OnboardingPageModel["displayName"];
+type Update = Component.Update<Model.OnboardingPageModel, OnboardingPageMessage, OnboardingPageEvents, {}>;
 
 type ProblemResult = Readonly<{
-  model: OnboardingPageModel;
-  event?: OnboardingPageEvents;
+  model: Model.OnboardingPageModel;
+  maybeEvent: Option.Option<OnboardingPageEvents>;
 }>;
 
 const sameProfile = Schema.toEquivalence(Profile);
 
-const isRecorded = (intent: Intent, progress: Progress): boolean =>
-  Intent.match(intent, {
-    SaveProfile: ({ profile }) => progress.profile !== undefined && sameProfile(progress.profile, profile),
+const isRecorded = (intent: Model.Intent, progress: Progress): boolean =>
+  Model.Intent.match(intent, {
+    SaveProfile: (save) => progress.profile !== undefined && sameProfile(progress.profile, save.profile),
     AcceptTerms: () => progress.termsAcceptedAt !== undefined,
     Submit: () => progress.submittedAt !== undefined,
   });
 
-const isSuperseded = (intent: Intent, progress: Progress): boolean =>
+const isSuperseded = (intent: Model.Intent, progress: Progress): boolean =>
   isErased(progress) ||
-  Intent.match(intent, {
+  Model.Intent.match(intent, {
     SaveProfile: () => progress.termsAcceptedAt !== undefined,
     AcceptTerms: () => progress.submittedAt !== undefined,
     Submit: () => progress.state === "completed",
   });
 
-const isOffered = (intent: Intent, progress: Progress): boolean => Array.contains(progress.next, stepOf(intent));
+const isOffered = (intent: Model.Intent, progress: Progress): boolean =>
+  Array.contains(progress.next, Model.stepOf(intent));
 
-const watchMoved = (action: Action, progress: Progress): Action =>
-  Action.match(action, {
+const watchMoved = (action: Model.Action, progress: Progress): Model.Action =>
+  Model.Action.match(action, {
     Idle: () => action,
-    Predicting: ({ intent }) => {
-      if (isRecorded(intent, progress)) {
-        return Action.Sending({ intent, recorded: true });
+    Predicting: (predicting) => {
+      if (isRecorded(predicting.intent, progress)) {
+        return Model.Action.Sending({ intent: predicting.intent, recorded: true });
       }
 
-      return isSuperseded(intent, progress) ? Action.Sending({ intent, recorded: false }) : action;
+      return isSuperseded(predicting.intent, progress)
+        ? Model.Action.Sending({ intent: predicting.intent, recorded: false })
+        : action;
     },
-    Sending: ({ intent }) => (isRecorded(intent, progress) ? Action.Sending({ intent, recorded: true }) : action),
-    Confirming: ({ intent }) =>
-      isRecorded(intent, progress) || isSuperseded(intent, progress) ? Action.Idle() : action,
-    Refused: () => Action.Idle(),
-    Unconfirmed: ({ intent }) =>
-      isRecorded(intent, progress) || !isOffered(intent, progress) ? Action.Idle() : action,
+    Sending: (sending) =>
+      isRecorded(sending.intent, progress) ? Model.Action.Sending({ intent: sending.intent, recorded: true }) : action,
+    Confirming: (confirming) =>
+      isRecorded(confirming.intent, progress) || isSuperseded(confirming.intent, progress)
+        ? Model.Action.Idle()
+        : action,
+    Refused: () => Model.Action.Idle(),
+    Unconfirmed: (unconfirmed) =>
+      isRecorded(unconfirmed.intent, progress) || !isOffered(unconfirmed.intent, progress)
+        ? Model.Action.Idle()
+        : action,
   });
 
-const replied = (action: Action): Action =>
-  Action.match(action, {
+const replied = (action: Model.Action): Model.Action =>
+  Model.Action.match(action, {
     Idle: () => action,
-    Predicting: ({ intent }) => Action.Confirming({ intent }),
-    Sending: () => Action.Idle(),
+    Predicting: (predicting) => Model.Action.Confirming({ intent: predicting.intent }),
+    Sending: () => Model.Action.Idle(),
     Confirming: () => action,
     Refused: () => action,
     Unconfirmed: () => action,
   });
 
-const lostReply = (model: OnboardingPageModel, intent: Intent, commandId: ClientCommandId): Action => {
-  if (Action.guards.Sending(model.action) && model.action.recorded) {
-    return Action.Idle();
+const lostReply = (
+  model: Model.OnboardingPageModel,
+  failed: { readonly intent: Model.Intent; readonly commandId: ClientCommandId },
+): Model.Action => {
+  if (Model.Action.guards.Sending(model.action) && model.action.recorded) {
+    return Model.Action.Idle();
   }
 
-  const unconfirmed = Action.Unconfirmed({ intent, commandId });
+  const unconfirmed = Model.Action.Unconfirmed({ intent: failed.intent, commandId: failed.commandId });
 
-  return Workflow.guards.Loaded(model.workflow) ? watchMoved(unconfirmed, model.workflow.progress) : unconfirmed;
+  return Model.Workflow.guards.Loaded(model.workflow) ? watchMoved(unconfirmed, model.workflow.progress) : unconfirmed;
 };
 
-const profileField = (
-  startingOver: boolean,
-  field: Field,
-  progress: Progress,
-  value: (profile: Profile) => string,
-): Field => {
-  if (startingOver) {
-    return NotValidated({ value: "" });
-  }
-
-  return progress.profile === undefined ? field : Valid({ value: value(progress.profile) });
-};
-
-export const applyProgress = (model: OnboardingPageModel, progress: Progress): OnboardingPageModel => {
+/** Applies a live `Progress` snapshot to the onboarding model, updating optimistic action state and profile fields. */
+export const applyProgress = (model: Model.OnboardingPageModel, progress: Progress): Model.OnboardingPageModel => {
   const startingOver = dropsShownProfile(model.profileShown, progress);
 
+  const profileField = (
+    field: FieldModule.Field<string>,
+    value: (profile: Profile) => string,
+  ): FieldModule.Field<string> => {
+    if (startingOver) {
+      return FieldModule.NotValidated({ value: "" });
+    }
+
+    return progress.profile === undefined ? field : FieldModule.Valid({ value: value(progress.profile) });
+  };
+
   return UiStruct.evolve(model, {
-    workflow: Workflow.Loaded({ progress }),
+    workflow: Model.Workflow.Loaded({ progress }),
     action: (action) =>
-      startingOver && Action.guards.Unconfirmed(action) ? Action.Idle() : watchMoved(action, progress),
-    displayName: (field) => profileField(startingOver, field, progress, ({ displayName }) => displayName),
-    countryCode: (field) => profileField(startingOver, field, progress, ({ countryCode }) => countryCode),
+      startingOver && Model.Action.guards.Unconfirmed(action) ? Model.Action.Idle() : watchMoved(action, progress),
+    displayName: (field) => profileField(field, (profile) => profile.displayName),
+    countryCode: (field) => profileField(field, (profile) => profile.countryCode),
     profileShown: progress.profile !== undefined,
   });
 };
 
-const stopPage = (model: OnboardingPageModel, problem: Problem): ProblemResult =>
-  Problem.guards.SignedOut(problem)
-    ? { model, event: OnboardingPageEvents.LostSession() }
-    : { model: UiStruct.evolve(model, { workflow: Workflow.Failed({ problem }) }) };
+const stopPage = (model: Model.OnboardingPageModel, problem: Model.Problem): ProblemResult =>
+  Model.Problem.guards.SignedOut(problem)
+    ? { model, maybeEvent: Option.some(OnboardingPageEvents.LostSession()) }
+    : { model: UiStruct.evolve(model, { workflow: Model.Workflow.Failed({ problem }) }), maybeEvent: Option.none() };
 
-const refuse = (model: OnboardingPageModel, problem: Problem): ProblemResult =>
-  Problem.guards.SignedOut(problem)
-    ? { model, event: OnboardingPageEvents.LostSession() }
-    : { model: UiStruct.evolve(model, { action: Action.Refused({ problem }) }) };
+const refuse = (model: Model.OnboardingPageModel, problem: Model.Problem): ProblemResult =>
+  Model.Problem.guards.SignedOut(problem)
+    ? { model, maybeEvent: Option.some(OnboardingPageEvents.LostSession()) }
+    : { model: UiStruct.evolve(model, { action: Model.Action.Refused({ problem }) }), maybeEvent: Option.none() };
 
-const stoppedReminders = (progress: Progress): ReminderStop =>
+const stoppedReminders = (progress: Progress): Model.ReminderStop =>
   Match.value(progress.state).pipe(
-    Match.whenOr("not-started", "in-progress", "churned", () => ReminderStop.Stopped()),
-    Match.whenOr("finishing", "completed", () => ReminderStop.NotNeeded()),
+    Match.whenOr("not-started", "in-progress", "churned", () => Model.ReminderStop.Stopped()),
+    Match.whenOr("finishing", "completed", () => Model.ReminderStop.NotNeeded()),
     Match.exhaustive,
   );
 
-const screenFocus = (before: OnboardingPageModel, after: OnboardingPageModel) => {
+const screenFocus = (before: Model.OnboardingPageModel, after: Model.OnboardingPageModel) => {
   const shown = pageScreenOf(after);
 
-  return shown === "Loading" || shown === pageScreenOf(before) ? [] : [focusScreenHeading()];
+  return shown === "Loading" || shown === pageScreenOf(before) ? [] : [OnboardingCommand.focusScreenHeading()];
 };
 
-const focusing = ($: Update, before: OnboardingPageModel, { model, event }: ProblemResult) => {
-  const step = $.set(model).run(...screenFocus(before, model));
+const focusing = ($: Update, result: ProblemResult) => {
+  const step = $.set(result.model).run(...screenFocus($.model, result.model));
 
-  return event === undefined ? step : step.emit(event);
+  return Option.match(result.maybeEvent, {
+    onNone: () => step,
+    onSome: (event) => step.emit(event),
+  });
 };
 
-const resendOf = (action: Action, intent: Intent) =>
-  Action.guards.Unconfirmed(action) && Equal.equals(action.intent, intent)
+const resendOf = (action: Model.Action, intent: Model.Intent) =>
+  Model.Action.guards.Unconfirmed(action) && Equal.equals(action.intent, intent)
     ? Option.some(action.commandId)
     : Option.none();
 
-const takeStep = ($: Update, model: OnboardingPageModel, intent: Intent) => {
-  if (!canTake(model, stepOf(intent))) {
+const takeStep = ($: Update, intent: Model.Intent) => {
+  const { model } = $;
+
+  if (!Model.canTake(model, Model.stepOf(intent))) {
     return model;
   }
 
-  const predicting = UiStruct.evolve(model, { action: Action.Predicting({ intent }) });
+  const predicting = UiStruct.evolve(model, { action: Model.Action.Predicting({ intent }) });
 
   return $.set(predicting).run(
-    SendStep.make({ userId: model.userId, intent, resend: resendOf(model.action, intent) }),
+    OnboardingCommand.SendStep.make({ userId: model.userId, intent, resend: resendOf(model.action, intent) }),
     ...screenFocus(model, predicting),
   );
 };
 
-/** Asks to stop reminder emails, unless a stop is already on its way. */
-export const requestStop = (model: OnboardingPageModel) => ({
-  model: UiStruct.evolve(model, { reminderStop: ReminderStop.Stopping() }),
+/** Marks reminders as stopping and emits `StopReminders` unless a stop request is already in flight. */
+export const requestStop = (model: Model.OnboardingPageModel) => ({
+  model: UiStruct.evolve(model, { reminderStop: Model.ReminderStop.Stopping() }),
   commands: Array.filter(
-    [StopReminders.make({ userId: model.userId })],
-    () => !ReminderStop.guards.Stopping(model.reminderStop),
+    [OnboardingCommand.StopReminders.make({ userId: model.userId })],
+    () => !Model.ReminderStop.guards.Stopping(model.reminderStop),
   ),
 });
 
-const stopping = ($: Update, model: OnboardingPageModel) => {
+const stopping = ($: Update, model: Model.OnboardingPageModel) => {
   const { model: next, commands } = requestStop(model);
 
   return $.set(next).run(...commands);
@@ -174,77 +187,89 @@ const stopping = ($: Update, model: OnboardingPageModel) => {
 
 const isOnboarding = ApplicationRoute.guards.Onboarding;
 
+/** Applies an onboarding page message to produce the next model and any commands or parent events. */
 export const update = ($: Update, message: OnboardingPageMessage) =>
   OnboardingPageMessage.match(message, {
-    ReceivedProgress: ({ progress }) => focusing($, $.model, { model: applyProgress($.model, progress) }),
+    ReceivedProgress: (received) =>
+      focusing($, { model: applyProgress($.model, received.progress), maybeEvent: Option.none() }),
 
-    FailedWatchProgress: ({ problem }) => focusing($, $.model, stopPage($.model, problem)),
+    FailedWatchProgress: (failed) => focusing($, stopPage($.model, failed.problem)),
 
     ReceivedDeletion: () => $.emit(OnboardingPageEvents.DeletedAccount()),
 
-    FailedStartOnboarding: ({ problem }) =>
-      Workflow.guards.Loaded($.model.workflow) && !Problem.guards.SignedOut(problem)
+    FailedStartOnboarding: (failed) =>
+      Model.Workflow.guards.Loaded($.model.workflow) && !Model.Problem.guards.SignedOut(failed.problem)
         ? $.model
-        : focusing($, $.model, stopPage($.model, problem)),
+        : focusing($, stopPage($.model, failed.problem)),
 
     ClickedRetry: () =>
-      $.set(UiStruct.evolve($.model, { workflow: Workflow.Loading() })).run(startOnboarding($.model.userId)),
+      $.set(UiStruct.evolve($.model, { workflow: Model.Workflow.Loading() })).run(
+        OnboardingCommand.startOnboarding($.model.userId),
+      ),
 
-    ChangedDisplayName: ({ value }) => UiStruct.evolve($.model, { displayName: validateDisplayName(value) }),
+    ChangedDisplayName: (changed) =>
+      UiStruct.evolve($.model, { displayName: ProfileForm.validateDisplayName(changed.value) }),
 
-    ChangedCountryCode: ({ value }) => UiStruct.evolve($.model, { countryCode: validateCountryCode(value) }),
+    ChangedCountryCode: (changed) =>
+      UiStruct.evolve($.model, { countryCode: ProfileForm.validateCountryCode(changed.value) }),
 
     SubmittedProfileForm: () => {
       const { model } = $;
 
-      if (!canTake(model, "profile")) {
+      if (!Model.canTake(model, "profile")) {
         return model;
       }
 
-      return Option.match(profileOf(model), {
+      return Option.match(ProfileForm.profileOf(model), {
         onNone: () =>
           UiStruct.evolve(model, {
-            displayName: (field) => validateDisplayName(field.value),
-            countryCode: (field) => validateCountryCode(field.value),
+            displayName: (field) => ProfileForm.validateDisplayName(field.value),
+            countryCode: (field) => ProfileForm.validateCountryCode(field.value),
           }),
-        onSome: (profile) => takeStep($, model, Intent.SaveProfile({ profile })),
+        onSome: (profile) => takeStep($, Model.Intent.SaveProfile({ profile })),
       });
     },
 
-    ClickedAcceptTerms: () => takeStep($, $.model, Intent.AcceptTerms()),
+    ClickedAcceptTerms: () => takeStep($, Model.Intent.AcceptTerms()),
 
-    ClickedSubmit: () => takeStep($, $.model, Intent.Submit()),
+    ClickedSubmit: () => takeStep($, Model.Intent.Submit()),
 
     SucceededStep: () => UiStruct.evolve($.model, { action: replied }),
 
-    FailedStep: ({ intent, problem, commandId }) =>
+    FailedStep: (failed) =>
       focusing(
         $,
-        $.model,
-        Problem.guards.Unavailable(problem)
-          ? { model: UiStruct.evolve($.model, { action: lostReply($.model, intent, commandId) }) }
-          : refuse($.model, problem),
+        Model.Problem.guards.Unavailable(failed.problem)
+          ? {
+              model: UiStruct.evolve($.model, {
+                action: lostReply($.model, { intent: failed.intent, commandId: failed.commandId }),
+              }),
+              maybeEvent: Option.none(),
+            }
+          : refuse($.model, failed.problem),
       ),
 
-    SucceededStopReminders: ({ progress }) => UiStruct.evolve($.model, { reminderStop: stoppedReminders(progress) }),
+    SucceededStopReminders: (succeeded) =>
+      UiStruct.evolve($.model, { reminderStop: stoppedReminders(succeeded.progress) }),
 
-    FailedStopReminders: ({ problem }) =>
-      Problem.guards.SignedOut(problem)
+    FailedStopReminders: (failed) =>
+      Model.Problem.guards.SignedOut(failed.problem)
         ? $.emit(OnboardingPageEvents.LostSession())
-        : UiStruct.evolve($.model, { reminderStop: ReminderStop.Failed({ problem }) }),
+        : UiStruct.evolve($.model, { reminderStop: Model.ReminderStop.Failed({ problem: failed.problem }) }),
 
     ClickedRetryStopReminders: () => stopping($, $.model),
 
     // Entering the page drops shown progress to loading in this update, so no stale screen paints before the
     // restarted watch's first frame; a stopped page stays stopped.
-    ChangedRoute: ({ route }) => {
-      const entering = !isOnboarding($.model.route) && isOnboarding(route);
+    ChangedRoute: (changed) => {
+      const entering = !isOnboarding($.model.route) && isOnboarding(changed.route);
 
       const moved = UiStruct.evolve($.model, {
-        route,
-        workflow: (workflow) => (entering && Workflow.guards.Loaded(workflow) ? Workflow.Loading() : workflow),
+        route: changed.route,
+        workflow: (workflow) =>
+          entering && Model.Workflow.guards.Loaded(workflow) ? Model.Workflow.Loading() : workflow,
       });
 
-      return carriesStopReminders(route) ? stopping($, moved) : moved;
+      return carriesStopReminders(changed.route) ? stopping($, moved) : moved;
     },
   });

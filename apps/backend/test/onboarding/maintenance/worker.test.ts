@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
@@ -16,7 +17,7 @@ import { withLogLines } from "../../support/withLogLines.ts";
 
 type ServiceBinding = { readonly fetch: (request: Request) => Promise<Response> };
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+type ReceivedRequest = { readonly path: string; readonly body: string };
 
 const keyCanary = "INGRESSKEYCANARY-0123456789abcdef0123456789abcdef";
 
@@ -33,12 +34,9 @@ const resolution = () =>
 
 const send = (request: Request, env: Record<string, ServiceBinding>) =>
   ingressFetch.pipe(
-    Effect.map((response) => HttpServerResponse.toWeb(response)),
+    Effect.map(HttpServerResponse.toWeb),
     Effect.flatMap((answer) =>
-      Effect.map(
-        Effect.promise(() => answer.text()),
-        (body) => ({ status: answer.status, body }),
-      ),
+      Effect.promise(() => answer.text()).pipe(Effect.map((body) => ({ status: answer.status, body }))),
     ),
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
     Effect.provideService(Cloudflare.Workers.WorkerEnvironment, env),
@@ -99,8 +97,13 @@ it.effect("hands a Defect frame back byte for byte with its status, and logs non
 
 it.effect("forwards a JSON reapply to the same path, and refuses one that is not JSON", () =>
   Effect.gen(function* () {
-    const body = yield* encodeJson({ target: bodyCanary }).pipe(Effect.orDie);
-    const received: globalThis.Array<{ readonly path: string; readonly body: string }> = [];
+    const body = yield* Function.pipe(
+      { target: bodyCanary },
+      Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)),
+      Effect.orDie,
+    );
+
+    const received: globalThis.Array<ReceivedRequest> = [];
 
     const onboarding = {
       Onboarding: {
@@ -134,7 +137,7 @@ it.effect("forwards a JSON reapply to the same path, and refuses one that is not
 it.effect("forwards an NDJSON deletion to its own path, with or without the client's slash, and refuses JSON", () =>
   Effect.gen(function* () {
     const deletionLine = `{"_tag":"Request","id":"1","tag":"DeleteClientAccount","payload":{"input":{"userId":"${bodyCanary}"}},"headers":[]}\n`;
-    const received: globalThis.Array<{ readonly path: string; readonly body: string }> = [];
+    const received: globalThis.Array<ReceivedRequest> = [];
 
     const onboarding = {
       Onboarding: {
@@ -179,7 +182,7 @@ it.effect("forwards an NDJSON deletion to its own path, with or without the clie
 it.effect("forwards a JSON deletion preview to its own path, and refuses NDJSON and a slash", () =>
   Effect.gen(function* () {
     const body = `{"target":{"_tag":"Email","email":"${bodyCanary}"}}`;
-    const received: globalThis.Array<{ readonly path: string; readonly body: string }> = [];
+    const received: globalThis.Array<ReceivedRequest> = [];
 
     const onboarding = {
       Onboarding: {

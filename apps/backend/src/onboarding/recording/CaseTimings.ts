@@ -10,10 +10,15 @@ import { type AccountCaseTimings, accountCaseTimings } from "@pourover/onboardin
 
 import { CaseTimings } from "../CaseTimings.ts";
 
+/** Environment binding name that supplies JSON-encoded account case timings to the recording Worker. */
 export const ACCOUNT_CASE_TIMINGS = "ACCOUNT_CASE_TIMINGS";
 
 const Seconds = Schema.Int.check(Schema.isGreaterThan(0));
 
+/** Decoded account case review, final-notice, and expiry offsets in seconds. */
+export type CaseTimingsSeconds = typeof CaseTimingsSeconds.Type;
+
+/** Schema for the JSON string encoding strictly ordered account case timings in seconds. */
 export const CaseTimingsSeconds = Schema.fromJsonString(
   Schema.Struct({ review: Seconds, finalNotice: Seconds, expiry: Seconds }).check(
     Schema.makeFilter(
@@ -24,16 +29,15 @@ export const CaseTimingsSeconds = Schema.fromJsonString(
   ),
 );
 
-export type CaseTimingsSeconds = typeof CaseTimingsSeconds.Type;
-
 const encodeCaseTimings = Schema.encodeEffect(CaseTimingsSeconds);
 
+/** Encodes account case timings as a plain-text Worker binding carrying JSON text directly. */
 // Bound as reminderOffsetsBinding binds REMINDER_OFFSETS (./ReminderOffsets.ts): the JSON text itself.
-export const caseTimingsBinding = Effect.fn("caseTimingsBinding")(function* (seconds: CaseTimingsSeconds) {
-  const json = yield* encodeCaseTimings(seconds);
-
-  return { type: "plain_text", name: ACCOUNT_CASE_TIMINGS, text: json } as const;
-});
+export const caseTimingsBinding = (seconds: CaseTimingsSeconds) =>
+  encodeCaseTimings(seconds).pipe(
+    Effect.map((text) => ({ type: "plain_text", name: ACCOUNT_CASE_TIMINGS, text }) as const),
+    Effect.withSpan("caseTimingsBinding"),
+  );
 
 const toTimings = (seconds: CaseTimingsSeconds): AccountCaseTimings => ({
   review: Duration.seconds(seconds.review),
@@ -41,6 +45,7 @@ const toTimings = (seconds: CaseTimingsSeconds): AccountCaseTimings => ({
   expiry: Duration.seconds(seconds.expiry),
 });
 
+/** Layer that reads `CaseTimings` from `ACCOUNT_CASE_TIMINGS` at runtime and falls back to defaults during planning or when unset. */
 export const CaseTimingsFromConfig = Layer.effect(
   CaseTimings,
   Effect.gen(function* () {
@@ -50,8 +55,8 @@ export const CaseTimingsFromConfig = Layer.effect(
       return accountCaseTimings;
     }
 
-    const seconds = yield* Config.option(Config.schema(CaseTimingsSeconds, ACCOUNT_CASE_TIMINGS));
-
-    return Option.match(seconds, { onNone: () => accountCaseTimings, onSome: toTimings });
+    return yield* Config.option(Config.schema(CaseTimingsSeconds, ACCOUNT_CASE_TIMINGS)).pipe(
+      Effect.map(Option.match({ onNone: () => accountCaseTimings, onSome: toTimings })),
+    );
   }),
 );

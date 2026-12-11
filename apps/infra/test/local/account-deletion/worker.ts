@@ -1,9 +1,11 @@
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as String from "effect/String";
 
@@ -29,7 +31,7 @@ import {
   readClientMaintenanceCapability,
 } from "@pourover/backend/onboarding/maintenance/MaintenanceAdmission";
 import { ReminderOffsetsFromConfig } from "@pourover/backend/onboarding/recording/ReminderOffsets";
-import { observationsOf, observedPlatform, requestRestore } from "@pourover/backend/test/support/EmulatedRestore";
+import * as EmulatedRestore from "@pourover/backend/test/support/EmulatedRestore";
 import { accountCaseTimings } from "@pourover/onboarding/Client/AccountCase";
 import { CaseErasureResult, CaseStore } from "@pourover/onboarding/Client/CaseStore.external";
 import { ReminderMail } from "@pourover/onboarding/Client/ReminderMail.external";
@@ -50,7 +52,7 @@ const StrandingCaseStore = CaseStore.toLayer(
     return {
       ...caseStore,
       eraseDeletion: (deletion) =>
-        String.startsWith(STRANDED_PREFIX)(deletion.userId)
+        Function.pipe(deletion.userId, String.startsWith(STRANDED_PREFIX))
           ? Effect.sync(() => {
               skipped[deletion.userId] = deletion.through;
 
@@ -62,18 +64,19 @@ const StrandingCaseStore = CaseStore.toLayer(
 ).pipe(Layer.provide(HostedCaseStore));
 
 /**
- * Every object whose name could hold `userId`, by route, with the class binding it lives in. Since beta.88 the model's
- * objects share one class, `Onboarding.Domain`, each named `<route>/<key>` (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`);
- * a policy is keyed by the source stream, and a directory node is the leaf an object lists itself at before any split
- * (`Backfill.leafOf`), named here by the source whose subtree it is in. The erasure ledger keeps its own class.
+ * Lists every Durable Object binding, route, and instance name that could store data for `userId`.
+ *
+ * Since beta.88 the model's objects share one class, `Onboarding.Domain`, each named `<route>/<key>`
+ * (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`); a policy is keyed by the source stream, a directory node is
+ * `Backfill.leafOf(ref)`, and the erasure ledger keeps its own class.
  */
 const objectsOf = (userId: string) => {
   const stream = `ClientOnboarding/${userId}`;
-  const policies = Array.map(Onboarding.definitions.policies, ({ policyName }) => `${policyName}Policy`);
+  const policies = Array.map(Onboarding.definitions.policies, (policy) => `${policy.policyName}Policy`);
 
   const listed = [
     { source: "ClientOnboarding", id: userId },
-    ...Array.map(Onboarding.views, ({ viewName }) => ({ source: viewName, id: userId })),
+    ...Array.map(Onboarding.views, (view) => ({ source: view.viewName, id: userId })),
     ...Array.map(policies, (source) => ({ source, id: stream })),
   ];
 
@@ -83,10 +86,10 @@ const objectsOf = (userId: string) => {
       route: "Onboarding.ClientOnboardingAggregate",
       name: `Onboarding.ClientOnboardingAggregate/${userId}`,
     },
-    ...Array.map(Onboarding.views, ({ viewName }) => ({
+    ...Array.map(Onboarding.views, (view) => ({
       binding: "Onboarding.Domain",
-      route: `Onboarding.${viewName}View`,
-      name: `Onboarding.${viewName}View/${userId}`,
+      route: `Onboarding.${view.viewName}View`,
+      name: `Onboarding.${view.viewName}View/${userId}`,
     })),
     ...Array.map(policies, (policy) => ({
       binding: "Onboarding.Domain",
@@ -106,35 +109,32 @@ const SilentReminderMail = ReminderMail.toLayer(Effect.succeed({ send: () => Eff
 
 const accountStatus = accountStatusLive("retry");
 
-const DeletionOnboardingLive = Layer.unwrap(
-  Effect.gen(function* () {
-    const capability = yield* readClientMaintenanceCapability;
+const DeletionOnboardingLive = Effect.gen(function* () {
+  const capability = yield* readClientMaintenanceCapability;
 
-    const adapters = Layer.mergeAll(
-      ActorLookup.layer,
-      accountStatus,
-      SilentReminderMail,
-      ReminderOffsetsFromConfig,
-      StrandingCaseStore,
-      AccountCaseAlertLive,
-    );
+  const adapters = Layer.mergeAll(
+    ActorLookup.layer,
+    accountStatus,
+    SilentReminderMail,
+    ReminderOffsetsFromConfig,
+    StrandingCaseStore,
+    AccountCaseAlertLive,
+  );
 
-    return Layer.mergeAll(
-      HostedCaseReapply.pipe(
-        Layer.provideMerge(composeOnboarding("retry", accountCaseTimings)),
-        Layer.provide(adapters),
-      ),
-      MaintenanceAdmission.layer(capability, "retry"),
-      AuthUserDirectory.layer,
-      CaseErasureLedger.layer,
-    );
-  }),
-).pipe(
+  return Layer.mergeAll(
+    HostedCaseReapply.pipe(Layer.provideMerge(composeOnboarding("retry", accountCaseTimings)), Layer.provide(adapters)),
+    MaintenanceAdmission.layer(capability, "retry"),
+    AuthUserDirectory.layer,
+    CaseErasureLedger.layer,
+  );
+}).pipe(
+  Layer.unwrap,
   Layer.provideMerge(CaseTimings.layer),
-  Layer.provide(observedPlatform({ DeleteAccount: "before-delete", ExpireWorkflow: "before-expiry" })),
+  Layer.provide(EmulatedRestore.observedPlatform({ DeleteAccount: "before-delete", ExpireWorkflow: "before-expiry" })),
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
+/** Onboarding Worker fixture hosting the real model with emulated restore and stranding controls for deletion tests. */
 export default OnboardingWorker.make(
   { main: import.meta.url },
   Effect.gen(function* () {
@@ -154,51 +154,49 @@ export default OnboardingWorker.make(
         const { pathname, searchParams } = new URL(request.url, "http://localhost");
         const [, action, userId = ""] = String.split(pathname, "/");
 
-        switch (action) {
-          case "observed":
-            return yield* HttpServerResponse.json(observationsOf(userId));
-
-          case "objects": {
+        return yield* Match.value(action).pipe(
+          Match.when("observed", () => HttpServerResponse.json(EmulatedRestore.observationsOf(userId))),
+          Match.when("objects", () =>
             // Local workerd names each object's SQLite file after its id (`.alchemy/local/<worker>-<class>/<id>.sqlite`).
-            const named = yield* Effect.forEach(
+            Effect.forEach(
               objectsOf(userId),
-              ({ binding, route, name }) => {
-                const namespace: unknown = environment?.[binding];
+              (entry) => {
+                const namespace: unknown = environment?.[entry.binding];
 
                 return Predicate.hasProperty(namespace, "idFromName") && Predicate.isFunction(namespace.idFromName)
-                  ? Effect.succeed({ route, file: `${globalThis.String(namespace.idFromName(name))}.sqlite` })
-                  : Effect.die(new Error(`fixture: the ${binding} class is not bound`));
+                  ? Effect.succeed({
+                      route: entry.route,
+                      file: `${globalThis.String(namespace.idFromName(entry.name))}.sqlite`,
+                    })
+                  : Effect.die(new Error(`Fixture missing Durable Object binding: ${entry.binding}`));
               },
               { concurrency: 1 },
-            );
+            ).pipe(Effect.flatMap(HttpServerResponse.json)),
+          ),
+          Match.when("skipped", () => HttpServerResponse.json(skipped[userId] ?? 0)),
+          Match.when("restore", () =>
+            Effect.sync(() => {
+              EmulatedRestore.requestRestore(userId, searchParams.get("point") ?? "", "drop");
 
-            return yield* HttpServerResponse.json(named);
-          }
-
-          case "skipped":
-            return yield* HttpServerResponse.json(skipped[userId] ?? 0);
-
-          case "restore":
-            requestRestore(userId, searchParams.get("point") ?? "", "drop");
-
-            return HttpServerResponse.empty({ status: 204 });
-
-          case "ledger": {
-            const entries = yield* ledgers.entries({ userId: UserId.make(userId) }).pipe(Effect.orDie);
-
-            return yield* HttpServerResponse.json(
-              Array.map(entries, (entry) => ({
-                kind: entry._tag,
-                through: entry.through,
-                recordedAt: DateTime.formatIso(entry.recordedAt),
-                generation: Predicate.isTagged(entry, "Churn") ? entry.generation : null,
-              })),
-            );
-          }
-
-          default:
-            return yield* api.fetch;
-        }
+              return HttpServerResponse.empty({ status: 204 });
+            }),
+          ),
+          Match.when("ledger", () =>
+            ledgers.entries({ userId: UserId.make(userId) }).pipe(
+              Effect.orDie,
+              Effect.map(
+                Array.map((entry) => ({
+                  kind: entry._tag,
+                  through: entry.through,
+                  recordedAt: DateTime.formatIso(entry.recordedAt),
+                  generation: Predicate.isTagged(entry, "Churn") ? entry.generation : null,
+                })),
+              ),
+              Effect.flatMap(HttpServerResponse.json),
+            ),
+          ),
+          Match.orElse(() => api.fetch),
+        );
       }),
     };
   }).pipe(

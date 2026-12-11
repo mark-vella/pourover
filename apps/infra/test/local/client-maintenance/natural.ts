@@ -7,10 +7,15 @@ import { Platform } from "@alchemy.run/domain/Platform";
 
 import { compatibility } from "@pourover/backend/compatibility";
 
-import { probe } from "./telemetry.ts";
+import * as Telemetry from "./telemetry.ts";
 
+/** Local probe Worker running with Cloudflare's natural tracer and unwrapped console logging. */
 export default class NaturalTelemetryProbe extends Cloudflare.Worker<NaturalTelemetryProbe>()(
   "OnboardingTelemetryNatural",
   { main: import.meta.url, compatibility },
-  probe(cloudflareTracerLayer, Function.identity, Layer.effect(Platform, Platform)),
+  Telemetry.probe({
+    tracer: cloudflareTracerLayer,
+    wrapConsole: Function.identity,
+    decoratePlatform: Layer.effect(Platform, Platform),
+  }),
 ) {}

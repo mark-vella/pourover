@@ -5,16 +5,20 @@ import * as Domain from "@alchemy.run/domain";
 import { UserId } from "../UserId.ts";
 import { Generation } from "./Generation.ts";
 
-export const ReminderStage = Schema.Literals(["12h", "1w", "1m"]);
-
+/** Scheduled reminder stage for an incomplete onboarding workflow. */
 export type ReminderStage = typeof ReminderStage.Type;
 
+/** Schema for the scheduled reminder stages of an incomplete onboarding workflow. */
+export const ReminderStage = Schema.Literals(["12h", "1w", "1m"]);
+
+/** Event recording that a scheduled onboarding reminder is due for the workflow's active generation. */
 export class ReminderDue extends Domain.Event(
   "ReminderDue",
   { stage: ReminderStage, generation: Generation },
   { description: "The reminder of `stage` is due for the workflow of `generation`." },
 ) {}
 
+/** Command that emits ReminderDue while the targeted generation is still incomplete, unchurned, and has active reminders. */
 export class RemindClient extends Domain.Command(
   "RemindClient",
   {

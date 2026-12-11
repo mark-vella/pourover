@@ -11,8 +11,8 @@ import { ClientMaintenanceDeletionApi } from "../src/ClientMaintenanceDeletionAp
 // Domain adds a command's middleware to its RPC in reverse (@alchemy.run/domain/src/Middleware.ts:37-46), and the RPC
 // server wraps each around the ones added before it, so the last one added runs first (effect
 // src/rpc/RpcServer.ts:622-629).
-const firstMiddleware = (rpc: Rpc.Any): Option.Option<unknown> =>
-  Rpc.isRpc(rpc) ? Array.last(Array.fromIterable<unknown>(rpc.middlewares)) : Option.none();
+const firstMiddleware = (rpc: Rpc.Any) =>
+  Rpc.isRpc(rpc) ? Array.last(Array.fromIterable(rpc.middlewares)) : Option.none();
 
 it("the owner reaches only the account resolution, never a scheduled case timer", () => {
   expect(Array.map(Array.fromIterable(ClientMaintenanceApi.group.requests.values()), (rpc) => rpc._tag)).toStrictEqual([

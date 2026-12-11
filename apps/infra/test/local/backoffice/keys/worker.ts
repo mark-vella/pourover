@@ -1,10 +1,12 @@
 import * as Effect from "effect/Effect";
-import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 
 import { AccessKeyFixture } from "./binding.ts";
+
+type Mode = typeof Mode.Type;
 
 const Mode = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("keys"), body: Schema.String }),
@@ -14,8 +16,6 @@ const Mode = Schema.Union([
   Schema.Struct({ mode: Schema.Literal("stall-body") }),
   Schema.Struct({ mode: Schema.Literal("slow-keys"), body: Schema.String, millis: Schema.Finite }),
 ]);
-
-type Mode = typeof Mode.Type;
 
 const decodeMode = Schema.decodeUnknownEffect(Schema.fromJsonString(Mode));
 
@@ -46,25 +46,27 @@ const stallHeaders = (signal: AbortSignal) =>
 
 const answer = (request: Request): Effect.Effect<Response> => {
   fixture.fetches += 1;
-  const { mode } = fixture;
 
-  switch (mode.mode) {
-    case "keys":
-      return Effect.succeed(new Response(mode.body, { status: 200, headers: [["content-type", "application/json"]] }));
-    case "slow-keys":
-      return Effect.sleep(mode.millis).pipe(Effect.map(() => new Response(mode.body, { status: 200 })));
-    case "status":
-      return Effect.succeed(new Response("unavailable", { status: mode.status }));
-    case "redirect":
-      return Effect.succeed(
+  return Match.value(fixture.mode).pipe(
+    Match.when({ mode: "keys" }, (current) =>
+      Effect.succeed(new Response(current.body, { status: 200, headers: [["content-type", "application/json"]] })),
+    ),
+    Match.when({ mode: "slow-keys" }, (current) =>
+      Effect.sleep(current.millis).pipe(Effect.map(() => new Response(current.body, { status: 200 }))),
+    ),
+    Match.when({ mode: "status" }, (current) =>
+      Effect.succeed(new Response("unavailable", { status: current.status })),
+    ),
+    Match.when({ mode: "redirect" }, () =>
+      Effect.succeed(
         // A body the verifier must release: since beta.88 a bodiless answer reaches it with `body === null`, which
         // leaves nothing to cancel (measured).
         new Response("moved", { status: 302, headers: [["location", "https://attacker.example/certs"]] }),
-      );
-    case "stall-headers":
-      return stallHeaders(request.signal);
-    case "stall-body":
-      return Effect.succeed(
+      ),
+    ),
+    Match.when({ mode: "stall-headers" }, () => stallHeaders(request.signal)),
+    Match.when({ mode: "stall-body" }, () =>
+      Effect.succeed(
         new Response(
           new ReadableStream({
             start: (controller) => controller.enqueue(new TextEncoder().encode('{"keys":[')),
@@ -80,12 +82,13 @@ const answer = (request: Request): Effect.Effect<Response> => {
           }),
           { status: 200 },
         ),
-      );
-    default:
-      return Function.absurd(mode);
-  }
+      ),
+    ),
+    Match.exhaustive,
+  );
 };
 
+/** Configurable Access JWKS fixture Worker used by local backoffice tests to exercise key-fetch failure modes. */
 export default AccessKeyFixture.make(
   { main: import.meta.url },
   Effect.succeed({
@@ -108,9 +111,9 @@ export default AccessKeyFixture.make(
         return yield* HttpServerResponse.json({ fetches, aborted, cancelled });
       }
 
-      const response = yield* answer(request);
-
-      return HttpServerResponse.raw(response, { status: response.status });
+      return yield* answer(request).pipe(
+        Effect.map((response) => HttpServerResponse.raw(response, { status: response.status })),
+      );
     }),
   }),
 );

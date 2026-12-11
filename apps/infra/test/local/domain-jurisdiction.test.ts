@@ -19,26 +19,26 @@ import * as Test from "@alchemy.run/test/Vitest";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { expect } from "@effect/vitest";
 
-import { cloudflareDomainProviders } from "../../src/providers.ts";
-import { destroyUnlessKept } from "../Scenario.ts";
-import JurisdictionDefaultWorker from "./domain-jurisdiction/default/worker.ts";
-import JurisdictionEuWorker from "./domain-jurisdiction/eu/worker.ts";
-import JurisdictionFaultyWorker from "./domain-jurisdiction/faulty/worker.ts";
-import { CounterId, CountersApi, declaredClasses } from "./domain-jurisdiction/model.ts";
+import * as Providers from "../../src/providers.ts";
+import * as Scenario from "../Scenario.ts";
+import * as JurisdictionDefault from "./domain-jurisdiction/default/worker.ts";
+import * as JurisdictionEu from "./domain-jurisdiction/eu/worker.ts";
+import * as JurisdictionFaulty from "./domain-jurisdiction/faulty/worker.ts";
+import * as Model from "./domain-jurisdiction/model.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: cloudflareDomainProviders,
+  providers: Providers.cloudflareDomainProviders,
   state: Alchemy.localState(),
   dev: true,
 });
 
 const Stack = Alchemy.Stack(
   "PouroverDomainJurisdiction",
-  { providers: cloudflareDomainProviders, state: Alchemy.localState() },
+  { providers: Providers.cloudflareDomainProviders, state: Alchemy.localState() },
   Effect.gen(function* () {
-    const unrestricted = yield* JurisdictionDefaultWorker;
-    const eu = yield* JurisdictionEuWorker;
-    const faulty = yield* JurisdictionFaultyWorker;
+    const unrestricted = yield* JurisdictionDefault.default;
+    const eu = yield* JurisdictionEu.default;
+    const faulty = yield* JurisdictionFaulty.default;
 
     return {
       unrestricted: unrestricted.url.as<string>(),
@@ -50,11 +50,17 @@ const Stack = Alchemy.Stack(
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 
-afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
+afterAll(Scenario.destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
-const Calls = Schema.Array(
-  Schema.Struct({ namespace: Schema.String, op: Schema.Literals(["jurisdiction", "getByName"]), arg: Schema.String }),
-);
+type RecordedCall = typeof RecordedCall.Type;
+
+const RecordedCall = Schema.Struct({
+  namespace: Schema.String,
+  op: Schema.Literals(["jurisdiction", "getByName"]),
+  arg: Schema.String,
+});
+
+const Calls = Schema.Array(RecordedCall);
 
 const untilServed = { while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 };
 
@@ -74,18 +80,21 @@ const getJson = <S extends Schema.Top>(url: string, schema: S) =>
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const eventually = <S extends Schema.Top>(url: string, schema: S, expected: S["Type"]) =>
-  encodeJson(expected).pipe(
-    Effect.flatMap((expectedText) =>
-      getJson(url, schema).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("250 millis"),
-          until: (body) => encodeJson(body).pipe(Effect.map((text) => text === expectedText)),
-        }),
-        Effect.timeout("30 seconds"),
-      ),
-    ),
+const eventually = Effect.fnUntraced(function* <S extends Schema.Top>(input: {
+  readonly url: string;
+  readonly schema: S;
+  readonly expected: S["Type"];
+}) {
+  const expectedText = yield* encodeJson(input.expected);
+
+  return yield* getJson(input.url, input.schema).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("250 millis"),
+      until: (body) => encodeJson(body).pipe(Effect.map((text) => text === expectedText)),
+    }),
+    Effect.timeout("30 seconds"),
   );
+});
 
 const callsAt = (url: string) => getJson(`${url}/calls`, Calls);
 
@@ -98,19 +107,21 @@ const clients = Effect.fnUntraced(function* (url: string) {
     Domain.protocolWebSocket(`${url}/api`).pipe(Layer.provide(NodeWS.layerWebSocketConstructor)),
   );
 
-  const commands = yield* Effect.provideContext(CountersApi.client, http);
-  const reads = yield* Effect.provideContext(CountersApi.client, socket);
+  const commands = yield* Effect.provideContext(Model.CountersApi.client, http);
+  const reads = yield* Effect.provideContext(Model.CountersApi.client, socket);
 
   return { commands, reads };
 });
 
 const roundTrip = Effect.fnUntraced(function* (url: string) {
-  const counter = CounterId.make("c-1");
+  const counter = Model.CounterId.make("c-1");
   const { commands, reads } = yield* clients(url);
   const watched = yield* Ref.make<ReadonlyArray<number | null>>([]);
 
   yield* reads.CounterTotal.watch(counter).pipe(
-    Stream.runForEach(({ state }) => Ref.update(watched, Array.append(state === null ? null : state.total))),
+    Stream.runForEach((snapshot) =>
+      Ref.update(watched, Array.append(snapshot.state === null ? null : snapshot.state.total)),
+    ),
     Effect.retry(untilServed),
     Effect.forkScoped,
   );
@@ -133,11 +144,11 @@ const roundTrip = Effect.fnUntraced(function* (url: string) {
   const second = yield* commands.Increment({ counterId: counter, by: 3 }, { commandId: "increment-2" });
   const seen = yield* watchedUntil(3);
 
-  const total = yield* eventually(`${url}/total/c-1`, Total, { total: 5 });
-  const card = yield* eventually(`${url}/card/c-1`, Card, [2, 3]);
-  const echo = yield* eventually(`${url}/echo/c-1`, Total, { total: 2 });
-  const timer = yield* eventually(`${url}/timer/c-1`, Rings, { rings: 2 });
-  const untouched = yield* commands.CounterTotal.get(CounterId.make("c-2"));
+  const total = yield* eventually({ url: `${url}/total/c-1`, schema: Total, expected: { total: 5 } });
+  const card = yield* eventually({ url: `${url}/card/c-1`, schema: Card, expected: [2, 3] });
+  const echo = yield* eventually({ url: `${url}/echo/c-1`, schema: Total, expected: { total: 2 } });
+  const timer = yield* eventually({ url: `${url}/timer/c-1`, schema: Rings, expected: { rings: 2 } });
+  const untouched = yield* commands.CounterTotal.get(Model.CounterId.make("c-2"));
 
   return {
     replies: [first.reply, resent.reply, second.reply],
@@ -162,22 +173,20 @@ const expectedRoundTrip = {
   untouched: null,
 };
 
-const restrictions = (calls: typeof Calls.Type) =>
+const restrictions = (calls: ReadonlyArray<RecordedCall>) =>
   Function.pipe(
     calls,
-    Array.filter(({ op }) => op === "jurisdiction"),
-    Array.map(({ namespace, arg }) => `${namespace}:${arg}`),
+    Array.filter((call) => call.op === "jurisdiction"),
+    Array.map((call) => `${call.namespace}:${call.arg}`),
   );
 
-const addressedNamespaces = (calls: typeof Calls.Type) =>
-  sorted(
-    Array.dedupe(
-      Function.pipe(
-        calls,
-        Array.filter(({ op }) => op === "getByName"),
-        Array.map(({ namespace }) => namespace),
-      ),
-    ),
+const addressedNamespaces = (calls: ReadonlyArray<RecordedCall>) =>
+  Function.pipe(
+    calls,
+    Array.filter((call) => call.op === "getByName"),
+    Array.map((call) => call.namespace),
+    Array.dedupe,
+    sorted,
   );
 
 test(
@@ -234,12 +243,14 @@ test(
     expect({
       ...result,
       restrictions: sorted(restrictions(calls)),
-      addressed: Array.filter(addressedNamespaces(calls), (namespace) => String.includes("@")(namespace)),
+      addressed: Array.filter(addressedNamespaces(calls), (namespace) =>
+        Function.pipe(namespace, String.includes("@")),
+      ),
     }).toStrictEqual({
       ...expectedRoundTrip,
       // Each declared route of the model's one class, `Counters.Domain`, places it once, and so does the deploy's
       // migration, which reaches every object through it (`layout` in @alchemy.run/domain src/Cloudflare/index.ts).
-      restrictions: Array.replicate("Counters.Domain:eu", declaredClasses.length + 1),
+      restrictions: Array.replicate("Counters.Domain:eu", Model.declaredClasses.length + 1),
       addressed: [],
     });
   }),

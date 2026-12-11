@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
@@ -12,7 +13,7 @@ import * as String from "effect/String";
 
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import { type Delivery, Platform, type PolicyKit } from "@alchemy.run/domain/Platform";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { AccountNotWritable, AccountStatus } from "@pourover/onboarding/AccountStatus.external";
 import type { AccountCaseTimings } from "@pourover/onboarding/Client/AccountCase";
@@ -30,7 +31,7 @@ import { UserId } from "@pourover/onboarding/UserId";
 import { CaseStoreLive } from "../../src/onboarding/CaseStore.ts";
 import { composeOnboarding } from "../../src/onboarding/composeOnboarding.ts";
 import { CookieActorLookup } from "../support/CookieActorLookup.ts";
-import { HostClock, HostProcess, layerHost, layerPlatform } from "../support/InProcessCloudflare.ts";
+import * as InProcessCloudflare from "../support/InProcessCloudflare.ts";
 
 const holdTimings: AccountCaseTimings = {
   review: Duration.seconds(4),
@@ -60,7 +61,9 @@ const makeRecords = (): Records => ({ runs: {}, erases: {} });
 const writerTags = new Set(["AccountDeletionRequested", "WorkflowExpired"]);
 
 const userOf = (source: string) =>
-  String.slice(Option.match(String.indexOf("/")(source), { onNone: () => 0, onSome: (at) => at + 1 }))(source);
+  Function.pipe(source, String.indexOf("/"), Option.match({ onNone: () => 0, onSome: (at) => at + 1 }), (start) =>
+    Function.pipe(source, String.slice(start)),
+  );
 
 const recordRun = (records: Records, delivery: Delivery, outcome: string) =>
   Effect.sync(
@@ -128,7 +131,7 @@ const countingErasure = (records: Records) =>
 const unwritableAccountStatus = AccountStatus.toLayer(
   Effect.succeed({
     deleteAuthUser: () => Effect.die("this world deletes no account"),
-    markOnboarded: () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" })),
+    markOnboarded: () => AccountNotWritable.make({ reason: "missing-user" }),
   }),
 );
 
@@ -136,21 +139,23 @@ const unwritableAccountStatus = AccountStatus.toLayer(
  * One release's process on `host`: the onboarding model under `record` with 4, 8 and 12-second case timings, its
  * CaseErasure holding the writer tags unless `writer` is set.
  */
-const release = (host: Context.Context<Layer.Success<typeof layerHost>>, records: Records, writer: boolean) =>
+const release = (
+  host: Context.Context<Layer.Success<typeof InProcessCloudflare.layerHost>>,
+  records: Records,
+  writer: boolean,
+) =>
   Layer.build(
     composeOnboarding("record", holdTimings).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          CookieActorLookup,
-          unwritableAccountStatus,
-          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-          ReminderOffsets.layer,
-          CaseStoreLive.pipe(Layer.provide(countingErasure(records))),
-          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-        ),
-      ),
+      Layer.provide([
+        CookieActorLookup,
+        unwritableAccountStatus,
+        ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+        ReminderOffsets.layer,
+        CaseStoreLive.pipe(Layer.provide(countingErasure(records))),
+        AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+      ]),
       Layer.provide(observedPlatform(records, writer)),
-      Layer.provide(layerPlatform),
+      Layer.provide(InProcessCloudflare.layerPlatform),
       Layer.provideMerge(Layer.succeedContext(host)),
     ),
   );
@@ -162,7 +167,7 @@ const profile = { displayName: "Sam", countryCode: "MT" } as const;
 /** Sends each step as its client, letting the deliveries each commit hands to `waitUntil` settle before the next. */
 const saved = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
-  const clock = yield* HostClock;
+  const clock = yield* InProcessCloudflare.HostClock;
 
   yield* api.SaveProfile({ userId: UserId.make(userId), profile }, as(userId));
   yield* clock.settle;
@@ -170,7 +175,7 @@ const saved = Effect.fnUntraced(function* (userId: string) {
 
 const openCase = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
-  const clock = yield* HostClock;
+  const clock = yield* InProcessCloudflare.HostClock;
   const target = UserId.make(userId);
 
   yield* saved(userId);
@@ -183,7 +188,7 @@ const openCase = Effect.fnUntraced(function* (userId: string) {
 /** The client's own deletion, as the deletion writer's Api serves it, from a session that started now. */
 const deleted = Effect.fnUntraced(function* (userId: string) {
   const onboardings = yield* ClientOnboarding;
-  const clock = yield* HostClock;
+  const clock = yield* InProcessCloudflare.HostClock;
   const sessionStartedAt = yield* DateTime.now;
 
   yield* onboardings
@@ -195,7 +200,7 @@ const deleted = Effect.fnUntraced(function* (userId: string) {
 /** The churn expiry writer's job, fired for the workflow's first generation. */
 const expiredWorkflow = Effect.fnUntraced(function* (userId: string) {
   const onboardings = yield* ClientOnboarding;
-  const clock = yield* HostClock;
+  const clock = yield* InProcessCloudflare.HostClock;
 
   yield* onboardings.send(ExpireWorkflow.make({ userId: UserId.make(userId), generation: Generation.make(1) }));
   yield* clock.settle;
@@ -212,83 +217,80 @@ const runsOf = (records: Records, userId: string) => records.runs[userId] ?? [];
 
 const readerRunCount = (records: Records) => Array.flatten(Record.values(records.runs)).length;
 
-const outcomesOf = (runs: ReadonlyArray<Run>) =>
-  Array.map(runs, ({ tag, seq, outcome }) => `${tag} ${seq}: ${outcome}`);
+const outcomesOf = (runs: ReadonlyArray<Run>) => Array.map(runs, (run) => `${run.tag} ${run.seq}: ${run.outcome}`);
 
-describe("readers hold", () => {
-  it.effect(
-    "keeps a held deletion and workflow expiry for the next release, and holds that client's later case behind them",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* Layer.build(layerHost);
-        const clock = Context.get(host, HostClock);
-        const readerRecords = makeRecords();
-        const writerRecords = makeRecords();
-        const readers = yield* release(host, readerRecords, false);
-        const startedAt = yield* Clock.currentTimeMillis.pipe(Effect.provideContext(host));
+it.effect(
+  "keeps a held deletion and workflow expiry for the next release, and holds that client's later case behind them",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* Layer.build(InProcessCloudflare.layerHost);
+      const clock = Context.get(host, InProcessCloudflare.HostClock);
+      const readerRecords = makeRecords();
+      const writerRecords = makeRecords();
+      const readers = yield* release(host, readerRecords, false);
+      const startedAt = yield* Clock.currentTimeMillis.pipe(Effect.provideContext(host));
 
-        const { restarted, readerStates } = yield* Effect.gen(function* () {
-          yield* saved("u-delete");
-          yield* deleted("u-delete");
+      const { restarted, readerStates } = yield* Effect.gen(function* () {
+        yield* saved("u-delete");
+        yield* deleted("u-delete");
 
-          yield* saved("u-expire");
-          yield* expiredWorkflow("u-expire");
-          const afterExpiry = yield* tagOf("u-expire");
-          yield* openCase("u-expire");
+        yield* saved("u-expire");
+        yield* expiredWorkflow("u-expire");
+        const afterExpiry = yield* tagOf("u-expire");
+        yield* openCase("u-expire");
 
-          yield* openCase("u-control");
+        yield* openCase("u-control");
 
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(startedAt), pastFirstRetry) });
+        yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(startedAt), pastFirstRetry) });
 
-          const states = yield* Effect.all([tagOf("u-delete"), tagOf("u-expire"), tagOf("u-control")], {
-            concurrency: 1,
-          });
-
-          return { restarted: afterExpiry, readerStates: states };
-        }).pipe(Effect.provideContext(readers));
-
-        const heldDeletion = [...runsOf(readerRecords, "u-delete")];
-        const heldExpiry = [...runsOf(readerRecords, "u-expire")];
-        const heldErases = readerRecords.erases["u-expire"] ?? 0;
-        const control = runsOf(readerRecords, "u-control");
-        const controlErases = readerRecords.erases["u-control"] ?? 0;
-        const readerRunsAtRestart = readerRunCount(readerRecords);
-
-        const writer = yield* release(host, writerRecords, true);
-        yield* Context.get(host, HostProcess).restart;
-        yield* clock.advanceBy({ duration: handOnWindow });
-
-        const writerStates = yield* Effect.all([tagOf("u-delete"), tagOf("u-expire")], { concurrency: 1 }).pipe(
-          Effect.provideContext(writer),
-        );
-
-        expect({
-          restarted,
-          heldDeletion: { retried: heldDeletion.length >= 3, runs: Array.dedupe(outcomesOf(heldDeletion)) },
-          heldExpiry: { erases: heldErases, runs: Array.dedupe(outcomesOf(heldExpiry)) },
-          control: { erases: controlErases, runs: outcomesOf(control) },
-          readerStates,
-          rebooted: readerRunCount(readerRecords) === readerRunsAtRestart,
-          handedDeletion: {
-            erases: writerRecords.erases["u-delete"] ?? 0,
-            runs: outcomesOf(runsOf(writerRecords, "u-delete")),
-          },
-          handedExpiry: {
-            erases: writerRecords.erases["u-expire"] ?? 0,
-            runs: outcomesOf(runsOf(writerRecords, "u-expire")),
-          },
-          writerStates,
-        }).toStrictEqual({
-          restarted: "NotStarted",
-          heldDeletion: { retried: true, runs: ["AccountDeletionRequested 2: died"] },
-          heldExpiry: { erases: 0, runs: ["WorkflowExpired 2: died"] },
-          control: { erases: 1, runs: ["AccountCaseExpired 7: ok"] },
-          readerStates: ["Deleted", "Expired", "NotStarted"],
-          rebooted: true,
-          handedDeletion: { erases: 0, runs: ["AccountDeletionRequested 2: writer-acknowledged"] },
-          handedExpiry: { erases: 1, runs: ["WorkflowExpired 2: writer-acknowledged", "AccountCaseExpired 9: ok"] },
-          writerStates: ["Deleted", "NotStarted"],
+        const states = yield* Effect.all([tagOf("u-delete"), tagOf("u-expire"), tagOf("u-control")], {
+          concurrency: 1,
         });
-      }).pipe(Effect.scoped),
-  );
-});
+
+        return { restarted: afterExpiry, readerStates: states };
+      }).pipe(Effect.provideContext(readers));
+
+      const heldDeletion = [...runsOf(readerRecords, "u-delete")];
+      const heldExpiry = [...runsOf(readerRecords, "u-expire")];
+      const heldErases = readerRecords.erases["u-expire"] ?? 0;
+      const control = runsOf(readerRecords, "u-control");
+      const controlErases = readerRecords.erases["u-control"] ?? 0;
+      const readerRunsAtRestart = readerRunCount(readerRecords);
+
+      const writer = yield* release(host, writerRecords, true);
+      yield* Context.get(host, InProcessCloudflare.HostProcess).restart;
+      yield* clock.advanceBy({ duration: handOnWindow });
+
+      const writerStates = yield* Effect.all([tagOf("u-delete"), tagOf("u-expire")], { concurrency: 1 }).pipe(
+        Effect.provideContext(writer),
+      );
+
+      expect({
+        restarted,
+        heldDeletion: { retried: heldDeletion.length >= 3, runs: Array.dedupe(outcomesOf(heldDeletion)) },
+        heldExpiry: { erases: heldErases, runs: Array.dedupe(outcomesOf(heldExpiry)) },
+        control: { erases: controlErases, runs: outcomesOf(control) },
+        readerStates,
+        rebooted: readerRunCount(readerRecords) === readerRunsAtRestart,
+        handedDeletion: {
+          erases: writerRecords.erases["u-delete"] ?? 0,
+          runs: outcomesOf(runsOf(writerRecords, "u-delete")),
+        },
+        handedExpiry: {
+          erases: writerRecords.erases["u-expire"] ?? 0,
+          runs: outcomesOf(runsOf(writerRecords, "u-expire")),
+        },
+        writerStates,
+      }).toStrictEqual({
+        restarted: "NotStarted",
+        heldDeletion: { retried: true, runs: ["AccountDeletionRequested 2: died"] },
+        heldExpiry: { erases: 0, runs: ["WorkflowExpired 2: died"] },
+        control: { erases: 1, runs: ["AccountCaseExpired 7: ok"] },
+        readerStates: ["Deleted", "Expired", "NotStarted"],
+        rebooted: true,
+        handedDeletion: { erases: 0, runs: ["AccountDeletionRequested 2: writer-acknowledged"] },
+        handedExpiry: { erases: 1, runs: ["WorkflowExpired 2: writer-acknowledged", "AccountCaseExpired 9: ok"] },
+        writerStates: ["Deleted", "NotStarted"],
+      });
+    }).pipe(Effect.scoped),
+);

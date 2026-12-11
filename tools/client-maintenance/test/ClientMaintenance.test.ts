@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -55,9 +56,9 @@ import {
 } from "@pourover/onboarding/ClientMaintenanceDeletionPreview";
 import { CaseDiagnostic } from "@pourover/onboarding/ClientMaintenanceInspection";
 
-import { MaintenanceHttpClient, clientMaintenanceCommand } from "../src/ClientMaintenance.ts";
+import * as ClientMaintenance from "../src/ClientMaintenance.ts";
 
-const credential = String.repeat(64)("k");
+const credential = String.repeat("k", 64);
 
 const requestId = "0b0b0b0b-1111-4222-8333-444444444444";
 
@@ -65,7 +66,7 @@ const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-type RequestFileOverrides = { readonly stage?: string; readonly commandId?: string };
+type RequestFileOverrides = { readonly stage?: string | undefined; readonly commandId?: string | undefined };
 
 const requestFileFields = (overrides: RequestFileOverrides = {}) => ({
   version: 1,
@@ -122,7 +123,10 @@ const decodeRequestCommandId = Schema.decodeUnknownEffect(
 // A sent RPC line's tag and payload, each absent when the line has none.
 const decodeSentLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({ tag: Schema.optionalKey(Schema.Unknown), payload: Schema.optionalKey(Schema.Unknown) }),
+    Schema.Struct({
+      tag: Schema.Unknown.pipe(Schema.optionalKey),
+      payload: Schema.Unknown.pipe(Schema.optionalKey),
+    }),
   ),
 );
 
@@ -139,8 +143,8 @@ const decodeSentTarget = Schema.decodeUnknownEffect(
 type Answer = {
   readonly status: number;
   readonly text: string;
-  readonly contentType?: string;
-  readonly location?: string;
+  readonly contentType?: string | undefined;
+  readonly location?: string | undefined;
 };
 
 type Received = { readonly url: string; readonly authorization: string | undefined; readonly body: string };
@@ -149,7 +153,7 @@ const RequestId = Schema.Union([Schema.String, Schema.Finite]);
 
 const decodeRequestLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ id: RequestId })));
 
-const decodeRequestId = (body: string) => decodeRequestLine(String.trim(body)).pipe(Effect.map(({ id }) => id));
+const decodeRequestId = (body: string) => decodeRequestLine(String.trim(body)).pipe(Effect.map((line) => line.id));
 
 const Commits = Schema.Array(Schema.Struct({ stream: Schema.String, version: Schema.Int }));
 
@@ -277,7 +281,9 @@ const runCli = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
     stdin: Stream.empty,
   });
 
-  const exit = yield* Command.runWith(clientMaintenanceCommand, { version: "0.0.0" })(args).pipe(
+  const exit = yield* Function.pipe(
+    args,
+    Command.runWith(ClientMaintenance.clientMaintenanceCommand, { version: "0.0.0" }),
     Effect.updateService(Console.Console, (current) =>
       Object.assign(Object.create(current), {
         log: (...parts: ReadonlyArray<unknown>) => stderr.push(Array.join(Array.map(parts, globalThis.String), " ")),
@@ -324,9 +330,8 @@ const files = Effect.fnUntraced(function* (origin: string, request?: string) {
 
 const modeOf = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
-  const info = yield* fs.stat(path);
 
-  return (info.mode & 0o777).toString(8);
+  return yield* fs.stat(path).pipe(Effect.map((info) => (info.mode & 0o777).toString(8)));
 });
 
 const exists = Effect.fnUntraced(function* (path: string) {
@@ -364,7 +369,7 @@ const runProcess = Effect.fnUntraced(function* (args: ReadonlyArray<string>, int
 });
 
 describe("the client-maintenance CLI", () => {
-  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, MaintenanceHttpClient), {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, ClientMaintenance.MaintenanceHttpClient), {
     excludeTestServices: true,
   })((cli) => {
     cli.effect(
@@ -389,7 +394,7 @@ describe("the client-maintenance CLI", () => {
             prepared: {
               ...prepared,
               requestId: "<id>",
-              commandId: String.replace(prepared.requestId, "<id>")(prepared.commandId),
+              commandId: String.replace(prepared.commandId, prepared.requestId, "<id>"),
             },
             lowercaseV4Id: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
               prepared.requestId,
@@ -430,7 +435,7 @@ describe("the client-maintenance CLI", () => {
           const receiptText = yield* fs.readFileString(at("receipt.json"));
           const receipt = yield* decodeJson(receiptText);
           const observedMode = yield* modeOf(at("receipt.json"));
-          const credentialInBody = sent === undefined ? undefined : String.includes(credential)(sent.body);
+          const credentialInBody = sent === undefined ? undefined : String.includes(sent.body, credential);
 
           expect({
             run,
@@ -480,7 +485,7 @@ describe("the client-maintenance CLI", () => {
 
           const commandIds = yield* Effect.forEach(
             receivedRequests,
-            ({ body }) => Effect.map(decodeSentCommandId(body), ({ payload }) => payload.commandId),
+            (request) => Effect.map(decodeSentCommandId(request.body), (decoded) => decoded.payload.commandId),
             { concurrency: 1 },
           );
 
@@ -563,9 +568,9 @@ describe("the client-maintenance CLI", () => {
       [
         "a success whose decision does not decode",
         (body: string) =>
-          Effect.map(accepted()(body), (valid) => ({
+          Effect.map(Function.pipe(body, accepted()), (valid) => ({
             ...valid,
-            text: String.replace('"_tag":"Retried"', '"_tag":"Bogus"')(valid.text),
+            text: String.replace(valid.text, '"_tag":"Retried"', '"_tag":"Bogus"'),
           })),
         "undecodable",
       ],
@@ -602,7 +607,7 @@ describe("the client-maintenance CLI", () => {
             const { sendArgs } = yield* files(origin);
             const run = yield* runCli(sendArgs);
             const receivedRequests = yield* received;
-            const authorizations = Array.map(receivedRequests, ({ authorization }) => authorization);
+            const authorizations = Array.map(receivedRequests, (request) => request.authorization);
             const elsewhereReceived = yield* elsewhere.received;
 
             expect({ run, authorizations, elsewhere: elsewhereReceived }).toStrictEqual({
@@ -658,7 +663,7 @@ describe("the client-maintenance CLI", () => {
 
         expect({
           run,
-          leftovers: Array.filter(rootEntries, (entry) => String.endsWith(".tmp")(entry)),
+          leftovers: Array.filter(rootEntries, (entry) => String.endsWith(entry, ".tmp")),
           inside: observedInside,
         }).toStrictEqual({
           run: { code: 4, stdout: "", stderr: unconfirmed("receipt-not-saved") },
@@ -716,7 +721,7 @@ describe("the client-maintenance CLI", () => {
           saved: observedSaved,
           sends: observedSends.length,
           leaked: Array.filter([canaries.profile, canaries.email, credential], (canary) =>
-            String.includes(canary)(printed),
+            String.includes(printed, canary),
           ),
         }).toStrictEqual({
           run: [
@@ -1225,10 +1230,6 @@ const deletedAs = (outcome: typeof DeletionOutcome.Type, stream = "ClientOnboard
     Exit.succeed({ reply: { outcome, requestedAt }, stream, version: 3, commits: [{ stream, version: 3 }] }),
   );
 
-type PreviewOf = Answering;
-
-const decodePreviewBody = Schema.decodeUnknownEffect(Schema.fromJsonString(DeletionPreviewRequest));
-
 const previewJson = (text: string): Answer => ({ status: 200, text, contentType: "application/json" });
 
 /** Resolves the requested user id, or an address to u-sam, as an account of this kind in this state. */
@@ -1236,13 +1237,21 @@ const previewing =
   (account: string, state = '{"_tag":"NotFinishing"}'): ((body: string) => Effect.Effect<Answer>) =>
   (body) =>
     // A preview body that fails to decode dies, so the server answers 500.
-    Effect.map(decodePreviewBody(body), ({ target }) => {
-      const userId = DeletionTarget.match(target, { UserId: ({ userId: id }) => id, Email: () => "u-sam" });
+    Function.pipe(
+      body,
+      Schema.decodeEffect(Schema.fromJsonString(DeletionPreviewRequest)),
+      Effect.map((decoded) => {
+        const userId = DeletionTarget.match(decoded.target, {
+          UserId: (target) => target.userId,
+          Email: () => "u-sam",
+        });
 
-      return previewJson(`{"_tag":"Resolved","userId":"${userId}","account":"${account}","state":${state}}`);
-    }).pipe(Effect.orDie);
+        return previewJson(`{"_tag":"Resolved","userId":"${userId}","account":"${account}","state":${state}}`);
+      }),
+      Effect.orDie,
+    );
 
-const deletionReceiver = Effect.fnUntraced(function* (preview: PreviewOf, sends: ReadonlyArray<Answering>) {
+const deletionReceiver = Effect.fnUntraced(function* (preview: Answering, sends: ReadonlyArray<Answering>) {
   const received = yield* Ref.make<ReadonlyArray<Received>>([]);
   const server = yield* NodeHttpServer.make(createServer, { port: 0, host: "127.0.0.1" });
 
@@ -1256,7 +1265,7 @@ const deletionReceiver = Effect.fnUntraced(function* (preview: PreviewOf, sends:
         { url: request.url, authorization: request.headers["authorization"], body },
       ]);
 
-      const sent = Array.filter(before, ({ url }) => url !== CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH).length;
+      const sent = Array.filter(before, (entry) => entry.url !== CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH).length;
 
       const answer =
         request.url === CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH
@@ -1274,10 +1283,10 @@ const deletionReceiver = Effect.fnUntraced(function* (preview: PreviewOf, sends:
   return {
     origin: HttpServer.formatAddress(server.address),
     previews: Effect.map(all, (requests) =>
-      Array.filter(requests, ({ url }) => url === CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH),
+      Array.filter(requests, (entry) => entry.url === CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH),
     ),
     received: Effect.map(all, (requests) =>
-      Array.filter(requests, ({ url }) => url !== CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH),
+      Array.filter(requests, (entry) => entry.url !== CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH),
     ),
   };
 });
@@ -1298,22 +1307,33 @@ const deletionFiles = Effect.fnUntraced(function* (origin: string) {
     at("deletion-receipt.json"),
   ];
 
-  const deleteArgs = (target = "u-sam", confirm = "u-sam", stage = "local_test") => [
-    ...previewArgs(target),
+  const deleteArgs = (options?: {
+    readonly target?: string | undefined;
+    readonly confirm?: string | undefined;
+    readonly stage?: string | undefined;
+  }) => [
+    ...previewArgs(options?.target ?? "u-sam"),
     "--confirm",
-    confirm,
+    options?.confirm ?? "u-sam",
     "--stage",
-    stage,
+    options?.stage ?? "local_test",
   ];
 
   return { at, previewArgs, deleteArgs };
 });
 
-const previewedLines = (origin: string, target = "u-sam", account = "client", state = "NotFinishing") =>
-  `stage: local_test\ningress: ${new URL(origin).host}\ntarget: ${target}\naccount: ${account}\nstate: ${state}\n`;
+const previewedLines = (
+  origin: string,
+  options?: {
+    readonly target?: string | undefined;
+    readonly account?: string | undefined;
+    readonly state?: string | undefined;
+  },
+) =>
+  `stage: local_test\ningress: ${new URL(origin).host}\ntarget: ${options?.target ?? "u-sam"}\naccount: ${options?.account ?? "client"}\nstate: ${options?.state ?? "NotFinishing"}\n`;
 
-const deletedLines = (origin: string, outcome: string, receiptFile: string) =>
-  `${previewedLines(origin)}accepted: ${outcome}\ndeletion requested at: 2026-11-08T09:00:00.000Z\nreceipt: ${receiptFile}\nnext: the workflow's erase and the auth user's deletion follow in the background; inspect shows Deleted\n`;
+const deletedLines = (input: { readonly origin: string; readonly outcome: string; readonly receiptFile: string }) =>
+  `${previewedLines(input.origin)}accepted: ${input.outcome}\ndeletion requested at: 2026-11-08T09:00:00.000Z\nreceipt: ${input.receiptFile}\nnext: the workflow's erase and the auth user's deletion follow in the background; inspect shows Deleted\n`;
 
 const notSent = {
   unconfirmed:
@@ -1327,7 +1347,7 @@ const notSent = {
 };
 
 describe("client-maintenance delete", () => {
-  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, MaintenanceHttpClient), {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom, ClientMaintenance.MaintenanceHttpClient), {
     excludeTestServices: true,
   })((cli) => {
     cli.effect("its help lists every exit a deletion can end with, the conflict included", () =>
@@ -1366,7 +1386,7 @@ describe("client-maintenance delete", () => {
             run,
             request: { target: request.target, operation: request.operation, stage: request.stage },
             requestMode,
-            asked: Array.map(asked, ({ authorization, body }) => ({ authorization, body })),
+            asked: Array.map(asked, (entry) => ({ authorization: entry.authorization, body: entry.body })),
             receipt,
             sends: sends.length,
           }).toStrictEqual({
@@ -1398,12 +1418,12 @@ describe("client-maintenance delete", () => {
           const [sent] = yield* received;
           const line = yield* decodeSentLine(sent?.body ?? "{}");
           const id = request.requestId;
-          const credentialInBody = sent === undefined ? undefined : String.includes(credential)(sent.body);
+          const credentialInBody = sent === undefined ? undefined : String.includes(sent.body, credential);
 
           expect({
             run,
             unchanged: requestText === previewedRequest,
-            request: { ...request, requestId: "<id>", commandId: String.replace(id, "<id>")(request.commandId) },
+            request: { ...request, requestId: "<id>", commandId: String.replace(request.commandId, id, "<id>") },
             lowercaseV4Id: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id),
             receipt,
             receiptMode,
@@ -1412,7 +1432,11 @@ describe("client-maintenance delete", () => {
           }).toStrictEqual({
             run: {
               code: 0,
-              stdout: deletedLines(origin, "deletion recorded", at("deletion-receipt.json")),
+              stdout: deletedLines({
+                origin,
+                outcome: "deletion recorded",
+                receiptFile: at("deletion-receipt.json"),
+              }),
               stderr: "",
             },
             unchanged: true,
@@ -1454,7 +1478,7 @@ describe("client-maintenance delete", () => {
         const { origin, previews, received } = yield* deletionReceiver(previewing("client"), [deletedAs("deleted")]);
         const { at, previewArgs, deleteArgs } = yield* deletionFiles(origin);
         const previewed = yield* runCli(previewArgs("sam@example.com"));
-        const deleted = yield* runCli(deleteArgs("sam@example.com"));
+        const deleted = yield* runCli(deleteArgs({ target: "sam@example.com" }));
         const requestText = yield* fs.readFileString(at("deletion.json"));
         const request = yield* decodeRequestTarget(requestText);
         const asked = yield* previews;
@@ -1465,7 +1489,7 @@ describe("client-maintenance delete", () => {
           previewed: [previewed.code, previewed.stdout],
           deleted: deleted.code,
           requestTarget: request.target,
-          asked: Array.map(asked, ({ body }) => body),
+          asked: Array.map(asked, (entry) => entry.body),
           sentTarget: sentLine.payload.input.userId,
         }).toStrictEqual({
           previewed: [1, previewedLines(origin)],
@@ -1485,28 +1509,28 @@ describe("client-maintenance delete", () => {
         "an account that is not a client's",
         previewing("not-client", '{"_tag":"NotStarted"}'),
         "u-sam",
-        (origin: string) => previewedLines(origin, "u-sam", "not-client", "NotStarted"),
+        (origin: string) => previewedLines(origin, { target: "u-sam", account: "not-client", state: "NotStarted" }),
         notSent.notClient,
       ],
       [
         "a user id that names no auth user and no workflow",
         previewing("missing", '{"_tag":"NotStarted"}'),
         "u-sam",
-        (origin: string) => previewedLines(origin, "u-sam", "missing", "NotStarted"),
+        (origin: string) => previewedLines(origin, { target: "u-sam", account: "missing", state: "NotStarted" }),
         notSent.nothingToDelete,
       ],
       [
         "a user id whose auth user and workflow are already gone",
         previewing("missing", '{"_tag":"Deleted","requestedAt":"2026-11-08T09:00:00.000Z"}'),
         "u-sam",
-        (origin: string) => previewedLines(origin, "u-sam", "missing", "Deleted"),
+        (origin: string) => previewedLines(origin, { target: "u-sam", account: "missing", state: "Deleted" }),
         notSent.nothingToDelete,
       ],
       [
         "an address no auth user holds",
         () => previewJson('{"_tag":"NoUser"}'),
         "nobody@example.com",
-        (origin: string) => previewedLines(origin, "none", "missing", "none"),
+        (origin: string) => previewedLines(origin, { target: "none", account: "missing", state: "none" }),
         notSent.nothingToDelete,
       ],
     ] as const) {
@@ -1514,7 +1538,7 @@ describe("client-maintenance delete", () => {
         Effect.gen(function* () {
           const { origin, received } = yield* deletionReceiver(preview, [deletedAs("deleted")]);
           const { at, deleteArgs } = yield* deletionFiles(origin);
-          const run = yield* runCli(deleteArgs(target));
+          const run = yield* runCli(deleteArgs({ target }));
           const requestFile = yield* exists(at("deletion.json"));
           const sends = yield* received;
 
@@ -1547,14 +1571,18 @@ describe("client-maintenance delete", () => {
     );
 
     for (const [name, args, stderr] of [
-      ["a --confirm for another user id", ["u-sam", "u-alex", "local_test"], notSent.confirmMismatch],
-      ["a --stage for another stage", ["u-sam", "u-sam", "prod"], notSent.stageMismatch],
+      [
+        "a --confirm for another user id",
+        { target: "u-sam", confirm: "u-alex", stage: "local_test" },
+        notSent.confirmMismatch,
+      ],
+      ["a --stage for another stage", { target: "u-sam", confirm: "u-sam", stage: "prod" }, notSent.stageMismatch],
     ] as const) {
       cli.effect(`refuses ${name} after the preview, and sends nothing`, () =>
         Effect.gen(function* () {
           const { origin, received } = yield* deletionReceiver(previewing("client"), [deletedAs("deleted")]);
           const { deleteArgs } = yield* deletionFiles(origin);
-          const run = yield* runCli(deleteArgs(...args));
+          const run = yield* runCli(deleteArgs(args));
           const sends = yield* received;
 
           expect({ run, sends: sends.length }).toStrictEqual({
@@ -1569,7 +1597,7 @@ describe("client-maintenance delete", () => {
       Effect.gen(function* () {
         const { origin, previews, received } = yield* deletionReceiver(previewing("client"), []);
         const { deleteArgs } = yield* deletionFiles(origin);
-        const run = yield* runCli(deleteArgs("sam@"));
+        const run = yield* runCli(deleteArgs({ target: "sam@" }));
         const asked = yield* previews;
         const sends = yield* received;
 
@@ -1585,17 +1613,17 @@ describe("client-maintenance delete", () => {
       Effect.gen(function* () {
         const { origin, previews, received } = yield* deletionReceiver(previewing("client"), []);
         const { at, deleteArgs } = yield* deletionFiles(origin);
-        const run = yield* runCli(deleteArgs(""));
+        const run = yield* runCli(deleteArgs({ target: "" }));
         const requestFile = yield* exists(at("deletion.json"));
         const asked = yield* previews;
         const sends = yield* received;
         // Without an ERROR line the slice keeps the last character, as the native indexOf's -1 did.
-        const errorAt = Option.getOrElse(String.indexOf("ERROR")(run.stderr), () => -1);
+        const errorAt = Option.getOrElse(String.indexOf(run.stderr, "ERROR"), () => -1);
 
         expect({
           code: run.code,
           stdout: run.stdout,
-          error: String.slice(errorAt)(run.stderr),
+          error: String.slice(run.stderr, errorAt),
           requestFile,
           asked: asked.length,
           sends: sends.length,
@@ -1622,7 +1650,7 @@ describe("client-maintenance delete", () => {
             const body = yield* request.text;
 
             if (request.url === CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH) {
-              const { status, text, contentType } = yield* previewing("client")(body);
+              const { status, text, contentType } = yield* Function.pipe(body, previewing("client"));
 
               return HttpServerResponse.text(text, { status, contentType });
             }
@@ -1663,7 +1691,7 @@ describe("client-maintenance delete", () => {
 
               if (request.url !== CLIENT_MAINTENANCE_DELETION_PREVIEW_PATH) {
                 yield* Ref.update(sends, (count) => count + 1);
-                const { status, text } = yield* deletedAs("deleted")(body);
+                const { status, text } = yield* Function.pipe(body, deletedAs("deleted"));
 
                 return HttpServerResponse.text(text, { status, contentType: "application/x-ndjson" });
               }
@@ -1671,7 +1699,7 @@ describe("client-maintenance delete", () => {
               yield* Ref.update(previews, (count) => count + 1);
               // oxlint-disable-next-line no-restricted-properties -- the fake ingress holds the preview open so the real CLI process is still waiting when the test sends Ctrl-C; a listed departure (root AGENTS.md, "Waits in workerd, browser and deployed tests").
               yield* Effect.sleep("1 second");
-              const { status, text, contentType } = yield* previewing("client")(body);
+              const { status, text, contentType } = yield* Function.pipe(body, previewing("client"));
 
               return HttpServerResponse.text(text, { status, contentType });
             }),
@@ -1749,7 +1777,7 @@ describe("client-maintenance delete", () => {
 
           const commandIds = yield* Effect.forEach(
             receivedRequests,
-            ({ body }) => Effect.map(decodeSentCommandId(body), ({ payload }) => payload.commandId),
+            (request) => Effect.map(decodeSentCommandId(request.body), (decoded) => decoded.payload.commandId),
             { concurrency: 1 },
           );
 
@@ -1766,7 +1794,11 @@ describe("client-maintenance delete", () => {
             savedAfterLoss: false,
             resent: {
               code: 0,
-              stdout: deletedLines(origin, "deletion already recorded", at("deletion-receipt.json")),
+              stdout: deletedLines({
+                origin,
+                outcome: "deletion already recorded",
+                receiptFile: at("deletion-receipt.json"),
+              }),
               stderr: "",
             },
             unchanged: true,
@@ -1780,14 +1812,14 @@ describe("client-maintenance delete", () => {
         const { origin, received } = yield* deletionReceiver(previewing("client"), [deletedAs("deleted")]);
         const { at, deleteArgs } = yield* deletionFiles(origin);
         const first = yield* runCli(deleteArgs());
-        const other = yield* runCli(deleteArgs("u-alex", "u-alex"));
+        const other = yield* runCli(deleteArgs({ target: "u-alex", confirm: "u-alex" }));
         const sends = yield* received;
 
         expect({ first: first.code, other, sends: sends.length }).toStrictEqual({
           first: 0,
           other: {
             code: 1,
-            stdout: previewedLines(origin, "u-alex"),
+            stdout: previewedLines(origin, { target: "u-alex" }),
             stderr: `Nothing was sent: the request file ${at("deletion.json")} was refused (target-mismatch).`,
           },
           sends: 1,

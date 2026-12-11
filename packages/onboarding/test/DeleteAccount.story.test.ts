@@ -10,7 +10,7 @@ import type { Actor } from "@pourover/auth/Identity";
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { AbandonAccountResolution } from "../src/Client/AbandonAccountResolution.command.ts";
 import { AcceptTerms, TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCaseSeq, ErasedThrough, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
 import { AccountResolutionRequestId, firstAttempt } from "../src/Client/AccountWriteOutcome.ts";
@@ -54,7 +54,7 @@ import { StepNotAllowed } from "../src/StepNotAllowed.rejection.ts";
 import { UserId } from "../src/UserId.ts";
 
 const story = Story.make(Onboarding, {
-  layer: onboardingHandlers("record", accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
+  layer: onboardingHandlers("record", AccountCase.accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
   stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore],
 });
 
@@ -88,7 +88,10 @@ const erased = CaseErasureResult.cases.Erased.make({
 });
 
 const deleted = (erasedThrough: number) =>
-  ClientOnboardingState.cases.Deleted.make({ requestedAt, erasedThrough: ErasedThrough.make(erasedThrough) });
+  ClientOnboardingState.cases.Deleted.make({
+    requestedAt,
+    erasedThrough: AccountCase.ErasedThrough.make(erasedThrough),
+  });
 
 const submitted = [
   ProfileSaved.make({ profile }),
@@ -107,7 +110,12 @@ const everyState = {
   Expired: [
     ...submitted,
     AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
-    AccountCaseExpired.make({ at: openedAt, openedSeq: AccountCaseSeq.make(4), openedAt, outcome: "unresolved" }),
+    AccountCaseExpired.make({
+      at: openedAt,
+      openedSeq: AccountCase.AccountCaseSeq.make(4),
+      openedAt,
+      outcome: "unresolved",
+    }),
   ],
 } satisfies { readonly [T in Exclude<ClientOnboardingState["_tag"], "Deleted">]: ReadonlyArray<unknown> };
 
@@ -126,7 +134,7 @@ describe("DeleteAccount", () => {
         Story.state(sam, (state) => expect(state).toStrictEqual(deleted(events.length + 1))),
         Story.call(CaseStore.eraseDeletion, {
           userId: samId,
-          through: ErasedThrough.make(events.length + 1),
+          through: AccountCase.ErasedThrough.make(events.length + 1),
           requestedAt,
         }),
         Story.succeed(CaseStore.eraseDeletion, erased),
@@ -174,7 +182,7 @@ describe("DeleteAccount", () => {
         Story.clock("2026-11-02T09:00:00Z"),
         Story.when(DeleteAccount.make({ userId: sam.id })),
         Story.then(sam, AccountDeletionRequested.make({ at: requestedAt })),
-        Story.call(CaseStore.eraseDeletion, { userId: samId, through: ErasedThrough.make(2), requestedAt }),
+        Story.call(CaseStore.eraseDeletion, { userId: samId, through: AccountCase.ErasedThrough.make(2), requestedAt }),
         Story.succeed(CaseStore.eraseDeletion, erased),
         Story.call(AccountStatus.deleteAuthUser, { userId: samId }),
         Story.succeed(AccountStatus.deleteAuthUser, undefined),
@@ -218,7 +226,7 @@ describe("DeleteAccount", () => {
   );
 });
 
-type DeletionReply = (typeof DeleteClientAccount)["reply"]["Type"];
+type DeletionReply = typeof DeleteClientAccount.reply.Type;
 
 describe("DeleteClientAccount", () => {
   const request = MaintenanceRequestId.make("1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d");
@@ -240,7 +248,7 @@ describe("DeleteClientAccount", () => {
           Story.state(sam, (state) => expect(state).toStrictEqual(deleted(events.length + 1))),
           Story.call(CaseStore.eraseDeletion, {
             userId: samId,
-            through: ErasedThrough.make(events.length + 1),
+            through: AccountCase.ErasedThrough.make(events.length + 1),
             requestedAt,
           }),
           Story.succeed(CaseStore.eraseDeletion, erased),
@@ -266,7 +274,7 @@ describe("DeleteClientAccount", () => {
 
 describe("ClientOnboarding in Deleted", () => {
   const generation = Generation.make(1);
-  const openedSeq = AccountCaseSeq.make(4);
+  const openedSeq = AccountCase.AccountCaseSeq.make(4);
   const request = MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
   const requestId = AccountResolutionRequestId.make("operator-1");
 
@@ -310,11 +318,11 @@ describe("ClientOnboarding in Deleted", () => {
       Story.then(sam),
       Story.when(ExpireRestoredCase.make({ userId: sam.id, openedSeq, openedAt })),
       Story.then(sam),
-      Story.when(ExpireRestoredWorkflow.make({ userId: sam.id, through: ErasedThrough.make(4) })),
+      Story.when(ExpireRestoredWorkflow.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(4) })),
       Story.then(sam),
       Story.when(DeleteRestoredAccount.make({ userId: sam.id, requestedAt: openedAt })),
       Story.then(sam),
-      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(4) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(4) })),
       Story.then(sam),
       Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
       Story.then(sam),

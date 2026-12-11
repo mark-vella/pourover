@@ -6,17 +6,8 @@ import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as String from "effect/String";
 
-import { type CloudObject, type Logins, deleteKeyOf, textOf, toCloudObject } from "./AccountListing.ts";
-import {
-  Attribution,
-  type NamedType,
-  type NotOursSending,
-  type OwnedStack,
-  listedNotOursSending,
-  namedTypes,
-  parseOwnedName,
-  sanitize,
-} from "./OwnedName.ts";
+import * as AccountListing from "./AccountListing.ts";
+import * as OwnedName from "./OwnedName.ts";
 
 /** One row a destroy plan would delete: its type and the attributes its provider's delete reads. */
 export type DeleteTarget = {
@@ -26,10 +17,11 @@ export type DeleteTarget = {
 };
 
 /**
- * How the owner of a row's object is read, for each type a stack of ours deploys. The provider's delete acts on a key
- * its row stores (`deleteKeys` in `AccountListing.ts`), in the account the row names, which must be the one the login
- * lists (`accountId` for Cloudflare, `organization` for PlanetScale), and a delete that acts on more than its key is
- * checked on each key it acts on:
+ * Ownership verification rule for each resource type a stack deploys.
+ *
+ * The provider's delete acts on a key its row stores (`deleteKeys` in `AccountListing.ts`), in the account the row
+ * names, which must be the one the login lists (`accountId` for Cloudflare, `organization` for PlanetScale), and a
+ * delete that acts on more than its key is checked on each key it acts on:
  * - `name`: the key is Alchemy's generated name, read back by the name parser. A Worker's delete acts instead on the
  *   script its `versionOf` or `previewOf` names, or in the dispatch namespace its `namespace` names
  *   (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5605-5688`): each script must parse back too, and a row
@@ -68,148 +60,138 @@ export const ownershipRules = {
   "Drizzle.Schema": "nothing",
 } as const;
 
-type Rule = (typeof ownershipRules)[keyof typeof ownershipRules];
+type Rule = "name" | "id" | "workflow" | "sending" | "grants" | "backfill" | "nothing";
 
 const rules: Readonly<globalThis.Record<string, Rule>> = ownershipRules;
 
 /** Whether `name`, a generated name of `type`, is `stack`'s on `stage`. */
-const isOurs = ({
-  type,
-  name,
-  stack,
-  stage,
-  stacks,
-}: {
-  readonly type: NamedType;
+const isOurs = (input: {
+  readonly type: OwnedName.NamedType;
   readonly name: string;
   readonly stack: string;
   readonly stage: string;
-  readonly stacks: ReadonlyArray<OwnedStack>;
-}) => {
-  const attributed = parseOwnedName({ type, name, stacks });
+  readonly stacks: ReadonlyArray<OwnedName.OwnedStack>;
+}) =>
+  OwnedName.Attribution.$match(OwnedName.parseOwnedName({ type: input.type, name: input.name, stacks: input.stacks }), {
+    Owned: (owned) =>
+      owned.stack === input.stack && owned.stage === OwnedName.sanitize({ type: input.type, text: input.stage }),
+    Foreign: () => false,
+    Unattributed: () => false,
+  });
 
-  return (
-    Attribution.$is("Owned")(attributed) &&
-    attributed.stack === stack &&
-    attributed.stage === sanitize({ type, text: stage })
-  );
-};
-
-const isNamedType = (type: string): type is NamedType => Array.some(namedTypes, (named) => named === type);
+const isNamedType = (type: string): type is OwnedName.NamedType =>
+  Array.some(OwnedName.namedTypes, (named) => named === type);
 
 /** The account a row's delete acts in, when it names one the login does not list. */
-const otherAccount = ({
-  type,
-  attributes,
-  logins,
-}: {
+const otherAccount = (input: {
   readonly type: string;
   readonly attributes: Readonly<globalThis.Record<string, unknown>>;
-  readonly logins: Logins;
+  readonly logins: AccountListing.Logins;
 }) =>
   Array.getSomes([
     Function.pipe(
-      textOf(attributes, "accountId"),
-      Option.filter((account) => String.startsWith("Cloudflare.")(type) && account !== logins.cloudflareAccount),
-      Option.map((account) => `Cloudflare account ${account}, not ${logins.cloudflareAccount}`),
+      AccountListing.textOf(input.attributes, "accountId"),
+      Option.filter(
+        (account) => String.startsWith(input.type, "Cloudflare.") && account !== input.logins.cloudflareAccount,
+      ),
+      Option.map((account) => `Cloudflare account ${account}, not ${input.logins.cloudflareAccount}`),
     ),
     Function.pipe(
-      textOf(attributes, "organization"),
+      AccountListing.textOf(input.attributes, "organization"),
       Option.filter(
-        (organization) => String.startsWith("Planetscale.")(type) && organization !== logins.planetscaleOrganization,
+        (organization) =>
+          String.startsWith(input.type, "Planetscale.") && organization !== input.logins.planetscaleOrganization,
       ),
-      Option.map((organization) => `PlanetScale organization ${organization}, not ${logins.planetscaleOrganization}`),
+      Option.map(
+        (organization) => `PlanetScale organization ${organization}, not ${input.logins.planetscaleOrganization}`,
+      ),
     ),
   ]);
 
 /**
- * The rows a destroy of `stack` on `stage` must not delete, one line each: a row whose object the name parser does not
- * give to that stack and stage, by the key its provider's delete acts on, or of a type whose owner cannot be read. A
- * row with no attributes, whose create never answered, is deleted by the name Alchemy generates from the row itself
- * (`alchemy/src/PhysicalName.ts:59-98`), which is this stack's, so it passes. `listing` is the account as the census's
- * scan reads it, and `logins` the accounts that scan reached.
+ * Lists rows a destroy of `stack` on `stage` must not delete, one line each.
+ *
+ * Reports any row whose object the name parser does not give to that stack and stage, by the key its provider's delete
+ * acts on, or of a type whose owner cannot be read. A row with no attributes, whose create never answered, is deleted
+ * by the name Alchemy generates from the row itself (`alchemy/src/PhysicalName.ts:59-98`), which is this stack's, so it
+ * passes. `listing` is the account as the census's scan reads it, and `logins` the accounts that scan reached.
  */
-export const foreignTargets = ({
-  stack,
-  stage,
-  targets,
-  listing,
-  logins,
-  stacks,
-  notOursSending,
-}: {
+export const foreignTargets = (input: {
   readonly stack: string;
   readonly stage: string;
   readonly targets: ReadonlyArray<DeleteTarget>;
-  readonly listing: ReadonlyArray<CloudObject>;
-  readonly logins: Logins;
-  readonly stacks: ReadonlyArray<OwnedStack>;
-  readonly notOursSending: ReadonlyArray<NotOursSending>;
+  readonly listing: ReadonlyArray<AccountListing.CloudObject>;
+  readonly logins: AccountListing.Logins;
+  readonly stacks: ReadonlyArray<OwnedName.OwnedStack>;
+  readonly notOursSending: ReadonlyArray<OwnedName.NotOursSending>;
 }): ReadonlyArray<string> =>
-  Array.flatMap(targets, ({ fqn, type, attributes }) => {
-    const where = `${stack}/${stage} ${fqn}: ${type}`;
-    const ours = (named: NamedType, name: string) => isOurs({ type: named, name, stack, stage, stacks });
-    const stored = attributes ?? {};
+  Array.flatMap(input.targets, (target) => {
+    const where = `${input.stack}/${input.stage} ${target.fqn}: ${target.type}`;
+
+    const ours = (named: OwnedName.NamedType, name: string) =>
+      isOurs({ type: named, name, stack: input.stack, stage: input.stage, stacks: input.stacks });
+
+    const stored = target.attributes ?? {};
     const empty = Array.isReadonlyArrayEmpty(Record.keys(stored));
-    const key = deleteKeyOf({ type, attributes: stored });
+    const maybeKey = AccountListing.deleteKeyOf({ type: target.type, attributes: stored });
 
     // The object the account lists under a row's key, if it lists one.
     const listedAs = (listedType: string, wanted: string) =>
-      Array.findFirst(listing, (object) => object.type === listedType && Option.contains(object.key, wanted));
+      Array.findFirst(input.listing, (object) => object.type === listedType && Option.contains(object.key, wanted));
 
-    const notParsing = (name: string) => [`${where} ${name} does not parse back to ${stack} on ${stage}`];
+    const notParsing = (name: string) => [`${where} ${name} does not parse back to ${input.stack} on ${input.stage}`];
 
     const noKey = [`${where} stores no key its delete can be checked by`];
 
-    const rule = Record.get(rules, type);
+    const maybeRule = Record.get(rules, target.type);
 
-    if (Option.isNone(rule)) {
+    if (Option.isNone(maybeRule)) {
       return [`${where} is a type the teardown cannot read the owner of`];
     }
 
-    if (rule.value === "nothing" || empty) {
+    if (maybeRule.value === "nothing" || empty) {
       return [];
     }
 
-    const elsewhere = otherAccount({ type, attributes: stored, logins });
+    const elsewhere = otherAccount({ type: target.type, attributes: stored, logins: input.logins });
 
     if (Array.isReadonlyArrayNonEmpty(elsewhere)) {
       return Array.map(elsewhere, (account) => `${where} is deleted in ${account}, the one this login lists`);
     }
 
-    if (rule.value === "name") {
+    if (maybeRule.value === "name") {
       const parent = Function.pipe(
         ["versionOf", "previewOf"],
         Array.flatMap((field) =>
-          type === "Cloudflare.Worker"
-            ? Array.fromOption(Option.map(textOf(stored, field), (script) => ({ field, script })))
+          target.type === "Cloudflare.Worker"
+            ? Array.fromOption(Option.map(AccountListing.textOf(stored, field), (script) => ({ field, script })))
             : [],
         ),
-        Array.filter(({ script }) => !ours("Cloudflare.Worker", script)),
+        Array.filter((entry) => !ours("Cloudflare.Worker", entry.script)),
         Array.map(
-          ({ field, script }) =>
-            `${where} acts on ${field} ${script}, which does not parse back to ${stack} on ${stage}`,
+          (entry) =>
+            `${where} acts on ${entry.field} ${entry.script}, which does not parse back to ${input.stack} on ${input.stage}`,
         ),
       );
 
       const dispatch = Function.pipe(
-        type === "Cloudflare.Worker" ? textOf(stored, "namespace") : Option.none(),
+        target.type === "Cloudflare.Worker" ? AccountListing.textOf(stored, "namespace") : Option.none(),
         Option.map((namespace) => [
           `${where} is deleted from dispatch namespace ${namespace}, which no stack of ours deploys`,
         ]),
         Option.getOrElse(() => []),
       );
 
-      const own = Option.match(key, {
+      const own = Option.match(maybeKey, {
         onNone: () => noKey,
-        onSome: (name) => (isNamedType(type) && ours(type, name) ? [] : notParsing(name)),
+        onSome: (name) => (isNamedType(target.type) && ours(target.type, name) ? [] : notParsing(name)),
       });
 
       return [...own, ...parent, ...dispatch];
     }
 
-    if (rule.value === "backfill") {
-      return Option.match(textOf(stored, "workflowName"), {
+    if (maybeRule.value === "backfill") {
+      return Option.match(AccountListing.textOf(stored, "workflowName"), {
         onNone: () => noKey,
         onSome: (name) =>
           Option.match(listedAs("Cloudflare.Workflow", name), {
@@ -218,34 +200,36 @@ export const foreignTargets = ({
               Option.exists(workflow.host, (host) => ours("Cloudflare.Worker", host))
                 ? []
                 : [
-                    `${where} stops a run of Workflow ${name}, whose script does not parse back to ${stack} on ${stage}`,
+                    `${where} stops a run of Workflow ${name}, whose script does not parse back to ${input.stack} on ${input.stage}`,
                   ],
           }),
       });
     }
 
-    if (rule.value === "id") {
-      const name = Result.match(toCloudObject({ type, attributes: stored }), {
+    if (maybeRule.value === "id") {
+      const maybeName = Result.match(AccountListing.toCloudObject({ type: target.type, attributes: stored }), {
         onFailure: () => Option.none<string>(),
         onSuccess: (object) => Option.some(object.name),
       });
 
       return Option.match(
-        Option.zipWith(key, name, (id, named) => ({ id, named })),
+        Option.zipWith(maybeKey, maybeName, (id, named) => ({ id, named })),
         {
           onNone: () => noKey,
-          onSome: ({ id, named }) => {
-            if (!isNamedType(type) || !ours(type, named)) {
-              return notParsing(named);
+          onSome: (entry) => {
+            const targetType = target.type;
+
+            if (!isNamedType(targetType) || !ours(targetType, entry.named)) {
+              return notParsing(entry.named);
             }
 
-            return Option.match(listedAs(type, id), {
+            return Option.match(listedAs(targetType, entry.id), {
               onNone: () => [],
               onSome: (object) =>
-                ours(type, object.name)
+                ours(targetType, object.name)
                   ? []
                   : [
-                      `${where} ${id} is ${object.name} in the account, which does not parse back to ${stack} on ${stage}`,
+                      `${where} ${entry.id} is ${object.name} in the account, which does not parse back to ${input.stack} on ${input.stage}`,
                     ],
             });
           },
@@ -253,40 +237,45 @@ export const foreignTargets = ({
       );
     }
 
-    if (rule.value === "workflow") {
-      const script = textOf(stored, "scriptName");
+    if (maybeRule.value === "workflow") {
+      const maybeScript = AccountListing.textOf(stored, "scriptName");
 
       return Option.match(
-        Option.zipWith(key, script, (name, host) => ({ name, host })),
+        Option.zipWith(maybeKey, maybeScript, (name, host) => ({ name, host })),
         {
           onNone: () => noKey,
-          onSome: ({ name, host }) =>
-            ours("Cloudflare.Worker", host) && String.startsWith(`${host}-`)(name)
+          onSome: (entry) =>
+            ours("Cloudflare.Worker", entry.host) && String.startsWith(entry.name, `${entry.host}-`)
               ? []
-              : [`${where} ${name} of script ${host} does not parse back to ${stack} on ${stage}`],
+              : [
+                  `${where} ${entry.name} of script ${entry.host} does not parse back to ${input.stack} on ${input.stage}`,
+                ],
         },
       );
     }
 
-    if (rule.value === "sending") {
-      const row = Result.getSuccess(toCloudObject({ type, attributes: stored }));
+    if (maybeRule.value === "sending") {
+      const maybeRow = Result.getSuccess(AccountListing.toCloudObject({ type: target.type, attributes: stored }));
 
       return Option.match(
-        Option.zipWith(key, row, (id, named) => ({ id, named })),
+        Option.zipWith(maybeKey, maybeRow, (id, named) => ({ id, named })),
         {
           onNone: () => noKey,
-          onSome: ({ id, named }) =>
-            Option.match(listedAs(type, id), {
+          onSome: (entry) =>
+            Option.match(listedAs(target.type, entry.id), {
               onNone: () => [],
               onSome: (object) => {
                 const zone = Option.getOrElse(object.zone, () => "");
-                const same = object.name === named.name && Option.contains(named.zone, zone);
-                const listedOthers = Option.isSome(listedNotOursSending({ zone, name: object.name, notOursSending }));
+                const same = object.name === entry.named.name && Option.contains(entry.named.zone, zone);
+
+                const listedOthers = Option.isSome(
+                  OwnedName.listedNotOursSending({ zone, name: object.name, notOursSending: input.notOursSending }),
+                );
 
                 return same && !listedOthers
                   ? []
                   : [
-                      `${where} ${id} is ${object.name} on zone ${zone} in the account, not the subdomain its row names`,
+                      `${where} ${entry.id} is ${object.name} on zone ${zone} in the account, not the subdomain its row names`,
                     ];
               },
             }),
@@ -295,9 +284,9 @@ export const foreignTargets = ({
     }
 
     // `grants`: the role whose grants the delete revokes.
-    const role = Function.pipe(Record.get(stored, "roleId"), Option.filter(Predicate.isString));
+    const maybeRole = Function.pipe(Record.get(stored, "roleId"), Option.filter(Predicate.isString));
 
-    return Option.match(role, {
+    return Option.match(maybeRole, {
       onNone: () => noKey,
       onSome: (id) =>
         Option.match(listedAs("Planetscale.PostgresRole", id), {
@@ -305,7 +294,9 @@ export const foreignTargets = ({
           onSome: (object) =>
             ours("Planetscale.PostgresRole", object.name)
               ? []
-              : [`${where} revokes grants of role ${object.name}, which does not parse back to ${stack} on ${stage}`],
+              : [
+                  `${where} revokes grants of role ${object.name}, which does not parse back to ${input.stack} on ${input.stage}`,
+                ],
         }),
     });
   });

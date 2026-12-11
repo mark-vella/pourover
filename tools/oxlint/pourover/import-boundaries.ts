@@ -1,4 +1,5 @@
 import * as Array from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -20,7 +21,9 @@ type Workspace = { readonly name: string; readonly directory: string; readonly k
 
 type Direction = "packageImportsApp" | "appImportsInfra" | "appImportsApp";
 
-type Crossing = { readonly messageId: Direction | "relativeIntoWorkspace"; readonly target: Workspace };
+type CrossingMessageId = Direction | "relativeIntoWorkspace";
+
+type Crossing = { readonly messageId: CrossingMessageId; readonly target: Workspace };
 
 const OPTIONS_SCHEMA: RuleOptionsSchema = [
   {
@@ -43,7 +46,7 @@ const decodeOptions = Schema.decodeUnknownOption(
 );
 
 const kindOf = (directory: string): Kind => {
-  if (String.startsWith("packages/")(directory)) {
+  if (String.startsWith(directory, "packages/")) {
     return "package";
   }
 
@@ -51,7 +54,7 @@ const kindOf = (directory: string): Kind => {
     return "infra";
   }
 
-  return String.startsWith("apps/")(directory) ? "app" : "tool";
+  return String.startsWith(directory, "apps/") ? "app" : "tool";
 };
 
 const configuredWorkspaces = (options: Context["options"]): ReadonlyArray<Workspace> => {
@@ -59,25 +62,29 @@ const configuredWorkspaces = (options: Context["options"]): ReadonlyArray<Worksp
 
   return Option.match(decodeOptions(first), {
     onNone: () => [],
-    onSome: ({ workspaces }) =>
-      Array.map(Record.toEntries(workspaces), ([name, directory]) => ({ name, directory, kind: kindOf(directory) })),
+    onSome: (parsed) =>
+      Array.map(Record.toEntries(parsed.workspaces), ([name, directory]) => ({
+        name,
+        directory,
+        kind: kindOf(directory),
+      })),
   });
 };
 
-const violation = (from: Workspace, to: Workspace): Direction | undefined => {
+const violation = (from: Workspace, to: Workspace): Option.Option<Direction> => {
   if (from.directory === to.directory) {
-    return undefined;
+    return Option.none();
   }
 
   if (from.kind === "package" && (to.kind === "app" || to.kind === "infra")) {
-    return "packageImportsApp";
+    return Option.some("packageImportsApp");
   }
 
   if (from.kind === "app" && to.kind === "infra") {
-    return "appImportsInfra";
+    return Option.some("appImportsInfra");
   }
 
-  return from.kind === "app" && to.kind === "app" ? "appImportsApp" : undefined;
+  return from.kind === "app" && to.kind === "app" ? Option.some("appImportsApp") : Option.none();
 };
 
 const toPosix = (path: string): string => Function.pipe(path, String.split(NodePath.sep), Array.join("/"));
@@ -85,9 +92,9 @@ const toPosix = (path: string): string => Function.pipe(path, String.split(NodeP
 const isPath = (specifier: string): boolean =>
   specifier === "." ||
   specifier === ".." ||
-  String.startsWith("./")(specifier) ||
-  String.startsWith("../")(specifier) ||
-  String.startsWith("/")(specifier);
+  String.startsWith(specifier, "./") ||
+  String.startsWith(specifier, "../") ||
+  String.startsWith(specifier, "/");
 
 const RUNTIME_SCHEMES = new Set(["node:", "cloudflare:"]);
 
@@ -101,49 +108,51 @@ const filePathOf = Option.liftThrowable((url: URL): string => NodeUrl.fileURLToP
 
 const loaderPathOf = (filename: string, specifier: string): Option.Option<string> =>
   loaderUrlOf(filename, specifier).pipe(
-    Option.filter(({ pathname }) => !ENCODED_SEPARATOR.test(pathname)),
+    Option.filter((url) => !ENCODED_SEPARATOR.test(url.pathname)),
     Option.flatMap(filePathOf),
   );
 
 const destinationsOf = (context: Context, specifier: string): Option.Option<ReadonlyArray<string>> =>
-  Option.map(loaderPathOf(context.filename, specifier), (loaded) =>
-    Array.dedupe(
-      Array.map([loaded, NodePath.resolve(NodePath.dirname(context.filename), specifier)], (path) =>
-        toPosix(NodePath.relative(context.cwd, path)),
+  loaderPathOf(context.filename, specifier).pipe(
+    Option.map((loaded) =>
+      Function.pipe(
+        [loaded, NodePath.resolve(NodePath.dirname(context.filename), specifier)],
+        Array.map((path) => toPosix(NodePath.relative(context.cwd, path))),
+        Array.dedupe,
       ),
     ),
   );
 
 const isWithin = (path: string, directory: string): boolean =>
-  path === directory || String.startsWith(`${directory}/`)(path);
+  path === directory || String.startsWith(path, `${directory}/`);
 
-const packageNameOf = (specifier: string): string | undefined => {
+const packageNameOf = (specifier: string): Option.Option<string> => {
   const [first, second] = String.split(specifier, "/");
 
   if (first === undefined || first === "") {
-    return undefined;
+    return Option.none();
   }
 
-  if (!String.startsWith("@")(first)) {
-    return first;
+  if (!String.startsWith(first, "@")) {
+    return Option.some(first);
   }
 
-  return second === undefined ? undefined : `${first}/${second}`;
+  return second === undefined ? Option.none() : Option.some(`${first}/${second}`);
 };
 
-const scopeOf = (name: string): string | undefined =>
-  String.startsWith("@")(name) ? String.split(name, "/")[0] : undefined;
+const scopeOf = (name: string): Option.Option<string> =>
+  String.startsWith(name, "@") ? Array.head(String.split(name, "/")) : Option.none();
 
-const staticSource = (node: ESTree.Node): string | undefined => {
+const staticSource = (node: ESTree.Node): Option.Option<string> => {
   if (node.type === "Literal" && Predicate.isString(node.value)) {
-    return node.value;
+    return Option.some(node.value);
   }
 
   if (node.type === "TemplateLiteral" && node.expressions.length === 0 && node.quasis.length === 1) {
-    return node.quasis[0]?.value.cooked ?? undefined;
+    return Option.fromNullishOr(node.quasis[0]?.value.cooked);
   }
 
-  return undefined;
+  return Option.none();
 };
 
 const VALUE_DEFINITIONS = new Set<string>([
@@ -159,16 +168,22 @@ const VALUE_DEFINITIONS = new Set<string>([
 const isErased = (node: ESTree.Node | null): boolean =>
   node !== null && (("declare" in node && node.declare) || ("importKind" in node && node.importKind === "type"));
 
-const bindsValue = ({ type, node, parent }: Definition): boolean =>
-  VALUE_DEFINITIONS.has(type) && node.type !== "TSDeclareFunction" && !isErased(node) && !isErased(parent);
+const bindsValue = (definition: Definition): boolean =>
+  VALUE_DEFINITIONS.has(definition.type) &&
+  definition.node.type !== "TSDeclareFunction" &&
+  !isErased(definition.node) &&
+  !isErased(definition.parent);
 
 const resolvesToValue = (context: Context, identifier: ESTree.Node): boolean => {
-  const reference = Array.findFirst(
+  const maybeReference = Array.findFirst(
     context.sourceCode.getScope(identifier).references,
     (candidate) => candidate.identifier === identifier,
   );
 
-  return Option.exists(reference, ({ resolved }) => resolved !== null && Array.some(resolved.defs, bindsValue));
+  return Option.exists(
+    maybeReference,
+    (reference) => reference.resolved !== null && Array.some(reference.resolved.defs, bindsValue),
+  );
 };
 
 const PATH_RESOLUTION =
@@ -185,10 +200,10 @@ type ModuleSource = { readonly node: ESTree.Node; readonly source: string };
 const moduleSources = (context: Context, check: (moduleSource: ModuleSource) => void): Visitor => {
   const decode = (expression: ESTree.Node): void => {
     const node = unwrap(expression);
-    const source = staticSource(node);
+    const maybeSource = staticSource(node);
 
-    if (source !== undefined) {
-      check({ node, source });
+    if (Option.isSome(maybeSource)) {
+      check({ node, source: maybeSource.value });
     }
   };
 
@@ -220,6 +235,7 @@ const moduleSources = (context: Context, check: (moduleSource: ModuleSource) => 
   };
 };
 
+/** Oxlint rule enforcing monorepo workspace dependency directions and package-name imports across workspaces. */
 export const dependencyDirection = defineRule({
   meta: {
     type: "problem",
@@ -249,47 +265,65 @@ export const dependencyDirection = defineRule({
     const deepestFirst = [...workspaces].sort((a, b) => b.directory.length - a.directory.length);
 
     const workspaceAt = (path: string): Option.Option<Workspace> =>
-      Array.findFirst(deepestFirst, ({ directory }) => isWithin(path, directory));
+      Array.findFirst(deepestFirst, (workspace) => isWithin(path, workspace.directory));
 
-    const importerAt = workspaceAt(toPosix(NodePath.relative(context.cwd, context.filename)));
+    const maybeImporter = workspaceAt(toPosix(NodePath.relative(context.cwd, context.filename)));
 
-    if (Option.isNone(importerAt)) {
+    if (Option.isNone(maybeImporter)) {
       return {};
     }
 
-    const importer = importerAt.value;
+    const importer = maybeImporter.value;
 
-    const byName = new Map(Array.map(workspaces, (workspace) => [workspace.name, workspace]));
-    const scopes = new Set(Array.getSomes(Array.map(workspaces, ({ name }) => Option.fromUndefinedOr(scopeOf(name)))));
+    const byName = Function.pipe(
+      workspaces,
+      Array.map((workspace) => [workspace.name, workspace] as const),
+      (entries) => new Map(entries),
+    );
 
-    const crossingOf = (target: Workspace, isRelativePath: boolean): Option.Option<Crossing> => {
-      const messageId: Crossing["messageId"] | undefined =
-        violation(importer, target) ??
-        (isRelativePath && target.directory !== importer.directory ? "relativeIntoWorkspace" : undefined);
+    const scopes = Function.pipe(
+      workspaces,
+      Array.map((workspace) => scopeOf(workspace.name)),
+      Array.getSomes,
+      (values) => new Set(values),
+    );
 
-      return messageId === undefined ? Option.none() : Option.some({ messageId, target });
-    };
+    const crossingOf = (target: Workspace, isRelativePath: boolean): Option.Option<Crossing> =>
+      violation(importer, target).pipe(
+        Option.orElse(() =>
+          isRelativePath && target.directory !== importer.directory
+            ? Option.some<CrossingMessageId>("relativeIntoWorkspace")
+            : Option.none(),
+        ),
+        Option.map((messageId) => ({ messageId, target })),
+      );
 
-    const report = (node: ESTree.Node, source: string, { messageId, target }: Crossing): void =>
-      context.report({ node, messageId, data: { source, target: target.directory, name: target.name } });
+    const report = (node: ESTree.Node, source: string, crossing: Crossing): void =>
+      context.report({
+        node,
+        messageId: crossing.messageId,
+        data: { source, target: crossing.target.directory, name: crossing.target.name },
+      });
 
     // Classify in Node's ESM resolver order: a path, then a URL, then a bare package.
-    const check = ({ node, source }: ModuleSource): void => {
-      if (isPath(source)) {
-        const destinations = destinationsOf(context, source);
+    const check = (moduleSource: ModuleSource): void => {
+      const { node, source } = moduleSource;
 
-        if (Option.isNone(destinations)) {
+      if (isPath(source)) {
+        const maybeDestinations = destinationsOf(context, source);
+
+        if (Option.isNone(maybeDestinations)) {
           context.report({ node, messageId: "unresolvable", data: { source } });
 
           return;
         }
 
-        const crossing = Array.findFirst(destinations.value, (path) =>
+        const maybeCrossing = Array.findFirst(maybeDestinations.value, (path) =>
           Option.flatMap(workspaceAt(path), (target) => crossingOf(target, true)),
         );
 
-        if (Option.isSome(crossing)) {
-          report(node, source, crossing.value);
+        if (Option.isSome(maybeCrossing)) {
+          report(node, source, maybeCrossing.value);
         }
 
         return;
@@ -305,27 +339,28 @@ export const dependencyDirection = defineRule({
         return;
       }
 
-      const name = packageNameOf(source);
+      const maybeName = packageNameOf(source);
 
-      if (name === undefined) {
+      if (Option.isNone(maybeName)) {
         return;
       }
 
+      const name = maybeName.value;
       const target = byName.get(name);
 
       if (target !== undefined) {
-        const crossing = crossingOf(target, false);
+        const maybeCrossing = crossingOf(target, false);
 
-        if (Option.isSome(crossing)) {
-          report(node, source, crossing.value);
+        if (Option.isSome(maybeCrossing)) {
+          report(node, source, maybeCrossing.value);
         }
 
         return;
       }
 
-      const scope = scopeOf(name);
+      const maybeScope = scopeOf(name);
 
-      if (scope !== undefined && scopes.has(scope)) {
+      if (Option.exists(maybeScope, (scope) => scopes.has(scope))) {
         context.report({ node, messageId: "unknownWorkspace", data: { source, name } });
       }
     };
@@ -336,6 +371,7 @@ export const dependencyDirection = defineRule({
 
 const decodeDirectory = Schema.decodeUnknownOption(Schema.Struct({ directory: Schema.String }));
 
+/** Oxlint rule restricting every path import in a module to resolve beneath one configured directory. */
 export const localImportsWithin = defineRule({
   meta: {
     type: "problem",
@@ -368,24 +404,30 @@ export const localImportsWithin = defineRule({
 
     return Option.match(decodeDirectory(first), {
       onNone: () => ({}),
-      onSome: ({ directory }) =>
-        moduleSources(context, ({ node, source }) => {
+      onSome: (parsed) =>
+        moduleSources(context, (moduleSource) => {
+          const { node, source } = moduleSource;
+
           if (!isPath(source)) {
             return;
           }
 
-          const destinations = destinationsOf(context, source);
+          const maybeDestinations = destinationsOf(context, source);
 
-          if (Option.isNone(destinations)) {
+          if (Option.isNone(maybeDestinations)) {
             context.report({ node, messageId: "unresolvable", data: { source } });
 
             return;
           }
 
-          const target = Array.findFirst(destinations.value, (path) => !isWithin(path, directory));
+          const maybeTarget = Array.findFirst(maybeDestinations.value, (path) => !isWithin(path, parsed.directory));
 
-          if (Option.isSome(target)) {
-            context.report({ node, messageId: "outside", data: { source, target: target.value, directory } });
+          if (Option.isSome(maybeTarget)) {
+            context.report({
+              node,
+              messageId: "outside",
+              data: { source, target: maybeTarget.value, directory: parsed.directory },
+            });
           }
         }),
     });
@@ -395,16 +437,17 @@ export const localImportsWithin = defineRule({
 const decodeAllowlist = Schema.decodeUnknownOption(
   Schema.Struct({
     allow: Schema.Array(Schema.String),
-    deny: Schema.Array(Schema.String).pipe(Schema.optional),
+    deny: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     message: Schema.String,
   }),
 );
 
 const matches = (source: string, entries: ReadonlyArray<string>): boolean =>
   Array.some(entries, (entry) =>
-    String.endsWith("/**")(entry) ? String.startsWith(String.slice(0, -2)(entry))(source) : source === entry,
+    String.endsWith(entry, "/**") ? String.startsWith(source, String.slice(entry, 0, -2)) : source === entry,
   );
 
+/** Oxlint rule allowing only listed package specifiers (minus denied ones) in a module. */
 export const allowedPackages = defineRule({
   meta: {
     type: "problem",
@@ -446,18 +489,21 @@ export const allowedPackages = defineRule({
 
     return Option.match(decodeAllowlist(first), {
       onNone: () => ({}),
-      onSome: ({ allow, deny = [], message }) =>
-        moduleSources(context, ({ node, source }) => {
-          if (isPath(source) || (matches(source, allow) && !matches(source, deny))) {
+      onSome: (parsed) =>
+        moduleSources(context, (moduleSource) => {
+          const { node, source } = moduleSource;
+
+          if (isPath(source) || (matches(source, parsed.allow) && !matches(source, parsed.deny))) {
             return;
           }
 
-          context.report({ node, messageId: "notAllowed", data: { source, message } });
+          context.report({ node, messageId: "notAllowed", data: { source, message: parsed.message } });
         }),
     });
   },
 });
 
+/** Oxlint plugin registering Pourover's import boundary rules. */
 // @public -- oxlint `jsPlugins` load this module's default export.
 export default definePlugin({
   meta: { name: "pourover-import-boundaries" },

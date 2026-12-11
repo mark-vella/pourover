@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -33,41 +34,41 @@ import { UserId } from "@pourover/onboarding/UserId";
 
 import { cloudflareDomainProviders } from "../src/providers.ts";
 import { DrillEntry, Placed } from "./account-case-retention/DrillLog.ts";
-import { STACK, STAGE, declaredClasses, drill, hostedClasses } from "./account-case-retention/DrillStack.ts";
+import * as DrillStack from "./account-case-retention/DrillStack.ts";
 import { caseTimings, drillProfile } from "./account-case-retention/worker.ts";
 import { makeEvidence } from "./domain-placement/Evidence.ts";
 import { readInventory, requireTargetsGone } from "./domain-placement/Inventory.ts";
-import { alchemyTelemetryOff, requireAbsent, runOwned } from "./domain-placement/Lifecycle.ts";
+import * as Lifecycle from "./domain-placement/Lifecycle.ts";
 
 const CASE_USER = "u-u8-case";
 
 const REMINDED_USER = "u-u8-remind";
 
 /**
- * The waits inside the work are bounded at 720 s together, and the measured deploy took 29 s. The test's timeout leaves
- * 2 minutes past this budget for the baseline and the measured 18-second destroy and verify.
+ * Duration bounding the drill work; the waits inside are bounded at 720 s together, the measured deploy took 29 s,
+ * and the test timeout leaves 2 minutes past this budget for baseline, destroy, and verify.
  */
 const WORK_BUDGET = Duration.minutes(15);
 
-const options = { providers: cloudflareDomainProviders, state: Alchemy.localState(), stage: STAGE };
+const options = { providers: cloudflareDomainProviders, state: Alchemy.localState(), stage: DrillStack.STAGE };
 
 const { test, deploy, destroy } = Test.make(options);
 
 const census = TestCore.withProviders(
-  Effect.map(readInventory(STACK, STAGE), ({ inventory }) => inventory),
+  Effect.map(readInventory(DrillStack.STACK, DrillStack.STAGE), (result) => result.inventory),
   options,
-  STACK,
+  DrillStack.STACK,
 );
 
-/** A namespace is named `<script>_<class>`. */
+/** Returns the Durable Object class suffix from a namespace named `<script>_<class>`. */
 const classOf = (namespace: { readonly name: string; readonly script: string | null }) =>
-  namespace.script !== null && String.startsWith(`${namespace.script}_`)(namespace.name)
-    ? String.slice(namespace.script.length + 1)(namespace.name)
+  namespace.script !== null && Function.pipe(namespace.name, String.startsWith(`${namespace.script}_`))
+    ? Function.pipe(namespace.name, String.slice(namespace.script.length + 1))
     : namespace.name;
 
 /**
- * A fresh Worker answers 404 or 5xx, or nothing, until the edge converges (`@alchemy.run/test/src/Http.ts:13-35`). Any other
- * status, such as a refused capability, fails at once.
+ * Returns whether an HTTP error is a fresh Worker cold-start 404, 5xx, or transport error before edge convergence
+ * (`@alchemy.run/test/src/Http.ts:13-35`).
  */
 const isColdStart = (error: HttpClientError.HttpClientError) =>
   Predicate.isTagged(error.reason, "TransportError") ||
@@ -75,9 +76,7 @@ const isColdStart = (error: HttpClientError.HttpClientError) =>
 
 const untilWarm = (times: number) => ({ while: isColdStart, schedule: Schedule.spaced("1 second"), times });
 
-const Entries = Schema.Array(DrillEntry);
-
-/** Effect redacts the `cookie` header (`effect/src/http/Headers.ts:503-511`), so the capability travels in it. */
+/** Builds a cookie header carrying the redacted drill capability (`effect/src/http/Headers.ts:503-511`). */
 const drillCookie = (capability: Redacted.Redacted, userId?: string) => {
   const session = Array.map(Array.fromNullishOr(userId), (id) => `session=${id}`);
 
@@ -90,20 +89,24 @@ const drillLog = (url: string, capability: Redacted.Redacted) =>
   ).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.retry(untilWarm(60)),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(Entries)),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(DrillEntry))),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
   );
 
-const clientFor = Effect.fnUntraced(function* (url: string, userId: string, capability: Redacted.Redacted) {
+const clientFor = Effect.fnUntraced(function* (
+  url: string,
+  auth: { readonly userId: string; readonly capability: Redacted.Redacted },
+) {
   const http = yield* HttpClient.HttpClient;
 
   const withCookie = HttpClient.mapRequest(
     http,
-    HttpClientRequest.setHeader("cookie", drillCookie(capability, userId)),
+    HttpClientRequest.setHeader("cookie", drillCookie(auth.capability, auth.userId)),
   );
 
-  const protocol = yield* Layer.build(
-    Domain.protocolHttp(url).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie))),
+  const protocol = yield* Domain.protocolHttp(url).pipe(
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie)),
+    Layer.build,
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
@@ -117,11 +120,11 @@ const untilServed = {
 
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }));
 
-const reapply = (ingress: string, key: Redacted.Redacted, userId: string) =>
+const reapply = (ingress: string, target: { readonly key: Redacted.Redacted; readonly userId: string }) =>
   HttpClient.execute(
     HttpClientRequest.post(`${ingress}${CLIENT_MAINTENANCE_REAPPLY_PATH}`).pipe(
-      HttpClientRequest.bearerToken(key),
-      HttpClientRequest.bodyJsonUnsafe({ target: userId }),
+      HttpClientRequest.bearerToken(target.key),
+      HttpClientRequest.bodyJsonUnsafe({ target: target.userId }),
     ),
   ).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -130,32 +133,41 @@ const reapply = (ingress: string, key: Redacted.Redacted, userId: string) =>
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
   );
 
-const ofUser = <Tag extends DrillEntry["_tag"]>(entries: ReadonlyArray<DrillEntry>, tag: Tag, userId: string) =>
+const ofUser = <Tag extends DrillEntry["_tag"]>(
+  entries: ReadonlyArray<DrillEntry>,
+  filter: { readonly tag: Tag; readonly userId: string },
+) =>
   Array.filter(
     entries,
     (entry): entry is Types.ExtractTag<DrillEntry, Tag> =>
-      Predicate.isTagged(entry, tag) && Predicate.hasProperty(entry, "userId") && entry.userId === userId,
+      Predicate.isTagged(entry, filter.tag) && Predicate.hasProperty(entry, "userId") && entry.userId === filter.userId,
   );
 
 const placedOf = (entries: ReadonlyArray<DrillEntry>) => Array.filter(entries, Schema.is(Placed));
 
 const placementOf = (entries: ReadonlyArray<DrillEntry>) => {
   const placed = placedOf(entries);
-  const classes = Array.sort(Array.dedupe(Array.map(placed, ({ className }) => className)), Order.String);
+
+  const classes = Function.pipe(
+    placed,
+    Array.map((entry) => entry.className),
+    Array.dedupe,
+    Array.sort(Order.String),
+  );
 
   return Array.map(classes, (className) => {
-    const where = Array.dedupe(
-      Array.map(
-        Array.filter(placed, (entry) => entry.className === className),
-        ({ inObject, jurisdiction }) => (inObject ? (jurisdiction ?? "unrestricted") : "outside"),
-      ),
+    const where = Function.pipe(
+      placed,
+      Array.filter((entry) => entry.className === className),
+      Array.map((entry) => (entry.inObject ? (entry.jurisdiction ?? "unrestricted") : "outside")),
+      Array.dedupe,
     );
 
     return `${className} ${Array.join(where, ",")}`;
   });
 };
 
-/** A delivery runs no earlier than its timer and, short of a failed delivery, within a small scheduling margin. */
+/** Duration slack bounding alert delivery past its timer under normal scheduling. */
 const ALERT_SLACK = Duration.seconds(10);
 
 const alertFloor = new Map([
@@ -164,22 +176,37 @@ const alertFloor = new Map([
   ["expired", caseTimings.expiry],
 ]);
 
-const ErasedCounts = Schema.Struct({
-  counts: Schema.Struct({ events: Schema.Int, receipts: Schema.Int, outbox: Schema.Int, scheduled: Schema.Int }),
-});
-
-const PurgedCount = Schema.Struct({ purged: Schema.Int });
-
-const ViewInputs = Schema.TaggedStruct("Erased", { inputs: Schema.Int });
-
-const SeededCheckpoint = Schema.Struct({ before: Schema.Int, after: Schema.Int });
-
 const erasureOutcome = (result: Schema.Json) =>
   Option.firstSomeOf([
-    Option.map(Schema.decodeUnknownOption(ErasedCounts)(result), ({ counts }) => ({ counts })),
-    Option.map(Schema.decodeUnknownOption(PurgedCount)(result), ({ purged }) => ({ purged })),
-    Option.map(Schema.decodeUnknownOption(ViewInputs)(result), ({ inputs }) => ({ inputs })),
-    Option.map(Schema.decodeUnknownOption(SeededCheckpoint)(result), (seeded) => ({ seeded })),
+    Function.pipe(
+      result,
+      Schema.decodeUnknownOption(
+        Schema.Struct({
+          counts: Schema.Struct({
+            events: Schema.Int,
+            receipts: Schema.Int,
+            outbox: Schema.Int,
+            scheduled: Schema.Int,
+          }),
+        }),
+      ),
+      Option.map((decoded) => ({ counts: decoded.counts })),
+    ),
+    Function.pipe(
+      result,
+      Schema.decodeUnknownOption(Schema.Struct({ purged: Schema.Int })),
+      Option.map((decoded) => ({ purged: decoded.purged })),
+    ),
+    Function.pipe(
+      result,
+      Schema.decodeUnknownOption(Schema.TaggedStruct("Erased", { inputs: Schema.Int })),
+      Option.map((decoded) => ({ inputs: decoded.inputs })),
+    ),
+    Function.pipe(
+      result,
+      Schema.decodeUnknownOption(Schema.Struct({ before: Schema.Int, after: Schema.Int })),
+      Option.map((seeded) => ({ seeded })),
+    ),
   ]).pipe(Option.getOrElse(() => ({ other: result })));
 
 test(
@@ -193,7 +220,7 @@ test(
 
     const work = Effect.gen(function* () {
       yield* note("deploy");
-      const output = yield* deploy(drill);
+      const output = yield* deploy(DrillStack.drill);
       const { url, ingress, capability, maintenanceKey } = output;
 
       yield* Ref.set(scripts, [output.onboardingScript, output.ingressScript]);
@@ -201,13 +228,13 @@ test(
 
       yield* Ref.set(
         namespaces,
-        Array.map(deployed.namespaces, ({ id }) => id),
+        Array.map(deployed.namespaces, (namespace) => namespace.id),
       );
       yield* note("deployed", { scripts: [output.onboardingScript, output.ingressScript], census: deployed });
 
       yield* drillLog(url, capability);
-      const client = yield* clientFor(url, CASE_USER, capability);
-      const reminded = yield* clientFor(url, REMINDED_USER, capability);
+      const client = yield* clientFor(url, { userId: CASE_USER, capability });
+      const reminded = yield* clientFor(url, { userId: REMINDED_USER, capability });
       const target = UserId.make(CASE_USER);
 
       yield* client.StopReminders({ userId: target }).pipe(Effect.retry(untilServed));
@@ -246,7 +273,7 @@ test(
         atLeast: { stream: restarted.stream, version: restarted.version },
       });
 
-      const answer = yield* reapply(ingress, maintenanceKey, CASE_USER);
+      const answer = yield* reapply(ingress, { key: maintenanceKey, userId: CASE_USER });
       const afterReapply = yield* client.ClientProgress.get(target);
 
       yield* note("reapplied", {
@@ -263,48 +290,60 @@ test(
         Effect.repeat({
           schedule: Schedule.spaced("2 seconds"),
           until: (logged) =>
-            Array.some(placedOf(logged), ({ className }) => className === "Onboarding.ReminderDeliveryPolicy"),
+            Array.some(placedOf(logged), (entry) => entry.className === "Onboarding.ReminderDeliveryPolicy"),
         }),
         Effect.timeout("4 minutes"),
       );
 
       const openedAt = DateTime.toEpochMillis(opened.openedAt);
 
-      const alerts = Array.map(ofUser(afterErase, "Alerted", CASE_USER), ({ stage, at }) => ({
-        stage,
-        afterOpen: at - openedAt,
+      const alerts = Array.map(ofUser(afterErase, { tag: "Alerted", userId: CASE_USER }), (entry) => ({
+        stage: entry.stage,
+        afterOpen: entry.at - openedAt,
       }));
 
-      const onTime = Array.map(alerts, ({ stage, afterOpen }) => {
-        const floor = Duration.toMillis(alertFloor.get(stage) ?? Duration.infinity);
+      const onTime = Array.map(alerts, (alert) => {
+        const floor = Duration.toMillis(alertFloor.get(alert.stage) ?? Duration.infinity);
 
-        return `${stage} ${afterOpen >= floor && afterOpen < floor + Duration.toMillis(ALERT_SLACK)}`;
+        return `${alert.stage} ${alert.afterOpen >= floor && alert.afterOpen < floor + Duration.toMillis(ALERT_SLACK)}`;
       });
 
-      const erasures = Array.map(ofUser(entries, "Erased", CASE_USER), ({ call, result }) => ({
-        call,
-        ...erasureOutcome(result),
+      const erasures = Array.map(ofUser(entries, { tag: "Erased", userId: CASE_USER }), (entry) => ({
+        call: entry.call,
+        ...erasureOutcome(entry.result),
       }));
 
-      const stored = ofUser(entries, "Stored", CASE_USER);
+      const stored = ofUser(entries, { tag: "Stored", userId: CASE_USER });
 
-      const viewScans = Array.dedupe(
-        Array.map(
-          Array.filter(ofUser(entries, "Scanned", CASE_USER), ({ seqs }) => Array.isReadonlyArrayNonEmpty(seqs)),
-          ({ seqs, holdingProfile }) => `${Math.max(...seqs)} ${holdingProfile.length > 0}`,
-        ),
+      const viewScans = Function.pipe(
+        ofUser(entries, { tag: "Scanned", userId: CASE_USER }),
+        Array.filter((entry) => Array.isReadonlyArrayNonEmpty(entry.seqs)),
+        Array.map((entry) => `${Math.max(...entry.seqs)} ${entry.holdingProfile.length > 0}`),
+        Array.dedupe,
       );
 
       const snapshot = (command: string) =>
-        Array.map(
-          Array.filter(stored, (row) => row.command === command),
-          ({ version, events, receipts, scheduled }) => ({ version, events, receipts, scheduled }),
+        Function.pipe(
+          stored,
+          Array.filter((row) => row.command === command),
+          Array.map((row) => ({
+            version: row.version,
+            events: row.events,
+            receipts: row.receipts,
+            scheduled: row.scheduled,
+          })),
         );
 
-      const classes = Array.sort(Array.map(deployed.namespaces, classOf), Order.String);
+      const classes = Function.pipe(deployed.namespaces, Array.map(classOf), Array.sort(Order.String));
 
       const placed = placedOf(entries);
-      const placedClasses = Array.sort(Array.dedupe(Array.map(placed, ({ className }) => className)), Order.String);
+
+      const placedClasses = Function.pipe(
+        placed,
+        Array.map((entry) => entry.className),
+        Array.dedupe,
+        Array.sort(Order.String),
+      );
 
       yield* note("observed", {
         openedAt: DateTime.formatIso(opened.openedAt),
@@ -312,7 +351,7 @@ test(
         onTime,
         erasures,
         stored,
-        scans: ofUser(entries, "Scanned", CASE_USER),
+        scans: ofUser(entries, { tag: "Scanned", userId: CASE_USER }),
         placed,
         classes,
         erased: erased?._tag ?? null,
@@ -321,29 +360,35 @@ test(
         afterReapply: afterReapply?._tag ?? null,
       });
 
-      const idsNamed = Array.every(
-        Array.filter(placed, ({ className }) => className !== "CaseErasureLedger"),
-        ({ className, key, idName }) => idName === `${className}/${key}`,
+      const idsNamed = Function.pipe(
+        placed,
+        Array.filter((entry) => entry.className !== "CaseErasureLedger"),
+        Array.every((entry) => entry.idName === `${entry.className}/${entry.key}`),
       );
 
-      expect({ classes, placedClasses }).toStrictEqual({ classes: declaredClasses, placedClasses: hostedClasses });
+      expect({ classes, placedClasses }).toStrictEqual({
+        classes: DrillStack.declaredClasses,
+        placedClasses: DrillStack.hostedClasses,
+      });
 
       expect({
         viewProfileBefore,
         erased: Predicate.isTagged(erased, "NotStarted") ? erased.reminders : (erased?._tag ?? null),
-        alerted: Array.map(alerts, ({ stage }) => stage),
+        alerted: Array.map(alerts, (alert) => alert.stage),
         onTime,
         erasures,
-        viewHoldsProfile: Array.dropWhile(viewScans, (scan) => !String.startsWith("8 ")(scan)),
-        beforeExpiry: Array.map(snapshot("ExpireAccountCase"), ({ scheduled }) => scheduled),
+        viewHoldsProfile: Array.dropWhile(viewScans, (scan) => !Function.pipe(scan, String.startsWith("8 "))),
+        beforeExpiry: Array.map(snapshot("ExpireAccountCase"), (row) => row.scheduled),
         confirmed: snapshot("ConfirmCaseErased"),
         restarted: [restarted.reply.state, restarted.reply.next],
         state: Predicate.isTagged(state, "NeedsProfile")
           ? { reminders: state.reminders, generation: state.generation }
           : (state?._tag ?? null),
-        atRestart: Array.map(snapshot("StartOnboarding"), ({ receipts, ...row }) => ({
-          ...row,
-          receipts: Array.map(receipts, ({ version }) => version),
+        atRestart: Array.map(snapshot("StartOnboarding"), (row) => ({
+          version: row.version,
+          events: row.events,
+          scheduled: row.scheduled,
+          receipts: Array.map(row.receipts, (receipt) => receipt.version),
         })),
         reapplied: {
           version: answer.version,
@@ -430,46 +475,57 @@ test(
     });
 
     const verify = Effect.gen(function* () {
-      const after = yield* requireAbsent(census, "");
+      const after = yield* Lifecycle.requireAbsent(census, "");
       const ownedScripts = yield* Ref.get(scripts);
       const ownedNamespaces = yield* Ref.get(namespaces);
-      const targets = yield* TestCore.withProviders(requireTargetsGone(ownedScripts, ownedNamespaces), options, STACK);
+
+      const targets = yield* TestCore.withProviders(
+        requireTargetsGone(ownedScripts, ownedNamespaces),
+        options,
+        DrillStack.STACK,
+      );
 
       yield* note("verified", { after, targets });
 
       return after;
     });
 
-    const outcome = yield* Effect.exit(
-      runOwned({
-        baseline: Effect.tap(Effect.andThen(alchemyTelemetryOff, requireAbsent(census, "")), (baseline) =>
-          note("baseline", { baseline }),
-        ),
-        started: note("started"),
-        work,
-        budget: WORK_BUDGET,
-        destroy: Effect.andThen(note("destroy"), destroy(drill)),
-        verify,
-        evidence: (exits) =>
-          Effect.flatMap(Ref.get(ledger), (entries) =>
-            encodeEvidence({
-              summary: {
-                work: Exit.isSuccess(exits.work),
-                cleanup: Exit.isSuccess(exits.cleanup),
-                verify: Exit.isSuccess(exits.verify),
-              },
-              ledger: entries,
-            }).pipe(
-              Effect.orDie,
-              Effect.flatMap((text) => fs.writeFileString(evidencePath, text)),
-            ),
-          ),
+    const outcome = yield* Lifecycle.runOwned({
+      baseline: Effect.gen(function* () {
+        yield* Lifecycle.alchemyTelemetryOff;
+        const baseline = yield* Lifecycle.requireAbsent(census, "");
+        yield* note("baseline", { baseline });
+
+        return baseline;
       }),
-    );
+      started: note("started"),
+      work,
+      budget: WORK_BUDGET,
+      destroy: Effect.gen(function* () {
+        yield* note("destroy");
+
+        return yield* destroy(DrillStack.drill);
+      }),
+      verify,
+      evidence: Effect.fnUntraced(function* (exits) {
+        const entries = yield* Ref.get(ledger);
+
+        const text = yield* encodeEvidence({
+          summary: {
+            work: Exit.isSuccess(exits.work),
+            cleanup: Exit.isSuccess(exits.cleanup),
+            verify: Exit.isSuccess(exits.verify),
+          },
+          ledger: entries,
+        }).pipe(Effect.orDie);
+
+        yield* fs.writeFileString(evidencePath, text);
+      }),
+    }).pipe(Effect.exit);
 
     if (Exit.isFailure(outcome)) {
       const entries = yield* Ref.get(ledger);
-      const failed = yield* Effect.orDie(encodeEvidence({ ledger: entries }));
+      const failed = yield* encodeEvidence({ ledger: entries }).pipe(Effect.orDie);
 
       yield* fs.writeFileString(`${evidencePath}.failed.json`, failed).pipe(Effect.ignore);
     }

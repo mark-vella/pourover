@@ -18,7 +18,7 @@ import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { DeleteAccount } from "../src/Client/DeleteAccount.command.ts";
 import { Generation } from "../src/Client/Generation.ts";
-import { RemindClient } from "../src/Client/RemindClient.command.ts";
+import { RemindClient, type ReminderStage } from "../src/Client/RemindClient.command.ts";
 import { DeliveryKey, ReminderMail } from "../src/Client/ReminderMail.external.ts";
 import { ReminderOffsets } from "../src/Client/ReminderOffsets.ts";
 import { SaveProfile } from "../src/Client/SaveProfile.command.ts";
@@ -31,7 +31,7 @@ import { erasesEveryCase } from "./erasesEveryCase.ts";
 import { errorLines, makeLogLines } from "./logLines.ts";
 import { settle } from "./settle.ts";
 
-const mail = (stage: "12h" | "1w" | "1m", deliveryKey: string) => ({
+const mail = (stage: ReminderStage, deliveryKey: string) => ({
   userId: UserId.make("u-sam"),
   stage,
   deliveryKey: DeliveryKey.make(deliveryKey),
@@ -57,17 +57,15 @@ const hostedOn = Effect.fnUntraced(function* (
   const hosted = yield* Layer.build(
     Onboarding.layer(
       onboardingHandlers("record", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send })),
-            AccountStatus.toLayer(
-              Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void }),
-            ),
-            erasesEveryCase,
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+        Layer.provide([
+          ReminderOffsets.layer,
+          ReminderMail.toLayer(Effect.succeed({ send })),
+          AccountStatus.toLayer(
+            Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void }),
           ),
-        ),
+          erasesEveryCase,
+          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+        ]),
       ),
     ).pipe(Layer.provide(platform.layer)),
   );
@@ -82,13 +80,15 @@ const hostedOn = Effect.fnUntraced(function* (
   return onboardings;
 });
 
+type LaterCommand = "submit" | "stop" | "delete";
+
 const laterCommands = {
   submit: Submit.make({ userId: target }),
   stop: StopReminders.make({ userId: target }),
   delete: DeleteAccount.make({ userId: target }),
 };
 
-const deliveredLater = Effect.fnUntraced(function* (commands: ReadonlyArray<keyof typeof laterCommands>) {
+const deliveredLater = Effect.fnUntraced(function* (commands: ReadonlyArray<LaterCommand>) {
   const sent = yield* Ref.make<ReadonlyArray<Sent>>([]);
   const platform = InMemory.make({ manual: true, now: () => Date.parse("2026-10-27T21:00:00Z") });
   const onboardings = yield* hostedOn(platform, (args) => Ref.update(sent, (earlier) => [...earlier, args]));

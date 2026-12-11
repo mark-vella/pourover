@@ -5,6 +5,7 @@ import * as Domain from "@alchemy.run/domain";
 import { UserId } from "../UserId.ts";
 import { Generation } from "./Generation.ts";
 
+/** Event recording that an abandoned onboarding workflow expired, returning it to NotStarted and queueing history erasure. */
 export class WorkflowExpired extends Domain.Event(
   "WorkflowExpired",
   {
@@ -17,6 +18,7 @@ export class WorkflowExpired extends Domain.Event(
   },
 ) {}
 
+/** Command that expires an abandoned workflow when it is still incomplete or churned in the targeted generation. */
 export class ExpireWorkflow extends Domain.Command(
   "ExpireWorkflow",
   {

@@ -16,6 +16,10 @@ import { ResetToken } from "./domain/ResetToken.ts";
  */
 const StopRemindersSearch = { "stop-reminders": Schema.String.pipe(Schema.Array, Schema.optional) };
 
+/** Union of all client application routes. */
+export type ApplicationRoute = typeof ApplicationRoute.Type;
+
+/** Route union for all client application addresses, keeping raw string arrays on search fields so unrecognized values are preserved. */
 export const ApplicationRoute = Route.union({
   Home: Route.make("/"),
   Login: Route.make("/login", { search: StopRemindersSearch }),
@@ -27,58 +31,62 @@ export const ApplicationRoute = Route.union({
   NotFound: Route.make("/*"),
 });
 
-export type ApplicationRoute = typeof ApplicationRoute.Type;
-
-export const LoggedOutRoute = ApplicationRoute.subset(["Home", "Login", "ResetPassword", "NotFound"]);
-
+/** Subset of application routes rendered by the signed-out shell. */
 export type LoggedOutRoute = typeof LoggedOutRoute.Type;
 
-export const LoggedInRoute = ApplicationRoute.subset(["Onboarding", "Account", "NotFound"]);
+/** Route subset for the signed-out shell. */
+export const LoggedOutRoute = ApplicationRoute.subset(["Home", "Login", "ResetPassword", "NotFound"]);
 
+/** Subset of application routes rendered by the signed-in shell. */
 export type LoggedInRoute = typeof LoggedInRoute.Type;
 
+/** Route subset for the signed-in shell. */
+export const LoggedInRoute = ApplicationRoute.subset(["Onboarding", "Account", "NotFound"]);
+
 /**
- * The route a signed-in page holds at an address. A logged-out address sends a signed-in visitor on, as the landing
- * does: home and the login page to onboarding, keeping the reminder mail's stop, and a reset link to the account page.
+ * Maps any application route to the signed-in route its shell holds, forwarding home and login to onboarding
+ * (preserving reminder-stop search) and reset-password to account.
  */
 export const signedInRoute = (route: ApplicationRoute): LoggedInRoute =>
   ApplicationRoute.match(route, {
     Home: () => LoggedInRoute.Onboarding(),
-    Login: ({ search }) => LoggedInRoute.Onboarding({ search }),
+    Login: (login) => LoggedInRoute.Onboarding({ search: login.search }),
     Onboarding: (onboarding) => onboarding,
     Account: (account) => account,
     ResetPassword: () => LoggedInRoute.Account(),
     NotFound: (notFound) => notFound,
   });
 
-/** The routes the login page shows: the sign-in form and the reset link's page. */
-export const LoginPageRoute = ApplicationRoute.subset(["Login", "ResetPassword"]);
-
+/** Subset of routes handled by the login page. */
 export type LoginPageRoute = typeof LoginPageRoute.Type;
 
-const lastOf = <A>(values: ReadonlyArray<A> | undefined): Option.Option<A> =>
-  Function.pipe(Option.fromNullishOr(values), Option.flatMap(Array.last));
+/** Route subset for the login page: the sign-in form and the password-reset link screen. */
+export const LoginPageRoute = ApplicationRoute.subset(["Login", "ResetPassword"]);
 
-/** The search of a login or onboarding address that asks to stop reminders, as the reminder mail's link does. */
-export const stopRemindersSearch = (stopReminders: boolean): { readonly "stop-reminders"?: ReadonlyArray<string> } =>
+const lastOf: <A>(values: ReadonlyArray<A> | undefined) => Option.Option<A> = Function.flow(
+  Option.fromNullishOr,
+  Option.flatMap(Array.last),
+);
+
+/** Builds the search object for a login or onboarding address requesting reminder opt-out. */
+export const stopRemindersSearch = (
+  stopReminders: boolean,
+): { readonly "stop-reminders"?: ReadonlyArray<string> | undefined } =>
   stopReminders ? { "stop-reminders": [""] } : {};
 
-/** Whether the address carries the reminder mail's stop, with or without a value. */
+/** Reports whether the route carries the reminder-mail stop query parameter, with or without a value. */
 export const carriesStopReminders = (route: ApplicationRoute): boolean =>
   (ApplicationRoute.guards.Login(route) || ApplicationRoute.guards.Onboarding(route)) &&
   Option.isSome(lastOf(route.search["stop-reminders"]));
 
-/** Whether Better Auth sent an expired or used sign-in link back to the account page. */
+/** Reports whether Better Auth redirected an expired or used sign-in link to the account page. */
 export const linkExpired = (route: ApplicationRoute): boolean =>
   ApplicationRoute.guards.Account(route) && Option.contains(lastOf(route.search.error), "INVALID_TOKEN");
 
-/** The token a reset link carries. An empty `token` is no token, so that address opens the request form. */
+/** Extracts the non-empty redacted token from a password-reset route, treating an empty `token` as absent. */
 export const resetTokenOf = (route: ApplicationRoute): Option.Option<ResetToken> =>
   ApplicationRoute.guards.ResetPassword(route)
-    ? Function.pipe(
-        lastOf(route.search.token),
-        Option.filter((token) => token.pipe(Redacted.value, String.isNonEmpty)),
-      )
+    ? Function.pipe(lastOf(route.search.token), Option.filter(Function.flow(Redacted.value, String.isNonEmpty)))
     : Option.none();
 
 const PATH_AND_REST = /^([^?#]*)(.*)$/su;
@@ -86,18 +94,18 @@ const PATH_AND_REST = /^([^?#]*)(.*)$/su;
 const decodes = Option.liftThrowable(decodeURIComponent);
 
 const readableSegment = (segment: string): string =>
-  Option.isSome(decodes(segment)) ? segment : String.replaceAll("%", "%25")(segment);
+  Option.isSome(decodes(segment)) ? segment : Function.pipe(segment, String.replaceAll("%", "%25"));
 
 /**
- * The address with every path segment the routes cannot decode escaped as it is written, so `/%zz` reads as the
- * not-found page for `/%zz`. The Router dies on an address whose path does not decode, and its message names the
- * whole address, search included. The search is left as it is: one that does not decode reads as the not-found page.
+ * Escapes undecodable path segments in an address so `/%zz` resolves to the not-found page instead of crashing the
+ * Router with the full address (including search tokens) in the error message.
  */
 export const readableHref = (href: string): string => {
   const [, path = "", rest = ""] = PATH_AND_REST.exec(href) ?? [];
+  const readablePath = Function.pipe(path, String.split("/"), Array.map(readableSegment), Array.join("/"));
 
-  return `${Array.join(Array.map(String.split(path, "/"), readableSegment), "/")}${rest}`;
+  return `${readablePath}${rest}`;
 };
 
-/** The path a not-found address names, with its leading slash, for the page's copy. */
+/** Formats a not-found route's unmatched path with a leading slash for display copy. */
 export const notFoundPath = (route: Types.ExtractTag<ApplicationRoute, "NotFound">): string => `/${route.params["*"]}`;

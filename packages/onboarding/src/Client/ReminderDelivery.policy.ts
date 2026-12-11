@@ -6,6 +6,7 @@ import { ClientOnboarding, isRemindable } from "./ClientOnboarding.aggregate.ts"
 import { ReminderDue } from "./RemindClient.command.ts";
 import { ReminderMail, deliveryKeyOf } from "./ReminderMail.external.ts";
 
+/** Policy that sends each due onboarding reminder while its generation remains remindable. */
 export class ReminderDelivery extends Domain.Policy(
   "ReminderDelivery",
   {
@@ -18,13 +19,15 @@ export class ReminderDelivery extends Domain.Policy(
   },
 ) {}
 
+/** Layer that implements ReminderDelivery with a 9-second per-delivery timeout and swallows undeliverable failures. */
 export const ReminderDeliveryLive = ReminderDelivery.toLayer(
   Effect.gen(function* () {
     const reminderMail = yield* ReminderMail;
     const onboardings = yield* ClientOnboarding;
 
     return Effect.fn(
-      function* ({ source, event, envelope }) {
+      function* (delivery) {
+        const { source, event, envelope } = delivery;
         // A queue drain runs the rows it listed earlier, after any later commit (patched @alchemy.run/domain
         // src/DurableObjects.ts:699), and a delivery carries no state, so read the current one.
         const current = yield* onboardings.get(source);
@@ -43,10 +46,14 @@ export const ReminderDeliveryLive = ReminderDelivery.toLayer(
       Effect.timeout("9 seconds"),
       // Domain annotates the line with the delivery's domain.key, domain.seq and domain.event (@alchemy.run/domain
       // src/Kernel.ts:187-191, :2450-2454); userId, stage and deliveryKey are the fields `Reminder not sent` names.
-      (effect, { source, event, envelope }) =>
+      (effect, delivery) =>
         Effect.tapErrorTag(effect, "TimeoutError", () =>
           Effect.logError("Reminder delivery timed out").pipe(
-            Effect.annotateLogs({ userId: source.id, stage: event.stage, deliveryKey: deliveryKeyOf(envelope) }),
+            Effect.annotateLogs({
+              userId: delivery.source.id,
+              stage: delivery.event.stage,
+              deliveryKey: deliveryKeyOf(delivery.envelope),
+            }),
           ),
         ),
       Effect.orDie,

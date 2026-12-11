@@ -21,34 +21,7 @@ import { makeAuthOptions } from "@pourover/auth/AuthOptions";
 
 import { cloudflareDomainProviders } from "../../src/providers.ts";
 import { destroyUnlessKept } from "../Scenario.ts";
-import {
-  type ControlEdit,
-  assertionFor,
-  backofficeStack,
-  clientEmail,
-  configuredBackoffice,
-  editUser,
-  emailLookups,
-  fixtureCounts,
-  identity,
-  keyRequests,
-  keySet,
-  makeSigner,
-  nativeAnswer,
-  nativeCall,
-  nativeLostAnswer,
-  ownerEmail,
-  postJson,
-  ready,
-  send,
-  sentMail,
-  setKeys,
-  setSessionOutage,
-  signUpAndIn,
-  snapshot,
-  storedAccounts,
-  viaBinding,
-} from "./backoffice/client.ts";
+import * as Backoffice from "./backoffice/client.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: cloudflareDomainProviders,
@@ -56,7 +29,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   dev: true,
 });
 
-const Stack = backofficeStack("PouroverBackofficeAdmission", configuredBackoffice, "generated");
+const Stack = Backoffice.backofficeStack("PouroverBackofficeAdmission", Backoffice.configuredBackoffice, "generated");
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 
@@ -82,32 +55,42 @@ const adminRoutes = [
   "/admin/list-users",
 ];
 
+const endedLabel = (elapsed: number) => {
+  if (elapsed >= 6000) {
+    return `${elapsed} ms`;
+  }
+
+  return elapsed >= 2_900 ? "at the deadline" : "before it";
+};
+
 test(
   "admits only the owner's two credentials, closes admin HTTP, follows key rotation and fails closed on key outages",
   Effect.gen(function* () {
     const { gateway, probe, keys } = yield* stack;
-    const k1 = yield* makeSigner("k1");
-    const k2 = yield* makeSigner("k2");
+    const k1 = yield* Backoffice.makeSigner("k1");
+    const k2 = yield* Backoffice.makeSigner("k2");
 
-    yield* HttpClientRequest.get(`${keys}/__fixture`).pipe(send, ready);
-    yield* ready(viaBinding(probe, "GET", "/__control"));
-    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(send, ready);
-    yield* setKeys(keys, keySet(k1));
+    yield* HttpClientRequest.get(`${keys}/__fixture`).pipe(Backoffice.send, Backoffice.ready);
+    yield* Backoffice.ready(Backoffice.viaBinding(probe, "GET", "/__control"));
+    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(Backoffice.send, Backoffice.ready);
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k1));
 
-    const ownerCookie = yield* signUpAndIn(gateway, probe, ownerEmail, "superadmin");
-    const clientCookie = yield* signUpAndIn(gateway, probe, clientEmail, "client");
-    const ownerAssertion = yield* assertionFor(k1, ownerEmail);
-    const clientAssertion = yield* assertionFor(k1, clientEmail);
-    const before = yield* snapshot(probe);
+    const ownerCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.ownerEmail, "superadmin");
+    const clientCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.clientEmail, "client");
+    const ownerAssertion = yield* Backoffice.assertionFor(k1, Backoffice.ownerEmail);
+    const clientAssertion = yield* Backoffice.assertionFor(k1, Backoffice.clientEmail);
+    const before = yield* Backoffice.snapshot(probe);
 
     const admin = { cookie: ownerCookie, "cf-access-jwt-assertion": ownerAssertion, origin: gateway };
 
     const throughGateway = yield* Effect.forEach(
       adminRoutes,
       (route) =>
-        postJson(`${gateway}/api/auth${route}`, { userId: "x", role: "superadmin", data: { name: "x" } }, admin).pipe(
-          Effect.map(({ status }) => `${route} ${status}`),
-        ),
+        Backoffice.postJson(
+          `${gateway}/api/auth${route}`,
+          { userId: "x", role: "superadmin", data: { name: "x" } },
+          admin,
+        ).pipe(Effect.map((answer) => `${route} ${answer.status}`)),
       { concurrency: 1 },
     );
 
@@ -128,31 +111,32 @@ test(
 
     const throughBinding = yield* Effect.forEach(
       variants,
-      (target) => viaBinding(probe, "POST", target, admin).pipe(Effect.map(({ status }) => `${target} ${status}`)),
+      (target) =>
+        Backoffice.viaBinding(probe, "POST", target, admin).pipe(Effect.map((answer) => `${target} ${answer.status}`)),
       { concurrency: 1 },
     );
 
-    const getAdmin = yield* viaBinding(probe, "GET", "/api/auth/admin/list-users", admin);
-    const after = yield* snapshot(probe);
+    const getAdmin = yield* Backoffice.viaBinding(probe, "GET", "/api/auth/admin/list-users", admin);
+    const after = yield* Backoffice.snapshot(probe);
 
-    const session = yield* send(
+    const session = yield* Backoffice.send(
       HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(HttpClientRequest.setHeader("cookie", ownerCookie)),
     );
 
-    const roleWrite = yield* postJson(
+    const roleWrite = yield* Backoffice.postJson(
       `${gateway}/api/auth/update-user`,
       { role: "client" },
       { cookie: clientCookie, origin: gateway },
     );
 
-    const afterRoleWrite = yield* snapshot(probe);
+    const afterRoleWrite = yield* Backoffice.snapshot(probe);
 
     expect({
       throughGateway,
       throughBinding,
       getAdmin: getAdmin.status,
       unchanged: after === before,
-      session: [session.status, String.includes(ownerEmail)(session.text)],
+      session: [session.status, Function.pipe(session.text, String.includes(Backoffice.ownerEmail))],
       roleWrite: [roleWrite.status !== 404, afterRoleWrite === before],
     }).toStrictEqual({
       throughGateway: Array.map(adminRoutes, (route) => `${route} 404`),
@@ -163,65 +147,70 @@ test(
       roleWrite: [true, true],
     });
 
-    const forged = `${String.slice(0, -4)(ownerAssertion)}AAAA`;
+    const forged = `${Function.pipe(ownerAssertion, String.slice(0, -4))}AAAA`;
 
     const credentials = yield* Effect.all(
       {
-        ownerBoth: identity(probe, ownerAssertion, ownerCookie),
-        replayedAgain: identity(probe, ownerAssertion, ownerCookie),
-        cookieAlone: identity(probe, "", ownerCookie),
-        assertionAlone: identity(probe, ownerAssertion, ""),
-        forgedSignature: identity(probe, forged, ownerCookie),
-        clientAssertion: identity(probe, clientAssertion, ownerCookie),
-        clientCookie: identity(probe, ownerAssertion, clientCookie),
-        clientBoth: identity(probe, clientAssertion, clientCookie),
-        headerInPayload: nativeCall(probe, "GetBackofficeIdentity", {
+        ownerBoth: Backoffice.identity(probe, ownerAssertion, ownerCookie),
+        replayedAgain: Backoffice.identity(probe, ownerAssertion, ownerCookie),
+        cookieAlone: Backoffice.identity(probe, "", ownerCookie),
+        assertionAlone: Backoffice.identity(probe, ownerAssertion, ""),
+        forgedSignature: Backoffice.identity(probe, forged, ownerCookie),
+        clientAssertion: Backoffice.identity(probe, clientAssertion, ownerCookie),
+        clientCookie: Backoffice.identity(probe, ownerAssertion, clientCookie),
+        clientBoth: Backoffice.identity(probe, clientAssertion, clientCookie),
+        headerInPayload: Backoffice.nativeCall(probe, "GetBackofficeIdentity", {
           accessAssertion: ownerAssertion,
           cookie: ownerCookie,
-          email: clientEmail,
+          email: Backoffice.clientEmail,
           role: "superadmin",
         }),
-        missingField: nativeCall(probe, "GetBackofficeIdentity", { cookie: ownerCookie }),
-        actorStillWorks: nativeCall(probe, "GetActor", { cookie: ownerCookie }),
+        missingField: Backoffice.nativeCall(probe, "GetBackofficeIdentity", { cookie: ownerCookie }),
+        actorStillWorks: Backoffice.nativeCall(probe, "GetActor", { cookie: ownerCookie }),
       },
       { concurrency: 1 },
     );
 
     expect(credentials).toStrictEqual({
-      ownerBoth: `Success ${ownerEmail}`,
-      replayedAgain: `Success ${ownerEmail}`,
+      ownerBoth: `Success ${Backoffice.ownerEmail}`,
+      replayedAgain: `Success ${Backoffice.ownerEmail}`,
       cookieAlone: "BackofficeUnauthorized",
       assertionAlone: "BackofficeUnauthorized",
       forgedSignature: "BackofficeUnauthorized",
       clientAssertion: "BackofficeForbidden",
       clientCookie: "BackofficeForbidden",
       clientBoth: "BackofficeForbidden",
-      headerInPayload: `Success ${ownerEmail}`,
+      headerInPayload: `Success ${Backoffice.ownerEmail}`,
       missingField: expect.stringMatching(/^Other /u),
       actorStillWorks: "Success",
     });
 
-    const noncriticalAssertion = yield* assertionFor(k1, ownerEmail, {}, { "pourover-test": true });
-
-    const criticalAssertion = yield* assertionFor(
+    const noncriticalAssertion = yield* Backoffice.assertionFor(
       k1,
-      ownerEmail,
+      Backoffice.ownerEmail,
+      {},
+      { "pourover-test": true },
+    );
+
+    const criticalAssertion = yield* Backoffice.assertionFor(
+      k1,
+      Backoffice.ownerEmail,
       {},
       { crit: ["pourover-test"], "pourover-test": true },
       { crit: { "pourover-test": true } },
     );
 
-    const noncritical = yield* identity(probe, noncriticalAssertion, ownerCookie);
-    const requestsBeforeCritical = yield* keyRequests(probe);
-    const critical = yield* identity(probe, criticalAssertion, ownerCookie);
-    const requestsAfterCritical = yield* keyRequests(probe);
+    const noncritical = yield* Backoffice.identity(probe, noncriticalAssertion, ownerCookie);
+    const requestsBeforeCritical = yield* Backoffice.keyRequests(probe);
+    const critical = yield* Backoffice.identity(probe, criticalAssertion, ownerCookie);
+    const requestsAfterCritical = yield* Backoffice.keyRequests(probe);
 
     expect({
       noncritical,
       critical,
       criticalKeyRequests: requestsAfterCritical.started - requestsBeforeCritical.started,
     }).toStrictEqual({
-      noncritical: `Success ${ownerEmail}`,
+      noncritical: `Success ${Backoffice.ownerEmail}`,
       critical: "BackofficeUnauthorized",
       criticalKeyRequests: 0,
     });
@@ -234,27 +223,31 @@ test(
       "non-ByteString": `better-auth.session_token=${cookieSentinel}\u2603`,
     };
 
-    const beforeMalformed = yield* snapshot(probe);
+    const beforeMalformed = yield* Backoffice.snapshot(probe);
 
     const malformed = yield* Effect.forEach(
       Record.toEntries(malformedCookies),
       ([name, cookie]) =>
         Effect.all(
           {
-            backoffice: nativeAnswer(probe, "GetBackofficeIdentity", { accessAssertion: ownerAssertion, cookie }),
-            actor: nativeAnswer(probe, "GetActor", { cookie }),
+            backoffice: Backoffice.nativeAnswer(probe, "GetBackofficeIdentity", {
+              accessAssertion: ownerAssertion,
+              cookie,
+            }),
+            actor: Backoffice.nativeAnswer(probe, "GetActor", { cookie }),
           },
           { concurrency: 1 },
         ).pipe(
           Effect.map(
-            ({ backoffice, actor }) =>
+            (result) =>
               [
                 name,
                 {
-                  backoffice: backoffice.outcome,
-                  actor: actor.outcome,
+                  backoffice: result.backoffice.outcome,
+                  actor: result.actor.outcome,
                   leaked:
-                    String.includes(cookieSentinel)(backoffice.text) || String.includes(cookieSentinel)(actor.text),
+                    Function.pipe(result.backoffice.text, String.includes(cookieSentinel)) ||
+                    Function.pipe(result.actor.text, String.includes(cookieSentinel)),
                 },
               ] as const,
           ),
@@ -262,7 +255,7 @@ test(
       { concurrency: 1 },
     );
 
-    const afterMalformed = yield* snapshot(probe);
+    const afterMalformed = yield* Backoffice.snapshot(probe);
 
     expect({ malformed: Record.fromEntries(malformed), unchanged: afterMalformed === beforeMalformed }).toStrictEqual({
       malformed: Record.map(malformedCookies, () => ({
@@ -273,46 +266,46 @@ test(
       unchanged: true,
     });
 
-    const byK2 = yield* assertionFor(k2, ownerEmail);
-    const k1OnlyByK2 = yield* identity(probe, byK2, ownerCookie);
+    const byK2 = yield* Backoffice.assertionFor(k2, Backoffice.ownerEmail);
+    const k1OnlyByK2 = yield* Backoffice.identity(probe, byK2, ownerCookie);
     const rotation = { k1Only: [credentials.ownerBoth, k1OnlyByK2] };
 
     const bothAssertions = Effect.forEach(
       [ownerAssertion, byK2],
-      (assertion) => identity(probe, assertion, ownerCookie),
+      (assertion) => Backoffice.identity(probe, assertion, ownerCookie),
       { concurrency: 1 },
     );
 
-    yield* setKeys(keys, keySet(k1, k2));
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k1, k2));
     const both = yield* bothAssertions;
-    yield* setKeys(keys, keySet(k2));
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k2));
     const k2Only = yield* bothAssertions;
 
     expect({ ...rotation, both, k2Only }).toStrictEqual({
-      k1Only: [`Success ${ownerEmail}`, "BackofficeUnauthorized"],
-      both: [`Success ${ownerEmail}`, `Success ${ownerEmail}`],
-      k2Only: ["BackofficeUnauthorized", `Success ${ownerEmail}`],
+      k1Only: [`Success ${Backoffice.ownerEmail}`, "BackofficeUnauthorized"],
+      both: [`Success ${Backoffice.ownerEmail}`, `Success ${Backoffice.ownerEmail}`],
+      k2Only: ["BackofficeUnauthorized", `Success ${Backoffice.ownerEmail}`],
     });
 
     const outage = Effect.fnUntraced(function* (mode: Schema.Json) {
-      yield* setKeys(keys, mode);
-      const requested = yield* keyRequests(probe);
+      yield* Backoffice.setKeys(keys, mode);
+      const requested = yield* Backoffice.keyRequests(probe);
       const started = yield* Clock.currentTimeMillis;
-      const result = yield* identity(probe, byK2, ownerCookie);
+      const result = yield* Backoffice.identity(probe, byK2, ownerCookie);
       const finished = yield* Clock.currentTimeMillis;
       const elapsed = finished - started;
-      const settled = yield* keyRequests(probe);
+      const settled = yield* Backoffice.keyRequests(probe);
 
       return {
         result,
-        ended: elapsed < 6000 ? (elapsed >= 2_900 ? "at the deadline" : "before it") : `${elapsed} ms`,
+        ended: endedLabel(elapsed),
         signalAborted: settled.signalsAborted - requested.signalsAborted,
         bodyCancelled: settled.bodiesCancelled - requested.bodiesCancelled,
       };
     });
 
-    const countsBefore = yield* fixtureCounts(keys);
-    const requestsBefore = yield* keyRequests(probe);
+    const countsBefore = yield* Backoffice.fixtureCounts(keys);
+    const requestsBefore = yield* Backoffice.keyRequests(probe);
 
     const outages = yield* Effect.all(
       {
@@ -325,16 +318,20 @@ test(
       { concurrency: 1 },
     );
 
-    const countsAfter = yield* fixtureCounts(keys);
-    const requestsAfter = yield* keyRequests(probe);
+    const countsAfter = yield* Backoffice.fixtureCounts(keys);
+    const requestsAfter = yield* Backoffice.keyRequests(probe);
 
     yield* Effect.logInfo("Key fixture counts").pipe(Effect.annotateLogs({ before: countsBefore, after: countsAfter }));
 
-    const unavailable = (ended: string, signalAborted: number, bodyCancelled: number) => ({
+    const unavailable = (counts: {
+      readonly ended: string;
+      readonly signalAborted: number;
+      readonly bodyCancelled: number;
+    }) => ({
       result: "BackofficeUnavailable",
-      ended,
-      signalAborted,
-      bodyCancelled,
+      ended: counts.ended,
+      signalAborted: counts.signalAborted,
+      bodyCancelled: counts.bodyCancelled,
     });
 
     // The verifier's signal aborts only while its fetch is pending (`effect/src/internal/effect.ts:1305-1309`), so only
@@ -342,29 +339,29 @@ test(
     expect({ started: requestsAfter.started - requestsBefore.started, outages }).toStrictEqual({
       started: 5,
       outages: {
-        status: unavailable("before it", 0, 1),
-        redirect: unavailable("before it", 0, 1),
-        malformed: unavailable("before it", 0, 0),
-        stallHeaders: unavailable("at the deadline", 1, 0),
-        stallBody: unavailable("at the deadline", 0, 1),
+        status: unavailable({ ended: "before it", signalAborted: 0, bodyCancelled: 1 }),
+        redirect: unavailable({ ended: "before it", signalAborted: 0, bodyCancelled: 1 }),
+        malformed: unavailable({ ended: "before it", signalAborted: 0, bodyCancelled: 0 }),
+        stallHeaders: unavailable({ ended: "at the deadline", signalAborted: 1, bodyCancelled: 0 }),
+        stallBody: unavailable({ ended: "at the deadline", signalAborted: 0, bodyCancelled: 1 }),
       },
     });
 
-    yield* setKeys(keys, { ...keySet(k2), mode: "slow-keys", millis: 400 });
+    yield* Backoffice.setKeys(keys, { ...Backoffice.keySet(k2), mode: "slow-keys", millis: 400 });
 
-    const overlapping = yield* Effect.forEach([1, 2, 3, 4, 5], () => identity(probe, byK2, ownerCookie), {
+    const overlapping = yield* Effect.forEach([1, 2, 3, 4, 5], () => Backoffice.identity(probe, byK2, ownerCookie), {
       concurrency: "unbounded",
     });
 
-    expect(overlapping).toStrictEqual(Array.makeBy(5, () => `Success ${ownerEmail}`));
+    expect(overlapping).toStrictEqual(Array.makeBy(5, () => `Success ${Backoffice.ownerEmail}`));
 
-    const sessions = Effect.fnUntraced(function* (edit: ControlEdit) {
-      yield* editUser(probe, { email: ownerEmail, ...edit });
+    const sessions = Effect.fnUntraced(function* (edit: Backoffice.ControlEdit) {
+      yield* Backoffice.editUser(probe, { email: Backoffice.ownerEmail, ...edit });
 
-      return yield* identity(probe, byK2, ownerCookie);
+      return yield* Backoffice.identity(probe, byK2, ownerCookie);
     });
 
-    yield* setKeys(keys, keySet(k2));
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k2));
 
     const sessionCases = yield* Effect.all(
       {
@@ -381,74 +378,72 @@ test(
       { concurrency: 1 },
     );
 
-    const signedOut = yield* signUpAndIn(gateway, probe, ownerEmail, "superadmin").pipe(
-      Effect.flatMap((cookie) =>
-        postJson(`${gateway}/api/auth/sign-out`, {}, { cookie, origin: gateway }).pipe(
-          Effect.flatMap(() => identity(probe, byK2, cookie)),
-        ),
-      ),
-    );
+    const signedOutCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.ownerEmail, "superadmin");
+
+    yield* Backoffice.postJson(`${gateway}/api/auth/sign-out`, {}, { cookie: signedOutCookie, origin: gateway });
+
+    const signedOut = yield* Backoffice.identity(probe, byK2, signedOutCookie);
 
     expect({ ...sessionCases, signedOut }).toStrictEqual({
       roleChanged: "BackofficeForbidden",
-      restored: `Success ${ownerEmail}`,
+      restored: `Success ${Backoffice.ownerEmail}`,
       unverified: "BackofficeForbidden",
-      verified: `Success ${ownerEmail}`,
+      verified: `Success ${Backoffice.ownerEmail}`,
       banned: "BackofficeForbidden",
-      unbanned: `Success ${ownerEmail}`,
+      unbanned: `Success ${Backoffice.ownerEmail}`,
       impersonated: "BackofficeForbidden",
-      unimpersonated: `Success ${ownerEmail}`,
+      unimpersonated: `Success ${Backoffice.ownerEmail}`,
       expired: "BackofficeUnauthorized",
       signedOut: "BackofficeUnauthorized",
     });
 
-    const ownerAssertion2 = yield* assertionFor(k2, ownerEmail);
-    const ownerCookie2 = yield* signUpAndIn(gateway, probe, ownerEmail, "superadmin");
+    const ownerAssertion2 = yield* Backoffice.assertionFor(k2, Backoffice.ownerEmail);
+    const ownerCookie2 = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.ownerEmail, "superadmin");
 
-    yield* setSessionOutage(probe, true);
+    yield* Backoffice.setSessionOutage(probe, true);
 
     const storeOutage = yield* Effect.all(
       {
-        backoffice: identity(probe, ownerAssertion2, ownerCookie2),
-        actor: nativeCall(probe, "GetActor", { cookie: ownerCookie2 }),
+        backoffice: Backoffice.identity(probe, ownerAssertion2, ownerCookie2),
+        actor: Backoffice.nativeCall(probe, "GetActor", { cookie: ownerCookie2 }),
       },
       { concurrency: 1 },
     );
 
-    yield* setSessionOutage(probe, false);
-    const storeRestored = yield* identity(probe, ownerAssertion2, ownerCookie2);
+    yield* Backoffice.setSessionOutage(probe, false);
+    const storeRestored = yield* Backoffice.identity(probe, ownerAssertion2, ownerCookie2);
 
     expect({ storeOutage, storeRestored }).toStrictEqual({
       storeOutage: { backoffice: "BackofficeUnavailable", actor: "SessionLookupFailed" },
-      storeRestored: `Success ${ownerEmail}`,
+      storeRestored: `Success ${Backoffice.ownerEmail}`,
     });
 
-    const otherCookie = yield* signUpAndIn(gateway, probe, otherSuperadminEmail, "superadmin");
-    const otherAssertion = yield* assertionFor(k2, otherSuperadminEmail);
+    const otherCookie = yield* Backoffice.signUpAndIn(gateway, probe, otherSuperadminEmail, "superadmin");
+    const otherAssertion = yield* Backoffice.assertionFor(k2, otherSuperadminEmail);
 
     const forgedHeaders = [
       ["cf-access-jwt-assertion", ownerAssertion2],
       ["cookie", ownerCookie2],
-      ["x-backoffice-email", ownerEmail],
+      ["x-backoffice-email", Backoffice.ownerEmail],
       ["x-pourover-gateway", "backoffice"],
     ] as const;
 
     const impersonation = yield* Effect.all(
       {
-        forgedHeadersOnly: nativeCall(
+        forgedHeadersOnly: Backoffice.nativeCall(
           probe,
           "GetBackofficeIdentity",
           { accessAssertion: "", cookie: "" },
           forgedHeaders,
         ),
-        forgedHeadersBesideClient: nativeCall(
+        forgedHeadersBesideClient: Backoffice.nativeCall(
           probe,
           "GetBackofficeIdentity",
           { accessAssertion: ownerAssertion2, cookie: clientCookie },
           forgedHeaders,
         ),
-        otherSuperadminCookie: identity(probe, ownerAssertion2, otherCookie),
-        otherSuperadminBoth: identity(probe, otherAssertion, otherCookie),
+        otherSuperadminCookie: Backoffice.identity(probe, ownerAssertion2, otherCookie),
+        otherSuperadminBoth: Backoffice.identity(probe, otherAssertion, otherCookie),
       },
       { concurrency: 1 },
     );
@@ -462,18 +457,18 @@ test(
       },
     });
 
-    yield* setKeys(keys, { mode: "stall-headers" });
-    const beforeInterrupt = yield* keyRequests(probe);
-    const fixtureBeforeInterrupt = yield* fixtureCounts(keys);
+    yield* Backoffice.setKeys(keys, { mode: "stall-headers" });
+    const beforeInterrupt = yield* Backoffice.keyRequests(probe);
+    const fixtureBeforeInterrupt = yield* Backoffice.fixtureCounts(keys);
 
-    const first = yield* identity(probe, ownerAssertion2, ownerCookie2).pipe(
+    const first = yield* Backoffice.identity(probe, ownerAssertion2, ownerCookie2).pipe(
       Effect.delay("750 millis"),
       Effect.forkChild,
     );
 
-    const startedVerification = yield* keyRequests(probe).pipe(
+    const startedVerification = yield* Backoffice.keyRequests(probe).pipe(
       Effect.repeat({
-        until: ({ started }) => started > beforeInterrupt.started,
+        until: (requests) => requests.started > beforeInterrupt.started,
         schedule: Schedule.spaced("20 millis"),
       }),
       Effect.timeoutOrElse({
@@ -484,20 +479,23 @@ test(
 
     expect(startedVerification.started - beforeInterrupt.started).toBe(1);
     yield* Fiber.interrupt(first);
-    const afterInterrupt = yield* keyRequests(probe);
-    yield* setKeys(keys, keySet(k2));
+    const afterInterrupt = yield* Backoffice.keyRequests(probe);
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k2));
     const started = yield* Clock.currentTimeMillis;
 
     const next = yield* Effect.all(
-      [identity(probe, ownerAssertion2, ownerCookie2), identity(probe, ownerAssertion2, ownerCookie2)],
+      [
+        Backoffice.identity(probe, ownerAssertion2, ownerCookie2),
+        Backoffice.identity(probe, ownerAssertion2, ownerCookie2),
+      ],
       { concurrency: "unbounded" },
     );
 
     const finished = yield* Clock.currentTimeMillis;
     const nextMillis = finished - started;
     yield* Effect.sleep("3500 millis");
-    const afterDeadline = yield* keyRequests(probe);
-    const fixtureAfterDeadline = yield* fixtureCounts(keys);
+    const afterDeadline = yield* Backoffice.keyRequests(probe);
+    const fixtureAfterDeadline = yield* Backoffice.fixtureCounts(keys);
 
     yield* Effect.logInfo("Interrupted first request").pipe(
       Effect.annotateLogs({
@@ -513,7 +511,7 @@ test(
       started: afterDeadline.started - beforeInterrupt.started,
       abortedByDeadline: afterDeadline.signalsAborted - beforeInterrupt.signalsAborted,
     }).toStrictEqual({
-      next: [`Success ${ownerEmail}`, `Success ${ownerEmail}`],
+      next: [`Success ${Backoffice.ownerEmail}`, `Success ${Backoffice.ownerEmail}`],
       nextWithoutWaiting: true,
       started: 3,
       abortedByDeadline: 1,
@@ -522,8 +520,6 @@ test(
   { timeout: 180_000 },
 );
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-
 const createdValue = (text: string) => /"value":(\{[^}]*\})/u.exec(text)?.[1] ?? "";
 
 test(
@@ -531,44 +527,64 @@ test(
   Effect.gen(function* () {
     const { gateway, probe, keys } = yield* stack;
 
-    yield* HttpClientRequest.get(`${keys}/__fixture`).pipe(send, ready);
-    yield* ready(viaBinding(probe, "GET", "/__control"));
-    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(send, ready);
+    yield* HttpClientRequest.get(`${keys}/__fixture`).pipe(Backoffice.send, Backoffice.ready);
+    yield* Backoffice.ready(Backoffice.viaBinding(probe, "GET", "/__control"));
+    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(Backoffice.send, Backoffice.ready);
 
-    const k3 = yield* makeSigner("k3");
-    yield* setKeys(keys, keySet(k3));
+    const k3 = yield* Backoffice.makeSigner("k3");
+    yield* Backoffice.setKeys(keys, Backoffice.keySet(k3));
 
-    const ownerCookie = yield* signUpAndIn(gateway, probe, ownerEmail, "superadmin");
-    const clientCookie = yield* signUpAndIn(gateway, probe, clientEmail, "client");
-    const ownerAssertion = yield* assertionFor(k3, ownerEmail);
-    const clientAssertion = yield* assertionFor(k3, clientEmail);
+    const ownerCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.ownerEmail, "superadmin");
+    const clientCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.clientEmail, "client");
+    const ownerAssertion = yield* Backoffice.assertionFor(k3, Backoffice.ownerEmail);
+    const clientAssertion = yield* Backoffice.assertionFor(k3, Backoffice.clientEmail);
 
-    const create = (
-      accessAssertion: string,
-      cookie: string,
-      email: string,
-      extra: globalThis.Record<string, Schema.Json> = {},
-    ) =>
-      nativeAnswer(probe, "CreateEmployeeAccount", { accessAssertion, cookie, name: "Ada Lovelace", email, ...extra });
+    const create = (input: {
+      readonly accessAssertion: string;
+      readonly cookie: string;
+      readonly email: string;
+      readonly extra?: globalThis.Record<string, Schema.Json> | undefined;
+    }) => {
+      const payload: globalThis.Record<string, Schema.Json> = {
+        accessAssertion: input.accessAssertion,
+        cookie: input.cookie,
+        name: "Ada Lovelace",
+        email: input.email,
+      };
 
-    const created = yield* create(ownerAssertion, ownerCookie, "  Ada@Example.TEST ");
-    const [stored] = yield* storedAccounts(probe, "ada@example.test");
-    const mail = yield* sentMail(probe);
+      if (input.extra !== undefined) {
+        Object.assign(payload, input.extra);
+      }
 
-    const expectedValue = yield* encodeJson({
-      userId: stored?.id,
-      name: "Ada Lovelace",
-      email: "ada@example.test",
-      role: "client",
-      emailVerified: false,
-      status: "created",
+      return Backoffice.nativeAnswer(probe, "CreateEmployeeAccount", payload);
+    };
+
+    const created = yield* create({
+      accessAssertion: ownerAssertion,
+      cookie: ownerCookie,
+      email: "  Ada@Example.TEST ",
     });
+
+    const [stored] = yield* Backoffice.storedAccounts(probe, "ada@example.test");
+    const mail = yield* Backoffice.sentMail(probe);
+
+    const expectedValue = yield* Function.pipe(
+      {
+        userId: stored?.id,
+        name: "Ada Lovelace",
+        email: "ada@example.test",
+        role: "client",
+        emailVerified: false,
+        status: "created",
+      },
+      Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)),
+    );
 
     expect({
       outcome: created.outcome,
       value: createdValue(created.text),
       stored,
-      mailToEmployee: Array.filter(mail, ({ to }) => to === "ada@example.test").length,
+      mailToEmployee: Array.filter(mail, (entry) => entry.to === "ada@example.test").length,
     }).toStrictEqual({
       outcome: "Success ada@example.test",
       value: expectedValue,
@@ -587,16 +603,16 @@ test(
     });
 
     const refusedEmail = "refused@example.test";
-    const forged = `${String.slice(0, -4)(ownerAssertion)}AAAA`;
+    const forged = `${Function.pipe(ownerAssertion, String.slice(0, -4))}AAAA`;
 
     const credentials = yield* Effect.all(
       {
-        forgedSignature: create(forged, ownerCookie, refusedEmail),
-        cookieAlone: create("", ownerCookie, refusedEmail),
-        assertionAlone: create(ownerAssertion, "", refusedEmail),
-        clientAssertion: create(clientAssertion, ownerCookie, refusedEmail),
-        clientCookie: create(ownerAssertion, clientCookie, refusedEmail),
-        clientBoth: create(clientAssertion, clientCookie, refusedEmail),
+        forgedSignature: create({ accessAssertion: forged, cookie: ownerCookie, email: refusedEmail }),
+        cookieAlone: create({ accessAssertion: "", cookie: ownerCookie, email: refusedEmail }),
+        assertionAlone: create({ accessAssertion: ownerAssertion, cookie: "", email: refusedEmail }),
+        clientAssertion: create({ accessAssertion: clientAssertion, cookie: ownerCookie, email: refusedEmail }),
+        clientCookie: create({ accessAssertion: ownerAssertion, cookie: clientCookie, email: refusedEmail }),
+        clientBoth: create({ accessAssertion: clientAssertion, cookie: clientCookie, email: refusedEmail }),
       },
       { concurrency: 1 },
     );
@@ -611,20 +627,23 @@ test(
       ],
       (extra) =>
         Effect.all(
-          [create(ownerAssertion, ownerCookie, refusedEmail, extra), create(forged, ownerCookie, refusedEmail, extra)],
+          [
+            create({ accessAssertion: ownerAssertion, cookie: ownerCookie, email: refusedEmail, extra }),
+            create({ accessAssertion: forged, cookie: ownerCookie, email: refusedEmail, extra }),
+          ],
           { concurrency: 1 },
         ),
       { concurrency: 1 },
     );
 
-    const refusedLookups = yield* emailLookups(probe, refusedEmail);
-    const refusedRows = yield* storedAccounts(probe, refusedEmail);
+    const refusedLookups = yield* Backoffice.emailLookups(probe, refusedEmail);
+    const refusedRows = yield* Backoffice.storedAccounts(probe, refusedEmail);
 
     expect({
-      credentials: Record.map(credentials, ({ outcome }) => outcome),
-      privileges: Array.map(privileges.flat(), ({ outcome, text }) => [
-        String.startsWith("Other ")(outcome),
-        String.includes('"_tag":"Die"')(text),
+      credentials: Record.map(credentials, (answer) => answer.outcome),
+      privileges: Array.map(privileges.flat(), (answer) => [
+        Function.pipe(answer.outcome, String.startsWith("Other ")),
+        Function.pipe(answer.text, String.includes('"_tag":"Die"')),
       ]),
       lookups: refusedLookups,
       rows: refusedRows,
@@ -644,15 +663,15 @@ test(
 
     const graceEmail = "grace@example.test";
 
-    yield* editUser(probe, { email: ownerEmail, user: { role: "client" } });
-    const demoted = yield* create(ownerAssertion, ownerCookie, graceEmail);
-    yield* editUser(probe, { email: ownerEmail, user: { role: "superadmin" } });
-    yield* postJson(`${gateway}/api/auth/sign-out`, {}, { cookie: ownerCookie, origin: gateway });
-    const revoked = yield* create(ownerAssertion, ownerCookie, graceEmail);
-    const lookupsWhileRefused = yield* emailLookups(probe, graceEmail);
-    const rowsWhileRefused = yield* storedAccounts(probe, graceEmail);
-    const freshCookie = yield* signUpAndIn(gateway, probe, ownerEmail, "superadmin");
-    const restored = yield* create(ownerAssertion, freshCookie, graceEmail);
+    yield* Backoffice.editUser(probe, { email: Backoffice.ownerEmail, user: { role: "client" } });
+    const demoted = yield* create({ accessAssertion: ownerAssertion, cookie: ownerCookie, email: graceEmail });
+    yield* Backoffice.editUser(probe, { email: Backoffice.ownerEmail, user: { role: "superadmin" } });
+    yield* Backoffice.postJson(`${gateway}/api/auth/sign-out`, {}, { cookie: ownerCookie, origin: gateway });
+    const revoked = yield* create({ accessAssertion: ownerAssertion, cookie: ownerCookie, email: graceEmail });
+    const lookupsWhileRefused = yield* Backoffice.emailLookups(probe, graceEmail);
+    const rowsWhileRefused = yield* Backoffice.storedAccounts(probe, graceEmail);
+    const freshCookie = yield* Backoffice.signUpAndIn(gateway, probe, Backoffice.ownerEmail, "superadmin");
+    const restored = yield* create({ accessAssertion: ownerAssertion, cookie: freshCookie, email: graceEmail });
 
     expect({
       demoted: demoted.outcome,
@@ -668,29 +687,35 @@ test(
       restored: `Success ${graceEmail}`,
     });
 
-    const [publicClient] = yield* storedAccounts(probe, clientEmail);
-    const duplicate = yield* create(ownerAssertion, freshCookie, clientEmail);
-    const afterDuplicate = yield* storedAccounts(probe, clientEmail);
+    const [publicClient] = yield* Backoffice.storedAccounts(probe, Backoffice.clientEmail);
+
+    const duplicate = yield* create({
+      accessAssertion: ownerAssertion,
+      cookie: freshCookie,
+      email: Backoffice.clientEmail,
+    });
+
+    const afterDuplicate = yield* Backoffice.storedAccounts(probe, Backoffice.clientEmail);
 
     const lostEmail = "lost@example.test";
 
-    const lost = yield* nativeLostAnswer(probe, "CreateEmployeeAccount", {
+    const lost = yield* Backoffice.nativeLostAnswer(probe, "CreateEmployeeAccount", {
       accessAssertion: ownerAssertion,
       cookie: freshCookie,
       name: "Lost Reply",
       email: lostEmail,
     });
 
-    const committed = yield* storedAccounts(probe, lostEmail);
+    const committed = yield* Backoffice.storedAccounts(probe, lostEmail);
 
-    const retried = yield* nativeAnswer(probe, "CreateEmployeeAccount", {
+    const retried = yield* Backoffice.nativeAnswer(probe, "CreateEmployeeAccount", {
       accessAssertion: ownerAssertion,
       cookie: freshCookie,
       name: "Lost Reply Again",
       email: lostEmail,
     });
 
-    const afterRetry = yield* storedAccounts(probe, lostEmail);
+    const afterRetry = yield* Backoffice.storedAccounts(probe, lostEmail);
 
     expect({ duplicate: duplicate.outcome, afterDuplicate, lost, retried: retried.outcome, afterRetry }).toStrictEqual({
       duplicate: `EmployeeAlreadyExists ${publicClient?.id}`,
@@ -703,14 +728,19 @@ test(
     const httpEmail = "http@example.test";
     const admin = { cookie: freshCookie, "cf-access-jwt-assertion": ownerAssertion, origin: gateway };
     const body = { name: "Through HTTP", email: httpEmail };
-    const throughGateway = yield* postJson(`${gateway}/api/auth/admin/create-user`, body, admin);
-    const throughBinding = yield* viaBinding(probe, "POST", "/api/auth/admin/create-user", admin);
+    const throughGateway = yield* Backoffice.postJson(`${gateway}/api/auth/admin/create-user`, body, admin);
+    const throughBinding = yield* Backoffice.viaBinding(probe, "POST", "/api/auth/admin/create-user", admin);
 
     const cookieSentinel = "better-auth.session_token=pourover-create-cookie-sentinel";
     const assertionSentinel = "pourover-create-assertion-sentinel";
-    const sentinel = yield* create(assertionSentinel, cookieSentinel, "sentinel@example.test");
 
-    const httpRows = yield* storedAccounts(probe, httpEmail);
+    const sentinel = yield* create({
+      accessAssertion: assertionSentinel,
+      cookie: cookieSentinel,
+      email: "sentinel@example.test",
+    });
+
+    const httpRows = yield* Backoffice.storedAccounts(probe, httpEmail);
 
     const answers = Array.map(
       [
@@ -724,7 +754,7 @@ test(
         retried,
         sentinel,
       ],
-      ({ text }) => text,
+      (answer) => answer.text,
     );
 
     expect({
@@ -735,7 +765,7 @@ test(
       leaked: Array.filter(answers, (text) =>
         Array.some(
           [ownerCookie, freshCookie, clientCookie, ownerAssertion, clientAssertion, "pourover-create-"],
-          (marker) => String.includes(marker)(text),
+          (marker) => Function.pipe(text, String.includes(marker)),
         ),
       ),
     }).toStrictEqual({
@@ -808,7 +838,7 @@ test(
   Effect.gen(function* () {
     const { gateway, probe } = yield* stack;
     const served = yield* servedRoutes;
-    const before = yield* snapshot(probe);
+    const before = yield* Backoffice.snapshot(probe);
 
     const census = yield* Effect.forEach(
       served,
@@ -819,33 +849,35 @@ test(
 
         const viaGateway =
           verb === "GET"
-            ? send(HttpClientRequest.get(`${gateway}${path}`).pipe(HttpClientRequest.setHeaders({ origin: gateway })))
-            : postJson(`${gateway}${path}`, {}, { origin: gateway });
+            ? Backoffice.send(
+                HttpClientRequest.get(`${gateway}${path}`).pipe(HttpClientRequest.setHeaders({ origin: gateway })),
+              )
+            : Backoffice.postJson(`${gateway}${path}`, {}, { origin: gateway });
 
         return Effect.all(
           {
             gateway: viaGateway,
-            binding: viaBinding(probe, verb, path, { origin: gateway }),
+            binding: Backoffice.viaBinding(probe, verb, path, { origin: gateway }),
           },
           { concurrency: 1 },
         ).pipe(
-          Effect.map(({ gateway: throughGateway, binding }) => ({
+          Effect.map((result) => ({
             route,
-            gateway: throughGateway.status === 404 && throughGateway.text === "" ? "closed" : "reached",
-            binding: binding.status === 404 && binding.text === "" ? "closed" : "reached",
+            gateway: result.gateway.status === 404 && result.gateway.text === "" ? "closed" : "reached",
+            binding: result.binding.status === 404 && result.binding.text === "" ? "closed" : "reached",
           })),
         );
       },
       { concurrency: 1 },
     );
 
-    const after = yield* snapshot(probe);
+    const after = yield* Backoffice.snapshot(probe);
 
     const outcome = (side: "gateway" | "binding", value: "closed" | "reached") =>
       Function.pipe(
         census,
         Array.filter((entry) => entry[side] === value),
-        Array.map(({ route }) => route),
+        Array.map((entry) => entry.route),
       );
 
     yield* Effect.logInfo("Auth route census").pipe(
@@ -871,49 +903,53 @@ test(
   { timeout: 120_000 },
 );
 
-const StoredSessions = Schema.fromJsonString(
-  Schema.Struct({
-    users: Schema.Array(Schema.Struct({ id: Schema.String, email: Schema.String })),
-    sessions: Schema.Array(Schema.Struct({ userId: Schema.String })),
-  }),
-);
-
-const decodeStoredSessions = Schema.decodeUnknownEffect(StoredSessions);
-
 test(
   "the auth Worker's hourly cron at minute 17 deletes sessions expired past the grace, and keeps those within it and live ones",
   Effect.gen(function* () {
     const { auth, authCrons, gateway, probe } = yield* stack;
 
-    yield* ready(viaBinding(probe, "GET", "/__control"));
-    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(send, ready);
+    yield* Backoffice.ready(Backoffice.viaBinding(probe, "GET", "/__control"));
+    yield* HttpClientRequest.get(`${gateway}/api/auth/get-session`).pipe(Backoffice.send, Backoffice.ready);
 
     const pastGrace = "retention-past-grace@example.test";
     const withinGrace = "retention-within-grace@example.test";
     const live = "retention-live@example.test";
 
-    yield* Effect.forEach([pastGrace, withinGrace, live], (email) => signUpAndIn(gateway, probe, email, "client"), {
-      concurrency: 1,
-    });
+    yield* Effect.forEach(
+      [pastGrace, withinGrace, live],
+      (email) => Backoffice.signUpAndIn(gateway, probe, email, "client"),
+      { concurrency: 1 },
+    );
 
     const now = yield* DateTime.now;
     const expiredHoursAgo = (hours: number) => DateTime.formatIso(DateTime.subtract(now, { hours }));
 
-    yield* editUser(probe, { email: pastGrace, session: { expiresAt: expiredHoursAgo(25) } });
-    yield* editUser(probe, { email: withinGrace, session: { expiresAt: expiredHoursAgo(23) } });
+    yield* Backoffice.editUser(probe, { email: pastGrace, session: { expiresAt: expiredHoursAgo(25) } });
+    yield* Backoffice.editUser(probe, { email: withinGrace, session: { expiresAt: expiredHoursAgo(23) } });
 
     const scheduledTime = DateTime.toEpochMillis(now);
 
     const fired = yield* HttpClientRequest.post(
       `${auth}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent("17 * * * *")}&time=${scheduledTime}`,
-    ).pipe(send, ready);
+    ).pipe(Backoffice.send, Backoffice.ready);
 
-    const text = yield* snapshot(probe);
-    const stored = yield* decodeStoredSessions(text);
+    const text = yield* Backoffice.snapshot(probe);
+
+    const stored = yield* Function.pipe(
+      text,
+      Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            users: Schema.Array(Schema.Struct({ id: Schema.String, email: Schema.String })),
+            sessions: Schema.Array(Schema.Struct({ userId: Schema.String })),
+          }),
+        ),
+      ),
+    );
 
     const sessionsOf = (email: string) =>
-      Array.filter(stored.sessions, ({ userId }) =>
-        Array.some(stored.users, (row) => row.id === userId && row.email === email),
+      Array.filter(stored.sessions, (session) =>
+        Array.some(stored.users, (row) => row.id === session.userId && row.email === email),
       ).length;
 
     expect({

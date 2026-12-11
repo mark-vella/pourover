@@ -41,8 +41,8 @@ type Injection = "receive hangs until reset" | "crash after the next receive com
 type Step = {
   readonly holdFor: number;
   readonly outcome: "failed" | "ok";
-  readonly inject?: Injection;
-  readonly observeAfter?: ReadonlyArray<number>;
+  readonly inject?: Injection | undefined;
+  readonly observeAfter?: ReadonlyArray<number> | undefined;
 };
 
 const failAtOnce: Step = { holdFor: 0, outcome: "failed" };
@@ -98,14 +98,14 @@ type Injected = {
 const injections: Record<string, globalThis.Array<Injected>> = {};
 
 const queueObserver = Effect.fnUntraced(function* (userId: string, attempt: number) {
-  const state = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
-  const runtime = yield* Effect.serviceOption(RuntimeContext);
+  const maybeState = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
+  const maybeRuntime = yield* Effect.serviceOption(RuntimeContext);
 
-  if (Option.isNone(state) || Option.isNone(runtime)) {
+  if (Option.isNone(maybeState) || Option.isNone(maybeRuntime)) {
     return yield* Effect.die(new Error("The adapter ran without its policy's Durable Object state"));
   }
 
-  const { storage, id } = state.value;
+  const { storage, id, raw: instance } = maybeState.value;
 
   const snapshot = Effect.fnUntraced(
     function* (label: string) {
@@ -122,10 +122,10 @@ const queueObserver = Effect.fnUntraced(function* (userId: string, attempt: numb
         seen: [...seen.keys()],
       });
     },
-    Effect.provideService(RuntimeContext, runtime.value),
+    Effect.provideService(RuntimeContext, maybeRuntime.value),
   );
 
-  const path = Effect.gen(function* () {
+  const path: Effect.Effect<DeliveryPath> = Effect.gen(function* () {
     const cursor = yield* storage.sql.exec<{ run_at: number; attempts: number }>(
       "SELECT run_at, attempts FROM alchemy_alarm_callbacks WHERE callback = 'domain:inbox'",
     );
@@ -133,70 +133,67 @@ const queueObserver = Effect.fnUntraced(function* (userId: string, attempt: numb
     const rows = yield* cursor.toArray();
 
     return Option.match(Array.head(rows), {
-      onNone: (): DeliveryPath => null,
-      onSome: (row): DeliveryPath => ({ attempts: row.attempts, runAt: row.run_at }),
+      onNone: () => null,
+      onSome: (row) => ({ attempts: row.attempts, runAt: row.run_at }),
     });
-  }).pipe(Effect.provideService(RuntimeContext, runtime.value));
+  }).pipe(Effect.provideService(RuntimeContext, maybeRuntime.value));
 
   const keepAliveFor = (effect: Effect.Effect<void>) =>
-    state.value.waitUntil(effect).pipe(Effect.provideService(RuntimeContext, runtime.value));
+    maybeState.value.waitUntil(effect).pipe(Effect.provideService(RuntimeContext, maybeRuntime.value));
 
-  return { snapshot, path, keepAliveFor, instance: state.value.raw };
+  const injectOnce = Effect.fnUntraced(function* (injection: Injection) {
+    const native = instance.storage;
+    const installedAt = yield* Clock.currentTimeMillis;
+    const record: Injected = { injection, installedAt, firedAt: null };
+
+    (injections[userId] ??= []).push(record);
+
+    const fired = (property: "transaction") => {
+      Reflect.deleteProperty(native, property);
+      // oxlint-disable-next-line effecttsgo/global-date -- fired runs inside the native storage shims (transaction), which workerd calls outside any Effect fiber
+      record.firedAt = Date.now();
+    };
+
+    const transaction = native.transaction.bind(native);
+
+    const hangingReceive = () => {
+      fired("transaction");
+
+      // oxlint-disable-next-line effecttsgo/new-promise -- the shimmed native storage transaction must return a Promise, and this one never settles so the receive hangs
+      return new Promise<never>(() => {});
+    };
+
+    const crashAfterCommit: typeof transaction = (closure) =>
+      transaction(closure).then((committed) => {
+        fired("transaction");
+        instance.abort("fixture: crash after the receive committed, before its kick");
+
+        return committed;
+      });
+
+    const overrides = {
+      "receive hangs until reset": ["transaction", { value: hangingReceive }],
+      "crash after the next receive commits": ["transaction", { value: crashAfterCommit }],
+    } satisfies Record<Injection, readonly ["transaction", PropertyDescriptor]>;
+
+    const [property, descriptor] = overrides[injection];
+
+    yield* Effect.sync(() => Object.defineProperty(native, property, { configurable: true, ...descriptor }));
+  });
+
+  return { snapshot, path, keepAliveFor, injectOnce };
 });
 
 const pathOf = (userId: string, attempt: number) =>
   pathed.has(userId)
-    ? queueObserver(userId, attempt).pipe(Effect.flatMap(({ path }) => path))
+    ? queueObserver(userId, attempt).pipe(Effect.flatMap((observer) => observer.path))
     : Effect.succeed<DeliveryPath>(null);
-
-type NativeState = Effect.Success<ReturnType<typeof queueObserver>>["instance"];
-
-type NativeStorage = NativeState["storage"];
-
-const injectOnce = Effect.fnUntraced(function* (userId: string, injection: Injection, instance: NativeState) {
-  const native = instance.storage;
-  const installedAt = yield* Clock.currentTimeMillis;
-  const record: Injected = { injection, installedAt, firedAt: null };
-
-  (injections[userId] ??= []).push(record);
-
-  const fired = (property: "transaction") => {
-    Reflect.deleteProperty(native, property);
-    // oxlint-disable-next-line effecttsgo/global-date -- fired runs inside the native storage shims (transaction), which workerd calls outside any Effect fiber
-    record.firedAt = Date.now();
-  };
-
-  const transaction = native.transaction.bind(native);
-
-  const hangingReceive = () => {
-    fired("transaction");
-
-    // oxlint-disable-next-line effecttsgo/new-promise -- the shimmed native storage transaction must return a Promise, and this one never settles so the receive hangs
-    return new Promise<never>(() => {});
-  };
-
-  const crashAfterCommit = (closure: Parameters<NativeStorage["transaction"]>[0]) =>
-    transaction(closure).then((committed) => {
-      fired("transaction");
-      instance.abort("fixture: crash after the receive committed, before its kick");
-
-      return committed;
-    });
-
-  const overrides = {
-    "receive hangs until reset": ["transaction", { value: hangingReceive }],
-    "crash after the next receive commits": ["transaction", { value: crashAfterCommit }],
-  } satisfies Record<Injection, readonly ["transaction", PropertyDescriptor]>;
-
-  const [property, descriptor] = overrides[injection];
-
-  yield* Effect.sync(() => Object.defineProperty(native, property, { configurable: true, ...descriptor }));
-});
 
 const ScriptedAccountStatus = AccountStatus.toLayer(
   Effect.succeed({
     deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-    markOnboarded: Effect.fnUntraced(function* ({ userId }) {
+    markOnboarded: Effect.fnUntraced(function* (input) {
+      const { userId } = input;
       const recorded = (attempts[userId] ??= []);
       const ordinal = stepsTaken[userId] ?? 0;
       stepsTaken[userId] = ordinal + 1;
@@ -207,12 +204,12 @@ const ScriptedAccountStatus = AccountStatus.toLayer(
       if (plain.has(userId)) {
         yield* Effect.sleep(step.holdFor);
       } else {
-        const { snapshot, keepAliveFor, instance } = yield* queueObserver(userId, ordinal);
+        const { snapshot, keepAliveFor, injectOnce } = yield* queueObserver(userId, ordinal);
 
         yield* snapshot("start");
 
         if (step.inject !== undefined) {
-          yield* injectOnce(userId, step.inject, instance);
+          yield* injectOnce(step.inject);
         }
 
         yield* Effect.sleep(step.holdFor);
@@ -225,7 +222,11 @@ const ScriptedAccountStatus = AccountStatus.toLayer(
       const endedAt = yield* Clock.currentTimeMillis;
       recorded.push({ startedAt, endedAt, outcome: step.outcome, path });
 
-      return yield* step.outcome === "failed" ? Effect.fail(AccountUpdateFailed.make({})) : Effect.void;
+      if (step.outcome === "failed") {
+        return yield* AccountUpdateFailed.make({});
+      }
+
+      return undefined;
     }),
   }),
 );
@@ -246,6 +247,7 @@ const RedeliveryLive = composeOnboarding("retry", accountCaseTimings).pipe(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
+/** Local fixture Worker scripting AccountStatus failures, hangs, and aborts to test policy queue redelivery. */
 export default class RedeliveryWorker extends Cloudflare.Worker<RedeliveryWorker>()(
   "OnboardingRedelivery",
   { main: import.meta.url },
@@ -259,10 +261,10 @@ export default class RedeliveryWorker extends Cloudflare.Worker<RedeliveryWorker
 
         const { pathname } = new URL(request.url, "http://localhost");
 
-        const served = yield* aggregateState(pathname);
+        const maybeServed = yield* aggregateState(pathname);
 
-        if (Option.isSome(served)) {
-          return served.value;
+        if (Option.isSome(maybeServed)) {
+          return maybeServed.value;
         }
 
         if (pathname === "/attempts") {

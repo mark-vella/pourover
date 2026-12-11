@@ -7,6 +7,7 @@ import { AccountResolutionDisabled } from "./AccountResolutionDisabled.rejection
 import { AccountResolutionGate } from "./AccountResolutionGate.middleware.ts";
 import { AccountResolutionRequestId, AccountWriteAttempt } from "./AccountWriteOutcome.ts";
 
+/** Event recording that a resolved account write is retrying under the next attempt number. */
 export class AccountWriteRetried extends Domain.Event(
   "AccountWriteRetried",
   {
@@ -17,6 +18,7 @@ export class AccountWriteRetried extends Domain.Event(
   { description: "The account write starts again as `attempt`, the one after the attempt that required resolution." },
 ) {}
 
+/** Command that schedules the next account write attempt for an attempt awaiting resolution while its case remains open. */
 export class RetryAccountResolution extends Domain.Command(
   "RetryAccountResolution",
   {

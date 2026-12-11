@@ -15,7 +15,7 @@ import * as String from "effect/String";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 
-import { lintFixtures, readOutput, repositoryRoot, runOxlint } from "./support/real-lint.ts";
+import * as RealLint from "./support/real-lint.ts";
 
 // One fixture for each `anti-slop`, `anti-slop-effect` and `effecttsgo` rule the root `.oxlintrc.json` names at
 // `error`, linted in one run of the patched oxlint with that config. A rule turned off, a rule that stops reporting its
@@ -28,10 +28,12 @@ type Row = {
   readonly rule: string;
   readonly source: string;
   // Other rules the fixture also trips, named so the assertion stays exact.
-  readonly also?: ReadonlyArray<string>;
+  readonly also?: ReadonlyArray<string> | undefined;
   // Why the rule cannot report on this repository, for a rule that is on but never fires.
-  readonly inert?: string;
+  readonly inert?: string | undefined;
 };
+
+type Exception = { readonly entry: string; readonly reason: string };
 
 // `SupportedEffect: []string{"v3"}` and an early return unless the detected Effect major is 3, in
 // internal/rules/missing_effect_service_dependency.go:24,31 and internal/rules/schema_union_of_literals.go:22,49 of
@@ -52,7 +54,7 @@ const WORKSPACE = {
 
 // Each place a config oxlint loads stops enforcing a rule of the three plugins, or gives one options of its own, keyed
 // as `readUnenforced` keys it.
-const SCOPED_OFF: ReadonlyArray<{ readonly entry: string; readonly reason: string }> = [
+const SCOPED_OFF: ReadonlyArray<Exception> = [
   {
     entry: ".oxlintrc.json * options anti-slop/max-ternary-depth",
     reason: "AGENTS.md's two-deep limit; the table's three-deep fixture fails when the depth is raised",
@@ -66,7 +68,7 @@ const SCOPED_OFF: ReadonlyArray<{ readonly entry: string; readonly reason: strin
 // Each tsconfig in a linted folder that does not take `compilerOptions.plugins` from `tsconfig.base.json`, keyed as
 // `readPluginTsconfigs` keys it. TypeScript replaces that array from `extends` rather than merging it, so a tsconfig
 // that sets it drops the base's Effect plugin options for every file it reaches.
-const PLUGIN_TSCONFIGS: ReadonlyArray<{ readonly entry: string; readonly reason: string }> = [
+const PLUGIN_TSCONFIGS: ReadonlyArray<Exception> = [
   {
     entry: "apps/www-app/tsconfig.json plugins none",
     reason: "a solution file with `files: []`, so it owns no file; its two references extend the base",
@@ -733,72 +735,84 @@ export const probe = Effect.gen(function* () {
 // oxlint's `AllowWarnDeny`, alone or first in a `[severity, ...options]` tuple.
 const Level = Schema.Union([Schema.Literals(["allow", "off", "warn", "error", "deny"]), Schema.Literals([0, 1, 2])]);
 
+type Severity = typeof Severity.Type;
+
 const Severity = Schema.Union([Level, Schema.TupleWithRest(Schema.Tuple([Level]), [Schema.Json])]);
 
 const Rules = Schema.Record(Schema.String, Severity);
 
-const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ rules: Schema.optional(Rules) }));
+const decodeConfig = Schema.decodeUnknownEffect(
+  Schema.Struct({ rules: Rules.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }),
+);
 
 // What `oxlint --print-config` prints: the config after its `extends` chain is merged and each rule name is mapped to
 // its plugin, with the builtin rules, `effecttsgo` among them, at the top level and the overrides as merged.
-const PrintedOverride = Schema.Struct({ files: Schema.Array(Schema.String), rules: Schema.optional(Rules) });
+const PrintedOverride = Schema.Struct({
+  files: Schema.Array(Schema.String),
+  rules: Rules.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+});
 
 const Printed = Schema.Struct({
   rules: Rules,
-  overrides: PrintedOverride.pipe(Schema.Array, Schema.optional),
-  ignorePatterns: Schema.String.pipe(Schema.Array, Schema.optional),
-  extends: Schema.String.pipe(Schema.Array, Schema.optional),
+  overrides: PrintedOverride.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  ignorePatterns: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  extends: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
 const isSameOverride = Schema.toEquivalence(PrintedOverride);
 
+const containsOverride = Array.containsWith(isSameOverride);
+
 // A config file as written, before oxlint merges it.
 const decodeOwnConfig = Schema.decodeUnknownEffect(
   Schema.Struct({
-    extends: Schema.String.pipe(Schema.Array, Schema.optional),
-    rules: Schema.optional(Rules),
-    overrides: Schema.Struct({ files: Schema.Array(Schema.String), rules: Schema.optional(Rules) }).pipe(
-      Schema.Array,
-      Schema.optional,
-    ),
+    extends: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    rules: Rules.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    overrides: Schema.Struct({
+      files: Schema.Array(Schema.String),
+      rules: Rules.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
   }),
 );
 
 const decodeTsconfig = Schema.decodeUnknownEffect(
   Schema.Struct({
-    extends: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optional),
-    compilerOptions: Schema.Struct({ plugins: Schema.Json.pipe(Schema.Array, Schema.optional) }).pipe(Schema.optional),
+    extends: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed<ReadonlyArray<string>>([])),
+    ),
+    compilerOptions: Schema.Struct({ plugins: Schema.Json.pipe(Schema.Array, Schema.optional) }).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed({})),
+    ),
   }),
 );
 
 // The file names oxlint loads a config from, crates/oxc_config/src/discovery.rs:47-52 at oxlint_v1.93.0.
 const CONFIG_NAMES = [".oxlintrc.json", ".oxlintrc.jsonc", "oxlint.config.ts", "oxlint.config.mts"];
 
-const severityOf = (setting: typeof Severity.Type) => (Array.isArray(setting) ? setting[0] : setting);
+const severityOf = (setting: Severity) => (Array.isArray(setting) ? setting[0] : setting);
 
-const isSilenced = (setting: typeof Severity.Type) =>
-  Array.contains(["allow", "off", "warn", 0, 1], severityOf(setting));
+const isSilenced = (setting: Severity) => Array.contains(["allow", "off", "warn", 0, 1], severityOf(setting));
 
-const hasOptions = (setting: typeof Severity.Type) => Array.isArray(setting) && Array.length(setting) > 1;
+const hasOptions = (setting: Severity) => Array.isArray(setting) && Array.length(setting) > 1;
 
-const isRelative = (specifier: string) => String.startsWith("./")(specifier) || String.startsWith("../")(specifier);
+const isRelative = (specifier: string) => String.startsWith(specifier, "./") || String.startsWith(specifier, "../");
 
 // `anti-slop/max-ternary-depth` is `anti-slop(max-ternary-depth)` in oxlint's report.
-const codeOf = (rule: string) => String.replace(/^([^/]+)\/(.+)$/, "$1($2)")(rule);
+const codeOf = (rule: string) => String.replace(rule, /^([^/]+)\/(.+)$/, "$1($2)");
 
-const nameOf = (rule: string) => Array.lastNonEmpty(String.split("/")(rule));
+const nameOf = Function.flow(String.split("/"), Array.lastNonEmpty);
 
-const pluginOf = (rule: string) => Array.headNonEmpty(String.split("/")(rule));
+const pluginOf = Function.flow(String.split("/"), Array.headNonEmpty);
 
 const isOwnPlugin = (rule: string) => Array.contains(PLUGINS, pluginOf(rule));
 
-const fileOf = (rule: string) => `src/${String.snakeToCamel(String.kebabToSnake(nameOf(rule)))}.ts`;
+const fileOf = Function.flow(nameOf, String.kebabToSnake, String.snakeToCamel, (name) => `src/${name}.ts`);
 
-const sorted = (codes: ReadonlyArray<string>) => Array.sort(codes, Order.String);
+const sorted = Array.sort(Order.String);
 
 const repositoryPath = Effect.fn("repositoryPath")(function* (relative: string) {
   const path = yield* Path.Path;
-  const repository = yield* repositoryRoot;
+  const repository = yield* RealLint.repositoryRoot;
 
   return path.join(repository, relative);
 });
@@ -812,8 +826,8 @@ const readConfig = Effect.fn("readConfig")(function* (relative: string) {
   return yield* decodeConfig(parsed);
 });
 
-const readEnabledRules = Effect.fn("readEnabledRules")(function* () {
-  const { rules = {} } = yield* readConfig(".oxlintrc.json");
+const readEnabledRules = Effect.gen(function* () {
+  const { rules } = yield* readConfig(".oxlintrc.json");
 
   return Function.pipe(
     Record.toEntries(rules),
@@ -821,15 +835,15 @@ const readEnabledRules = Effect.fn("readEnabledRules")(function* () {
     Array.map(([rule]) => rule),
     sorted,
   );
-});
+}).pipe(Effect.withSpan("readEnabledRules"));
 
 // Each folder that holds a file `pnpm lint` lints, or sits above one, up to the repository root. The file list is
 // oxlint's own, so `repos/`, `node_modules` and every ignored path are left out as `pnpm lint` leaves them.
-const lintedFolders = Effect.fn("lintedFolders")(function* () {
+const lintedFolders = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const repository = yield* repositoryRoot;
+  const repository = yield* RealLint.repositoryRoot;
 
-  const listing = yield* runOxlint({
+  const listing = yield* RealLint.runOxlint({
     cwd: repository,
     args: ["--ignore-pattern", "repos/**", "--disable-nested-config", "--debug", "files"],
   });
@@ -842,30 +856,35 @@ const lintedFolders = Effect.fn("lintedFolders")(function* () {
     return folder === "." ? [folder] : [folder, ...ancestorsOf(folder)];
   };
 
-  const files = Array.filter(String.split("\n")(listing.stdout), (line) => !String.isEmpty(line));
-
-  return Array.dedupe(Array.flatMap(files, ancestorsOf));
-});
+  return Function.pipe(
+    listing.stdout,
+    String.split("\n"),
+    Array.filter((line) => !String.isEmpty(line)),
+    Array.flatMap(ancestorsOf),
+    Array.dedupe,
+  );
+}).pipe(Effect.withSpan("lintedFolders"));
 
 // The files in `folders` whose name passes `isWanted`, as paths from the repository root.
 const filesIn = Effect.fn("filesIn")(function* (folders: ReadonlyArray<string>, isWanted: (name: string) => boolean) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const repository = yield* repositoryRoot;
+  const repository = yield* RealLint.repositoryRoot;
 
-  const found = yield* Effect.forEach(
+  return yield* Effect.forEach(
     folders,
     (folder) =>
-      Effect.map(fs.readDirectory(path.join(repository, folder)), (names) =>
-        Function.pipe(
-          Array.filter(names, isWanted),
-          Array.map((name) => path.join(folder, name)),
+      fs.readDirectory(path.join(repository, folder)).pipe(
+        Effect.map((names) =>
+          Function.pipe(
+            names,
+            Array.filter(isWanted),
+            Array.map((name) => path.join(folder, name)),
+          ),
         ),
       ),
     { concurrency: 1 },
-  );
-
-  return sorted(Array.flatten(found));
+  ).pipe(Effect.map(Function.flow(Array.flatten, sorted)));
 });
 
 // Every config oxlint loads for a file `pnpm lint` lints, found as oxlint finds one: in each folder from the file up to
@@ -894,7 +913,7 @@ type Keys = Effect.fn.Return<
 const pluginSourceOf = Effect.fnUntraced(function* (tsconfig: string): Keys {
   const path = yield* Path.Path;
   const raw = yield* readJsonc(tsconfig);
-  const { extends: extended = [], compilerOptions = {} } = yield* decodeTsconfig(raw);
+  const { extends: extended, compilerOptions } = yield* decodeTsconfig(raw);
 
   if (compilerOptions.plugins !== undefined) {
     return [tsconfig];
@@ -903,7 +922,8 @@ const pluginSourceOf = Effect.fnUntraced(function* (tsconfig: string): Keys {
   const parents = Array.reverse(Array.ensure(extended));
 
   const unfollowed = Function.pipe(
-    Array.filter(parents, (parent) => !isRelative(parent)),
+    parents,
+    Array.filter((parent) => !isRelative(parent)),
     Array.map((parent) => `${tsconfig} extends ${parent}`),
   );
 
@@ -913,9 +933,9 @@ const pluginSourceOf = Effect.fnUntraced(function* (tsconfig: string): Keys {
     { concurrency: 1 },
   );
 
-  const found = Array.findFirst(followed, Array.isReadonlyArrayNonEmpty);
+  const maybeFound = Array.findFirst(followed, Array.isReadonlyArrayNonEmpty);
 
-  return [...unfollowed, ...Option.getOrElse(found, () => [])];
+  return [...unfollowed, ...Option.getOrElse(maybeFound, () => [])];
 });
 
 // Each tsconfig in a linted folder whose `compilerOptions.plugins` come from somewhere but `tsconfig.base.json`, as
@@ -923,23 +943,23 @@ const pluginSourceOf = Effect.fnUntraced(function* (tsconfig: string): Keys {
 const readPluginTsconfigs = Effect.fn("readPluginTsconfigs")(function* (folders: ReadonlyArray<string>) {
   const tsconfigs = yield* filesIn(
     folders,
-    (name) => String.startsWith("tsconfig")(name) && String.endsWith(".json")(name),
+    (name) => String.startsWith(name, "tsconfig") && String.endsWith(name, ".json"),
   );
 
-  const sources = yield* Effect.forEach(
+  return yield* Effect.forEach(
     Array.filter(tsconfigs, (tsconfig) => tsconfig !== "tsconfig.base.json"),
     (tsconfig) =>
-      Effect.map(pluginSourceOf(tsconfig), (found) =>
-        Function.pipe(
-          Array.isReadonlyArrayNonEmpty(found) ? found : ["none"],
-          Array.filter((source) => source !== "tsconfig.base.json"),
-          Array.map((source) => `${tsconfig} plugins ${source}`),
+      pluginSourceOf(tsconfig).pipe(
+        Effect.map((found) =>
+          Function.pipe(
+            Array.isReadonlyArrayNonEmpty(found) ? found : ["none"],
+            Array.filter((source) => source !== "tsconfig.base.json"),
+            Array.map((source) => `${tsconfig} plugins ${source}`),
+          ),
         ),
       ),
     { concurrency: 1 },
-  );
-
-  return sorted(Array.flatten(sources));
+  ).pipe(Effect.map(Function.flow(Array.flatten, sorted)));
 });
 
 // Each rule of the three plugins that `config`, or a file it extends, gives options of its own, at any severity, as
@@ -949,36 +969,37 @@ const readPluginTsconfigs = Effect.fn("readPluginTsconfigs")(function* (folders:
 const ownOptionsOf = Effect.fnUntraced(function* (config: string): Keys {
   const path = yield* Path.Path;
 
-  if (!String.endsWith(".json")(config) && !String.endsWith(".jsonc")(config)) {
+  if (!String.endsWith(config, ".json") && !String.endsWith(config, ".jsonc")) {
     return [`${config} * options unread`];
   }
 
   const raw = yield* readJsonc(config);
-  const { extends: extended = [], rules = {}, overrides = [] } = yield* decodeOwnConfig(raw);
+  const { extends: extended, rules, overrides } = yield* decodeOwnConfig(raw);
 
-  const bare = Array.filter(rows, ({ rule }) => pluginOf(rule) === "effecttsgo");
+  const bare = Array.filter(rows, (row) => pluginOf(row.rule) === "effecttsgo");
 
   const scopes = [
     { scope: "*", entries: Record.toEntries(rules) },
-    ...Array.map(overrides, ({ files, rules: scoped = {} }) => ({
-      scope: Array.join(files, ","),
-      entries: Record.toEntries(scoped),
+    ...Array.map(overrides, (override) => ({
+      scope: Array.join(override.files, ","),
+      entries: Record.toEntries(override.rules),
     })),
   ];
 
-  const own = Array.flatMap(scopes, ({ scope, entries }) =>
+  const own = Array.flatMap(scopes, (scoped) =>
     Function.pipe(
+      scoped.entries,
       Array.filter(
-        entries,
         ([rule, setting]) =>
           hasOptions(setting) && (isOwnPlugin(rule) || Array.some(bare, (row) => nameOf(row.rule) === rule)),
       ),
-      Array.map(([rule]) => `${config} ${scope} options ${rule}`),
+      Array.map(([rule]) => `${config} ${scoped.scope} options ${rule}`),
     ),
   );
 
   const parents = Function.pipe(
-    Array.map(extended, (parent) => path.normalize(path.join(path.dirname(config), parent))),
+    extended,
+    Array.map((parent) => path.normalize(path.join(path.dirname(config), parent))),
     Array.filter((parent) => parent !== ".oxlintrc.json"),
   );
 
@@ -988,10 +1009,10 @@ const ownOptionsOf = Effect.fnUntraced(function* (config: string): Keys {
 });
 
 const printConfig = Effect.fn("printConfig")(function* (config: string) {
-  const repository = yield* repositoryRoot;
-  const run = yield* runOxlint({ cwd: repository, args: ["--print-config", "-c", config] });
+  const repository = yield* RealLint.repositoryRoot;
+  const run = yield* RealLint.runOxlint({ cwd: repository, args: ["--print-config", "-c", config] });
 
-  return yield* readOutput(Printed, run);
+  return yield* RealLint.readOutput(Printed, run);
 });
 
 // Each way a config oxlint loads stops enforcing a rule of the three plugins, as `<config> <scope> <rule or pattern>`:
@@ -1010,7 +1031,7 @@ const readUnenforced = Effect.fn("readUnenforced")(function* (
 
   const printed = yield* Effect.forEach(
     configs,
-    (config) => Effect.map(printConfig(config), (merged) => ({ config, merged })),
+    (config) => printConfig(config).pipe(Effect.map((merged) => ({ config, merged }))),
     { concurrency: 1 },
   );
 
@@ -1018,66 +1039,70 @@ const readUnenforced = Effect.fn("readUnenforced")(function* (
 
   // A workspace config that extends the root carries the root's overrides too, so an entry from one of those is keyed
   // by the root.
-  const rootOverrides = Array.flatMap(printed, ({ config, merged }) =>
-    config === ".oxlintrc.json" ? (merged.overrides ?? []) : [],
+  const rootOverrides = Array.flatMap(printed, (entry) =>
+    entry.config === ".oxlintrc.json" ? entry.merged.overrides : [],
   );
 
-  const fromPrint = Array.flatMap(printed, ({ config, merged }) => {
+  const fromPrint = Array.flatMap(printed, (entry) => {
     const topLevel = Function.pipe(
-      Array.filter(builtin, (rule) => {
-        const setting = merged.rules[rule];
+      builtin,
+      Array.filter((rule) => {
+        const setting = entry.merged.rules[rule];
 
         return setting === undefined || !Array.contains(["error", "deny", 2], severityOf(setting));
       }),
-      Array.map((rule) => `${config} * ${rule}`),
+      Array.map((rule) => `${entry.config} * ${rule}`),
     );
 
-    const scoped = Array.flatMap(merged.overrides ?? [], (override) => {
-      const owner = Array.containsWith(isSameOverride)(rootOverrides, override) ? ".oxlintrc.json" : config;
-      const { files, rules = {} } = override;
+    const scoped = Array.flatMap(entry.merged.overrides, (override) => {
+      const owner = containsOverride(rootOverrides, override) ? ".oxlintrc.json" : entry.config;
 
       return Function.pipe(
-        Record.toEntries(rules),
+        Record.toEntries(override.rules),
         Array.filter(([rule, setting]) => isOwnPlugin(rule) && isSilenced(setting)),
-        Array.map(([rule]) => `${owner} ${Array.join(files, ",")} ${rule}`),
+        Array.map(([rule]) => `${owner} ${Array.join(override.files, ",")} ${rule}`),
       );
     });
 
     const ignored =
-      config === ".oxlintrc.json"
+      entry.config === ".oxlintrc.json"
         ? []
-        : Array.map(merged.ignorePatterns ?? [], (pattern) => `${config} ignorePatterns ${pattern}`);
+        : Array.map(entry.merged.ignorePatterns, (pattern) => `${entry.config} ignorePatterns ${pattern}`);
 
     return [...topLevel, ...scoped, ...ignored];
   });
 
-  const plugged = Array.filter(rows, ({ rule, inert }) => inert === undefined && pluginOf(rule) !== "effecttsgo");
-  const fixtures = Array.map(plugged, ({ rule, source }) => ({ name: rule, file: fileOf(rule), source }));
+  const plugged = Array.filter(rows, (row) => row.inert === undefined && pluginOf(row.rule) !== "effecttsgo");
+  const fixtures = Array.map(plugged, (row) => ({ name: row.rule, file: fileOf(row.rule), source: row.source }));
 
   // The root config's fixtures are linted exactly by the table's own test.
   const fromLint = yield* Effect.forEach(
     Array.filter(configs, (config) => config !== ".oxlintrc.json"),
     (config) =>
-      Effect.map(lintFixtures({ ...WORKSPACE, chosenConfig: config }, fixtures), ({ errors }) =>
-        Function.pipe(
-          Array.filter(plugged, ({ rule }) => !Array.contains(errors[fileOf(rule)] ?? [], codeOf(rule))),
-          Array.map(({ rule }) => `${config} * ${rule}`),
+      RealLint.lintFixtures({ ...WORKSPACE, chosenConfig: config }, fixtures).pipe(
+        Effect.map((linted) =>
+          Function.pipe(
+            plugged,
+            Array.filter((row) => !Array.contains(linted.errors[fileOf(row.rule)] ?? [], codeOf(row.rule))),
+            Array.map((row) => `${config} * ${row.rule}`),
+          ),
         ),
       ),
     { concurrency: 1 },
   );
 
   // A config that extends a file turbo.json does not hash would leave a cached pass after that file changed.
-  const unhashed = Array.flatMap(printed, ({ config, merged }) =>
+  const unhashed = Array.flatMap(printed, (entry) =>
     Function.pipe(
-      Array.map(merged.extends ?? [], (extended) => path.normalize(path.join(path.dirname(config), extended))),
+      entry.merged.extends,
+      Array.map((extended) => path.normalize(path.join(path.dirname(entry.config), extended))),
       Array.filter(
         (extended) =>
           !Array.contains(configs, extended) &&
-          !String.startsWith("node_modules/")(extended) &&
-          !String.includes("/node_modules/")(extended),
+          !String.startsWith(extended, "node_modules/") &&
+          !String.includes(extended, "/node_modules/"),
       ),
-      Array.map((extended) => `${config} extends ${extended}`),
+      Array.map((extended) => `${entry.config} extends ${extended}`),
     ),
   );
 
@@ -1093,9 +1118,9 @@ describe("each enabled anti-slop and Effect rule refuses its fixture through the
   it.layer(NodeServices.layer)((withFiles) => {
     withFiles.effect("the table has one row for each rule the root config turns on, and no other", () =>
       Effect.gen(function* () {
-        const enabled = yield* readEnabledRules();
+        const enabled = yield* readEnabledRules;
 
-        expect(sorted(Array.map(rows, ({ rule }) => rule))).toStrictEqual(enabled);
+        expect(sorted(Array.map(rows, (row) => row.rule))).toStrictEqual(enabled);
       }),
     );
 
@@ -1103,18 +1128,18 @@ describe("each enabled anti-slop and Effect rule refuses its fixture through the
       "each fixture raises exactly its rule, and an inert rule raises nothing",
       () =>
         Effect.gen(function* () {
-          const fixtures = Array.map(rows, ({ rule, source }) => ({ name: rule, file: fileOf(rule), source }));
-          const { exitCode, codes } = yield* lintFixtures(WORKSPACE, fixtures);
+          const fixtures = Array.map(rows, (row) => ({ name: row.rule, file: fileOf(row.rule), source: row.source }));
+          const { exitCode, codes } = yield* RealLint.lintFixtures(WORKSPACE, fixtures);
 
           // A file missing from the report reads as `undefined`, never as an inert row's empty list.
-          const raised = Record.fromEntries(Array.map(rows, ({ rule }) => [rule, codes[fileOf(rule)]] as const));
+          const raised = Record.fromEntries(Array.map(rows, (row) => [row.rule, codes[fileOf(row.rule)]] as const));
 
           const expected = Record.fromEntries(
-            Array.map(
-              rows,
-              ({ rule, also = [], inert }) =>
-                [rule, sorted(inert === undefined ? [codeOf(rule), ...also] : also)] as const,
-            ),
+            Array.map(rows, (row) => {
+              const also = row.also ?? [];
+
+              return [row.rule, sorted(row.inert === undefined ? [codeOf(row.rule), ...also] : also)] as const;
+            }),
           );
 
           expect({ exitCode, raised }).toStrictEqual({ exitCode: 1, raised: expected });
@@ -1126,16 +1151,16 @@ describe("each enabled anti-slop and Effect rule refuses its fixture through the
       "every config oxlint loads enforces each rule of the three plugins, but for what SCOPED_OFF lists",
       () =>
         Effect.gen(function* () {
-          const expected = yield* readEnabledRules();
-          const folders = yield* lintedFolders();
+          const expected = yield* readEnabledRules;
+          const folders = yield* lintedFolders;
           const configs = yield* discoverConfigs(folders);
           const { unenforced, unhashed } = yield* readUnenforced(configs, expected);
           const pluginTsconfigs = yield* readPluginTsconfigs(folders);
 
           expect({ unenforced, unhashed, pluginTsconfigs }).toStrictEqual({
-            unenforced: sorted(Array.map(SCOPED_OFF, ({ entry }) => entry)),
+            unenforced: sorted(Array.map(SCOPED_OFF, (item) => item.entry)),
             unhashed: [],
-            pluginTsconfigs: sorted(Array.map(PLUGIN_TSCONFIGS, ({ entry }) => entry)),
+            pluginTsconfigs: sorted(Array.map(PLUGIN_TSCONFIGS, (item) => item.entry)),
           });
         }),
       120_000,
@@ -1144,12 +1169,12 @@ describe("each enabled anti-slop and Effect rule refuses its fixture through the
     withFiles.effect("each vendored rule the root config turns on keeps its upstream RuleTester suite", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const enabled = yield* readEnabledRules();
-        const vendored = Array.filter(enabled, (rule) => !String.startsWith("effecttsgo/")(rule));
+        const enabled = yield* readEnabledRules;
+        const vendored = Array.filter(enabled, (rule) => !String.startsWith(rule, "effecttsgo/"));
 
         const suiteless = yield* Effect.filter(vendored, (rule) =>
           Effect.gen(function* () {
-            const folder = String.startsWith("anti-slop-effect/")(rule) ? "effect/rules" : "rules";
+            const folder = String.startsWith(rule, "anti-slop-effect/") ? "effect/rules" : "rules";
             const suite = yield* repositoryPath(`tools/oxlint/anti-slop/${folder}/${nameOf(rule)}.test.ts`);
             const exists = yield* fs.exists(suite);
 

@@ -7,10 +7,11 @@ import * as BrowserRuntime from "@effect/platform-browser/BrowserRuntime";
 import { App } from "./App.ts";
 import { ApplicationLayer } from "./services.ts";
 
-const Main = Layer.unwrap(
-  Effect.map(Effect.fromNullishOr(document.getElementById("root")), (root) => BrowserHost.mount(App, {}, root)).pipe(
-    Effect.orDie,
-  ),
-).pipe(Layer.provide(ApplicationLayer));
+const Main = Effect.fromNullishOr(document.getElementById("root")).pipe(
+  Effect.map((root) => BrowserHost.mount(App, {}, root)),
+  Effect.orDie,
+  Layer.unwrap,
+  Layer.provide(ApplicationLayer),
+);
 
 Main.pipe(Layer.launch, BrowserRuntime.runMain);

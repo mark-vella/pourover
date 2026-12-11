@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
@@ -8,7 +9,7 @@ import * as String from "effect/String";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
 import * as v8 from "node:v8";
 
-/** What the host observes of one object: its native alarm, a gated section that died, and the macrotasks it asks for. */
+/** Callbacks the host registers to observe one fake object's alarms, failures, macrotasks, and `waitUntil` work. */
 export interface ObjectEvents {
   /** The native alarm moved; `undefined` clears it. */
   readonly alarmSet: (at: number | undefined) => void;
@@ -22,12 +23,12 @@ export interface ObjectEvents {
   readonly waitUntil: (promise: Promise<unknown>) => void;
 }
 
-/** What a test planted on one native storage or SQL call: fail it, or run a write just before or just after it. */
+/** Fault planted on a native storage or SQL call: fail it, or run a side write before or after it. */
 export type PlantedFault =
   | { readonly kind: "fail" }
   | { readonly kind: "before" | "after"; readonly write: () => void };
 
-/** A test's fault for one native storage or SQL call, decided as the call starts from its method and arguments. */
+/** Fault selector called as each native storage or SQL call begins. */
 type PlantFault = (call: {
   readonly method: string;
   readonly args: ReadonlyArray<unknown>;
@@ -35,7 +36,7 @@ type PlantFault = (call: {
 
 const plantedFailures = new WeakSet<Error>();
 
-/** Whether an error is the one a planted `fail` threw, which the host expects and does not report. */
+/** Checks whether an error is a planted `fail` fault that the host expects rather than treats as an unexpected failure. */
 export const isPlantedFailure = (failure: Error) => plantedFailures.has(failure);
 
 const plantedFailure = (method: string) => {
@@ -46,12 +47,12 @@ const plantedFailure = (method: string) => {
 };
 
 interface ListOptions {
-  readonly prefix?: string;
-  readonly start?: string;
-  readonly startAfter?: string;
-  readonly end?: string;
-  readonly reverse?: boolean;
-  readonly limit?: number;
+  readonly prefix?: string | undefined;
+  readonly start?: string | undefined;
+  readonly startAfter?: string | undefined;
+  readonly end?: string | undefined;
+  readonly reverse?: boolean | undefined;
+  readonly limit?: number | undefined;
 }
 
 interface Cursor {
@@ -65,13 +66,13 @@ interface Cursor {
   readonly rowsWritten: number;
 }
 
-/** What outlives an object's process: its SQLite database, key-value rows included, and its native alarm. */
+/** Durable SQLite database and alarm state that outlive an object's process across simulated restarts. */
 export interface PersistedObject {
   readonly db: DatabaseSync;
   alarm: number | undefined;
 }
 
-/** A new object's empty storage, with workerd's key-value table. */
+/** Creates an empty persisted SQLite object pre-initialized with workerd's `_cf_KV` table. */
 export const persistedObject = (): PersistedObject => {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
@@ -79,7 +80,7 @@ export const persistedObject = (): PersistedObject => {
   return { db, alarm: undefined };
 };
 
-/** A value workerd's KV storage keeps: whatever V8's structured clone accepts. */
+/** Value stored in workerd KV storage: any value accepted by V8 structured serialization. */
 type Stored = Parameters<typeof v8.serialize>[0];
 
 const isSqlInput = (value: unknown): value is SQLInputValue =>
@@ -88,15 +89,14 @@ const isSqlInput = (value: unknown): value is SQLInputValue =>
 const readsRows = (statement: string) => /^\s*(SELECT|WITH|PRAGMA)\b|\bRETURNING\b/iu.test(statement);
 
 /**
- * A native workerd `DurableObjectState` over one in-memory SQLite database, enough for Alchemy's state and storage
- * wrappers, its alarm scheduler and Domain's host. `blockConcurrencyWhile` is an input gate: one section at a time, and
- * each section starts on a later macrotask, after the current microtasks, even when the gate is open. workerd runs a
- * critical section's callback in a continuation of `cs->wait(...)`, not inside the caller's turn
- * (`blockConcurrencyWhileImpl` in workerd's `src/workerd/io/io-context.h`). Key-value rows live in
- * `_cf_KV`, the table workerd creates for them (`CREATE TABLE IF NOT EXISTS _cf_KV` in `src/workerd/util/sqlite-kv.c++`
- * of cloudflare/workerd at v1.20261026.1, the workerd installed here), which a listing of the object's own tables leaves
- * out, as `EmulatedRestore.ts` does. `id.name` answers `objectName`, the name the object was addressed by, which
- * Domain's one class per model routes on (`parseName` in @alchemy.run/domain src/Cloudflare/Router.ts).
+ * Creates a native workerd `DurableObjectState` fake backed by an in-memory SQLite database.
+ *
+ * **Details**
+ *
+ * Emulates Alchemy's state and storage wrappers, alarm scheduler, and Domain host. `blockConcurrencyWhile` is an input
+ * gate running one section at a time on a later macrotask (`blockConcurrencyWhileImpl` in workerd's
+ * `src/workerd/io/io-context.h`). Key-value rows live in `_cf_KV` (`src/workerd/util/sqlite-kv.c++` at v1.20261026.1),
+ * omitted from user-table listings as `EmulatedRestore.ts` expects. `id.name` returns `objectName` for Domain routing.
  */
 export const fakeDurableObjectState = (
   id: string,
@@ -112,11 +112,13 @@ export const fakeDurableObjectState = (
   let inCallback = false;
   const waiting: globalThis.Array<() => void> = [];
 
-  const withPlanted = <A extends ReadonlyArray<unknown>, R>(
-    planted: PlantedFault | undefined,
-    run: (...args: A) => R,
-    args: A,
-  ): R => {
+  const withPlanted = <A extends ReadonlyArray<unknown>, R>(input: {
+    readonly planted: PlantedFault | undefined;
+    readonly run: (...args: A) => R;
+    readonly args: A;
+  }): R => {
+    const { planted, run, args } = input;
+
     if (planted?.kind === "before") {
       planted.write();
     }
@@ -140,7 +142,7 @@ export const fakeDurableObjectState = (
       }
 
       try {
-        return withPlanted(planted, run, args);
+        return withPlanted({ planted, run, args });
       } catch (cause) {
         events.storageFailed(method, cause);
         throw cause;
@@ -159,7 +161,7 @@ export const fakeDurableObjectState = (
       let result: Promise<T>;
 
       try {
-        result = withPlanted(planted, run, args);
+        result = withPlanted({ planted, run, args });
       } catch (cause) {
         result = Promise.reject(cause);
       }
@@ -194,7 +196,13 @@ export const fakeDurableObjectState = (
     const before = changes();
     let rows: ReadonlyArray<globalThis.Record<string, SQLOutputValue>> = [];
 
-    for (const statement of Array.filter(String.split(";")(query), (part) => String.isNonEmpty(String.trim(part)))) {
+    const statements = Function.pipe(
+      query,
+      String.split(";"),
+      Array.filter((part) => String.isNonEmpty(String.trim(part))),
+    );
+
+    for (const statement of statements) {
       const prepared = db.prepare(statement);
 
       if (readsRows(statement)) {
@@ -256,7 +264,7 @@ export const fakeDurableObjectState = (
     const selected = Array.filter(
       all,
       ([key]) =>
-        (options.prefix === undefined || String.startsWith(options.prefix)(key)) &&
+        (options.prefix === undefined || Function.pipe(key, String.startsWith(options.prefix))) &&
         (options.start === undefined || key >= options.start) &&
         (options.startAfter === undefined || key > options.startAfter) &&
         (options.end === undefined || key < options.end),
@@ -264,7 +272,10 @@ export const fakeDurableObjectState = (
 
     const ordered = options.reverse === true ? Array.reverse(selected) : selected;
 
-    return new Map(options.limit === undefined ? ordered : Array.take(ordered, options.limit));
+    return Function.pipe(
+      options.limit === undefined ? ordered : Array.take(ordered, options.limit),
+      (limited) => new Map(limited),
+    );
   };
 
   const begin = reportingSync("transaction", () => {
@@ -300,12 +311,14 @@ export const fakeDurableObjectState = (
       Promise.resolve(
         Predicate.isString(keyOrKeys)
           ? read(keyOrKeys)
-          : new Map(
-              Array.filterMap(keyOrKeys, (key) => {
+          : Function.pipe(
+              keyOrKeys,
+              Array.filterMap((key) => {
                 const value = read(key);
 
                 return value === undefined ? Result.failVoid : Result.succeed([key, value] as const);
               }),
+              (found) => new Map(found),
             ),
       ),
     ),

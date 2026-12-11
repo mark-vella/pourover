@@ -16,6 +16,7 @@ import type { AuthenticationUnavailable, Unauthorized } from "@pourover/onboardi
 import type { StepNotAllowed } from "@pourover/onboarding/StepNotAllowed.rejection";
 import type { UserId } from "@pourover/onboarding/UserId";
 
+/** Error indicating that the onboarding service could not be reached or did not reply within the call deadline. */
 export class OnboardingUnavailable extends Schema.TaggedError<
   OnboardingUnavailable,
   { readonly brand: unique symbol }
@@ -27,10 +28,13 @@ type ReadFailure =
   | AuthenticationUnavailable
   | OnboardingUnavailable;
 
+/** Union of expected errors returned by onboarding step commands. */
 export type StepFailure = ReadFailure | ReturnType<typeof StepNotAllowed.make>;
 
+/** Union of expected errors returned by client account deletion. */
 export type DeletionFailure = ReadFailure | ReturnType<typeof ReauthenticationRequired.make>;
 
+/** Service interface for issuing client onboarding and account-deletion commands over RPC. */
 export type OnboardingService = {
   readonly start: (input: { readonly userId: UserId }) => Effect.Effect<Progress, ReadFailure>;
   readonly saveProfile: (input: {
@@ -57,6 +61,7 @@ const ONBOARDING_API_PATH = "/api/onboarding/client";
 
 const CALL_DEADLINE = Duration.seconds(20);
 
+/** Service that wraps `ClientOnboardingApi` commands with a 20-second deadline and transport error translation. */
 export class Onboarding extends Context.Service<Onboarding, OnboardingService>()(
   "@pourover/www-app/service/Onboarding",
   {
@@ -66,49 +71,50 @@ export class Onboarding extends Context.Service<Onboarding, OnboardingService>()
       const overTransport = <A, E>(effect: Effect.Effect<A, E>) =>
         effect.pipe(
           Effect.catchTags({
-            RpcClientError: () => Effect.fail(OnboardingUnavailable.make({})),
+            RpcClientError: () => OnboardingUnavailable.make({}),
             ClientCommandIdRefused: Effect.die,
             CommandIdReused: Effect.die,
             ConsistencyTimeout: Effect.die,
           }),
-          Effect.timeoutOrElse({ duration: CALL_DEADLINE, orElse: () => Effect.fail(OnboardingUnavailable.make({})) }),
+          Effect.timeoutOrElse({ duration: CALL_DEADLINE, orElse: () => OnboardingUnavailable.make({}) }),
         );
 
       return {
-        start: ({ userId }) =>
-          client.StartOnboarding({ userId }).pipe(
-            Effect.map(({ reply }) => reply),
+        start: (input) =>
+          client.StartOnboarding({ userId: input.userId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
-        saveProfile: ({ userId, profile, commandId }) =>
-          client.SaveProfile({ userId, profile }, { commandId }).pipe(
-            Effect.map(({ reply }) => reply),
+        saveProfile: (input) =>
+          client.SaveProfile({ userId: input.userId, profile: input.profile }, { commandId: input.commandId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
-        acceptTerms: ({ userId, commandId }) =>
-          client.AcceptTerms({ userId }, { commandId }).pipe(
-            Effect.map(({ reply }) => reply),
+        acceptTerms: (input) =>
+          client.AcceptTerms({ userId: input.userId }, { commandId: input.commandId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
-        submit: ({ userId, commandId }) =>
-          client.Submit({ userId }, { commandId }).pipe(
-            Effect.map(({ reply }) => reply),
+        submit: (input) =>
+          client.Submit({ userId: input.userId }, { commandId: input.commandId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
-        stopReminders: ({ userId }) =>
-          client.StopReminders({ userId }).pipe(
-            Effect.map(({ reply }) => reply),
+        stopReminders: (input) =>
+          client.StopReminders({ userId: input.userId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
-        deleteAccount: ({ userId, commandId }) =>
-          client.DeleteAccount({ userId }, { commandId }).pipe(
-            Effect.map(({ reply }) => reply),
+        deleteAccount: (input) =>
+          client.DeleteAccount({ userId: input.userId }, { commandId: input.commandId }).pipe(
+            Effect.map((result) => result.reply),
             overTransport,
           ),
       };
     }),
   },
 ) {
+  /** Builds a Layer providing `Onboarding` and `ClientOnboardingApi.Client` over a shared WebSocket protocol at `appOrigin`. */
   static readonly layerAt = (appOrigin: string) =>
     Layer.effect(this, this.make).pipe(
       Layer.provideMerge(ClientOnboardingApi.layerClient),

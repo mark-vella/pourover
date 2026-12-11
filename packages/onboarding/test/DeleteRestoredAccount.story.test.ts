@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 
 import { Story } from "@alchemy.run/domain/Story";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
@@ -47,33 +47,31 @@ const erased = CaseErasureResult.cases.Erased.make({
 const deleted = (erasedThrough: number) =>
   ClientOnboardingState.cases.Deleted.make({ requestedAt, erasedThrough: ErasedThrough.make(erasedThrough) });
 
-describe("DeleteRestoredAccount", () => {
-  it.effect(
-    "deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user",
-    () =>
-      story(
-        Story.given(sam, ProfileSaved.make({ profile }), TermsAccepted.make({ at: requestedAt })),
-        reapplying,
-        Story.clock("2026-12-01T09:00:00Z"),
-        Story.when(deleteRestored),
-        Story.then(sam, AccountDeletionRequested.make({ at: requestedAt })),
-        Story.state(sam, (state) => expect(state).toStrictEqual(deleted(3))),
-        Story.call(CaseStore.eraseDeletion, { userId: samId, through: ErasedThrough.make(3), requestedAt }),
-        Story.succeed(CaseStore.eraseDeletion, erased),
-        Story.call(AccountStatus.deleteAuthUser, { userId: samId }),
-        Story.succeed(AccountStatus.deleteAuthUser, undefined),
-        Story.then(sam),
-      ),
-  );
-
-  it.effect("records nothing for a workflow that is already deleted", () =>
+it.effect(
+  "deletes a workflow restored to before its deletion under the request's own time, so CaseErasure erases it and deletes the auth user",
+  () =>
     story(
-      Story.given(sam, ProfileSaved.make({ profile }), AccountDeletionRequested.make({ at: requestedAt })),
+      Story.given(sam, ProfileSaved.make({ profile }), TermsAccepted.make({ at: requestedAt })),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(DeleteRestoredAccount.make({ userId: sam.id, requestedAt: at("2026-11-30T09:00:00Z") })),
+      Story.when(deleteRestored),
+      Story.then(sam, AccountDeletionRequested.make({ at: requestedAt })),
+      Story.state(sam, (state) => expect(state).toStrictEqual(deleted(3))),
+      Story.call(CaseStore.eraseDeletion, { userId: samId, through: ErasedThrough.make(3), requestedAt }),
+      Story.succeed(CaseStore.eraseDeletion, erased),
+      Story.call(AccountStatus.deleteAuthUser, { userId: samId }),
+      Story.succeed(AccountStatus.deleteAuthUser, undefined),
       Story.then(sam),
-      Story.state(sam, (state) => expect(state).toStrictEqual(deleted(2))),
     ),
-  );
-});
+);
+
+it.effect("records nothing for a workflow that is already deleted", () =>
+  story(
+    Story.given(sam, ProfileSaved.make({ profile }), AccountDeletionRequested.make({ at: requestedAt })),
+    reapplying,
+    Story.clock("2026-12-01T09:00:00Z"),
+    Story.when(DeleteRestoredAccount.make({ userId: sam.id, requestedAt: at("2026-11-30T09:00:00Z") })),
+    Story.then(sam),
+    Story.state(sam, (state) => expect(state).toStrictEqual(deleted(2))),
+  ),
+);

@@ -2,10 +2,12 @@ import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Logger from "effect/Logger";
+import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -20,15 +22,10 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import type { Progress } from "@pourover/onboarding/Progress";
 import { OnboardingUnavailable } from "@pourover/www-app/service/Onboarding";
 
-import {
-  type OpenOnboarding,
-  ServingResponseInvalid,
-  magicLinkJourney,
-  passwordJourney,
-} from "../../auth-restricted-serving/Journey.ts";
-import { type AppOnboarding, ScenarioStepFailed, password, sessionCookie, unauthorized } from "../../Scenario.ts";
-import { recordingTracer, spansNamed } from "../auth-hyperdrive-rotation/ScriptedPg.ts";
-import { retains } from "../retains.ts";
+import * as Journey from "../../auth-restricted-serving/Journey.ts";
+import * as Scenario from "../../Scenario.ts";
+import * as ScriptedPg from "../auth-hyperdrive-rotation/ScriptedPg.ts";
+import * as Retains from "../retains.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -48,7 +45,7 @@ const transportCanary = "serving-transport-canary-c4e1";
 
 const neighborCanary = "serving-neighbor-canary-7a1c";
 
-const privateCanaries = [tokenCanary, cookieCanary, capabilityCanary, transportCanary, password];
+const privateCanaries = [tokenCanary, cookieCanary, capabilityCanary, transportCanary, Scenario.password];
 
 const appOrigin = "https://app.example";
 
@@ -58,11 +55,20 @@ const target = {
   capability: Redacted.make(capabilityCanary),
 };
 
-const sessionHeader = `${sessionCookie}=${cookieCanary}`;
+const sessionHeader = `${Scenario.sessionCookie}=${cookieCanary}`;
 
 const user = { id: "user-ada", email: "g2serve-password-offline@example.com", role: "client", emailVerified: false };
 
 type Mode = "complete" | "malformed link" | "submit refused" | "me transport failure" | "sign-up rejected";
+
+type Headers = Readonly<globalThis.Record<string, string>>;
+
+type ObservedTelemetry = {
+  readonly exit: Exit.Exit<unknown, unknown>;
+  readonly neighbor: number;
+  readonly serialized: string;
+  readonly telemetry: { readonly spans: unknown; readonly logs: ReadonlyArray<unknown> };
+};
 
 const foreignError = () => {
   const error = new Error("socket closed");
@@ -73,12 +79,12 @@ const foreignError = () => {
 };
 
 const observe = Effect.fnUntraced(function* <A, E>(
-  journey: (openOnboarding: OpenOnboarding) => Effect.Effect<A, E, HttpClient.HttpClient>,
+  journey: (openOnboarding: Journey.OpenOnboarding) => Effect.Effect<A, E, HttpClient.HttpClient>,
   mode: Mode = "complete",
 ) {
-  const { spans, tracer } = recordingTracer();
+  const { spans, tracer } = ScriptedPg.recordingTracer();
   const logs: globalThis.Array<unknown> = [];
-  const logger = Logger.make(({ message }) => logs.push(message));
+  const logger = Logger.make((options) => logs.push(options.message));
   const opened: globalThis.Array<string> = [];
   let onboarded = false;
   let signedOut = false;
@@ -88,7 +94,7 @@ const observe = Effect.fnUntraced(function* <A, E>(
 
   const moveTo = (next: Progress) => SubscriptionRef.set(progress, next).pipe(Effect.as(next));
 
-  const onboarding: AppOnboarding = {
+  const onboarding: Scenario.AppOnboarding = {
     start: () => moveTo({ state: "in-progress", next: ["profile"] }),
     saveProfile: () => moveTo({ state: "in-progress", next: ["profile", "terms"] }),
     acceptTerms: () => moveTo({ state: "in-progress", next: ["profile", "submit"] }),
@@ -113,24 +119,27 @@ const observe = Effect.fnUntraced(function* <A, E>(
     watch: () => SubscriptionRef.changes(progress),
   };
 
-  const openOnboarding: OpenOnboarding = () => Effect.succeed(onboarding);
+  const openOnboarding: Journey.OpenOnboarding = () => Effect.succeed(onboarding);
 
   const client = HttpClient.make((request, url) => {
-    const respond = (body: string, status = 200, headers: Readonly<globalThis.Record<string, string>> = {}) =>
+    const respond = (body: string, status = 200, headers: Headers = {}) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, { status, headers })));
 
     // The fake encodes only answers it writes itself, so a failed encode is a defect of the fake.
-    const respondJson = (body: Schema.Json, status = 200, headers: Readonly<globalThis.Record<string, string>> = {}) =>
+    const respondJson = (body: Schema.Json, status = 200, headers: Headers = {}) =>
       encodeJson(body).pipe(
         Effect.orDie,
         Effect.flatMap((text) => respond(text, status, headers)),
       );
 
-    const signedIn = String.includes(sessionHeader)(request.headers["cookie"] ?? "") && !signedOut;
+    const signedIn = Function.pipe(request.headers["cookie"] ?? "", String.includes(sessionHeader)) && !signedOut;
     const setSession = { "set-cookie": `${sessionHeader}; Path=/; Secure; HttpOnly` };
 
     if (url.host === "probe.example" && url.pathname === "/mail/link") {
-      const kind = String.includes("magic")(url.searchParams.get("email") ?? "") ? "magic-link" : "verification";
+      const kind = Function.pipe(url.searchParams.get("email") ?? "", String.includes("magic"))
+        ? "magic-link"
+        : "verification";
+
       const path = kind === "magic-link" ? "/api/auth/magic-link/verify" : "/api/auth/verify-email";
 
       const recorded =
@@ -145,34 +154,32 @@ const observe = Effect.fnUntraced(function* <A, E>(
       return respond("{}");
     }
 
-    switch (url.pathname) {
-      case "/api/auth/sign-up/email":
-        return mode === "sign-up rejected"
+    return Match.value(url.pathname).pipe(
+      Match.when("/api/auth/sign-up/email", () =>
+        mode === "sign-up rejected"
           ? respondJson(
               {
                 code: `${tokenCanary}_${cookieCanary}`,
-                message: `Rejected ${password} with ${capabilityCanary}`,
+                message: `Rejected ${Scenario.password} with ${capabilityCanary}`,
               },
               400,
             )
-          : respondJson({ token: null, user });
-      case "/api/auth/sign-in/magic-link":
-        return respond('{"status":true}');
-      case "/api/auth/verify-email":
-      case "/api/auth/magic-link/verify":
+          : respondJson({ token: null, user }),
+      ),
+      Match.when("/api/auth/sign-in/magic-link", () => respond('{"status":true}')),
+      Match.whenOr("/api/auth/verify-email", "/api/auth/magic-link/verify", () => {
         opened.push(url.pathname);
 
         return respond("", 302, {
           ...setSession,
           location: `${url.pathname === "/api/auth/magic-link/verify" ? appOrigin : ""}/onboarding?token=${tokenCanary}`,
         });
-      case "/api/auth/sign-in/email":
-        return respondJson({ token: cookieCanary, user }, 200, setSession);
-      case "/api/auth/get-session":
-        return respondJson(
-          signedIn ? { session: { token: cookieCanary }, user: { id: user.id, email: user.email } } : null,
-        );
-      case "/api/me":
+      }),
+      Match.when("/api/auth/sign-in/email", () => respondJson({ token: cookieCanary, user }, 200, setSession)),
+      Match.when("/api/auth/get-session", () =>
+        respondJson(signedIn ? { session: { token: cookieCanary }, user: { id: user.id, email: user.email } } : null),
+      ),
+      Match.when("/api/me", () => {
         if (mode === "me transport failure" && onboarded) {
           return Effect.fail(
             new HttpClientError.HttpClientError({
@@ -181,16 +188,19 @@ const observe = Effect.fnUntraced(function* <A, E>(
           );
         }
 
-        return signedIn
-          ? respondJson({ userId: user.id, role: "client", status: onboarded ? "onboarded" : "created" })
-          : respond('{"_tag":"Unauthorized"}', 401);
-      case "/api/auth/sign-out":
+        if (!signedIn) {
+          return respond('{"_tag":"Unauthorized"}', 401);
+        }
+
+        return respondJson({ userId: user.id, role: "client", status: onboarded ? "onboarded" : "created" });
+      }),
+      Match.when("/api/auth/sign-out", () => {
         signedOut = true;
 
         return respond('{"success":true}');
-      default:
-        return respond("{}", 404);
-    }
+      }),
+      Match.orElse(() => respond("{}", 404)),
+    );
   });
 
   const result = yield* Effect.gen(function* () {
@@ -207,10 +217,10 @@ const observe = Effect.fnUntraced(function* <A, E>(
 
   const telemetry = {
     failure: Exit.isFailure(result.exit) ? result.exit : null,
-    spans: Array.map(spans, ({ name, attributes, status }) => ({
-      name,
-      attributes: Record.fromEntries(attributes),
-      status,
+    spans: Array.map(spans, (span) => ({
+      name: span.name,
+      attributes: Record.fromEntries(span.attributes),
+      status: span.status,
     })),
     logs,
   };
@@ -220,20 +230,21 @@ const observe = Effect.fnUntraced(function* <A, E>(
   return { ...result, spans, telemetry, serialized, opened, submits };
 });
 
-const passwordClient = (openOnboarding: OpenOnboarding) => passwordJourney(target, "offline", openOnboarding);
+const passwordClient = (openOnboarding: Journey.OpenOnboarding) =>
+  Journey.passwordJourney(target, "offline", openOnboarding);
 
-const magicClient = () => magicLinkJourney(target, "offline");
+const magicClient = () => Journey.magicLinkJourney(target, "offline");
 
-const expectNothingPrivateRetained = (observed: Effect.Success<ReturnType<typeof observe>>) => {
+const expectNothingPrivateRetained = (observed: ObservedTelemetry) => {
   for (const canary of privateCanaries) {
     expect(observed.serialized).not.toContain(canary);
-    expect(retains(observed.exit, canary)).toBe(false);
-    expect(retains(observed.telemetry.spans, canary)).toBe(false);
-    expect(retains(observed.telemetry.logs, canary)).toBe(false);
+    expect(Retains.retains(observed.exit, canary)).toBe(false);
+    expect(Retains.retains(observed.telemetry.spans, canary)).toBe(false);
+    expect(Retains.retains(observed.telemetry.logs, canary)).toBe(false);
   }
 
   expect(observed.neighbor).toBe(200);
-  expect(retains(observed.telemetry.spans, neighborCanary)).toBe(true);
+  expect(Retains.retains(observed.telemetry.spans, neighborCanary)).toBe(true);
 };
 
 describe("restricted serving journeys keep private client data out of what they retain", () => {
@@ -241,9 +252,9 @@ describe("restricted serving journeys keep private client data out of what they 
     Effect.gen(function* () {
       const serialized = yield* encodeJson(foreignError());
 
-      expect(retains(foreignError(), transportCanary)).toBe(true);
+      expect(Retains.retains(foreignError(), transportCanary)).toBe(true);
       expect(serialized).not.toContain(transportCanary);
-      expect(retains({ kept: Redacted.make(transportCanary) }, transportCanary)).toBe(false);
+      expect(Retains.retains({ kept: Redacted.make(transportCanary) }, transportCanary)).toBe(false);
     }),
   );
 
@@ -284,9 +295,9 @@ describe("restricted serving journeys keep private client data out of what they 
         body: { userId: user.id, role: "client", status: "onboarded" },
       });
       expect(outcome.signedOut).toStrictEqual({ status: 200, body: { success: true } });
-      expect(outcome.replayed).toStrictEqual(unauthorized);
+      expect(outcome.replayed).toStrictEqual(Scenario.unauthorized);
       expect(observed.submits).toBe(1);
-      expect(spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
+      expect(ScriptedPg.spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
         { attributes: {}, ended: "succeeded" },
       ]);
 
@@ -315,10 +326,12 @@ describe("restricted serving journeys keep private client data out of what they 
       const observed = yield* observe(passwordClient, "malformed link");
 
       assert(Exit.isFailure(observed.exit));
-      expect(Cause.squash(observed.exit.cause)).toStrictEqual(ServingResponseInvalid.make({ operation: "link" }));
+      expect(Cause.squash(observed.exit.cause)).toStrictEqual(
+        Journey.ServingResponseInvalid.make({ operation: "link" }),
+      );
       expect(observed.opened).toStrictEqual([]);
-      expect(spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
-        { attributes: {}, ended: { failed: ServingResponseInvalid.make({ operation: "link" }) } },
+      expect(ScriptedPg.spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
+        { attributes: {}, ended: { failed: Journey.ServingResponseInvalid.make({ operation: "link" }) } },
       ]);
 
       expectNothingPrivateRetained(observed);
@@ -331,7 +344,7 @@ describe("restricted serving journeys keep private client data out of what they 
       Effect.gen(function* () {
         const observed = yield* observe(passwordClient, "sign-up rejected");
 
-        const rejected = ScenarioStepFailed.make({
+        const rejected = Scenario.ScenarioStepFailed.make({
           step: "sign up",
           status: 400,
           guidance:
@@ -341,10 +354,10 @@ describe("restricted serving journeys keep private client data out of what they 
         assert(Exit.isFailure(observed.exit));
         expect(Cause.squash(observed.exit.cause)).toStrictEqual(rejected);
         expect(observed.opened).toStrictEqual([]);
-        expect(spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
+        expect(ScriptedPg.spansNamed(observed.spans, "Serving.passwordJourney")).toStrictEqual([
           { attributes: {}, ended: { failed: rejected } },
         ]);
-        expect(spansNamed(observed.spans, "serving.gate")).toStrictEqual([
+        expect(ScriptedPg.spansNamed(observed.spans, "serving.gate")).toStrictEqual([
           { attributes: {}, ended: { failed: rejected } },
         ]);
 
@@ -358,7 +371,7 @@ describe("restricted serving journeys keep private client data out of what they 
 
       assert(Exit.isFailure(observed.exit));
       expect(Cause.squash(observed.exit.cause)).toStrictEqual(
-        ScenarioStepFailed.make({
+        Scenario.ScenarioStepFailed.make({
           step: "submit",
           status: null,
           guidance: "The www-app Onboarding service failed with OnboardingUnavailable.",

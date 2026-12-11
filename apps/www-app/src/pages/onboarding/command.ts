@@ -14,6 +14,7 @@ import { OnboardingPageMessage } from "./message.ts";
 import { Intent, Problem } from "./model.ts";
 import { toProblem } from "./problem.ts";
 
+/** Command that starts or resumes the client's onboarding workflow. */
 export class StartOnboarding extends Command.Service<StartOnboarding>()(
   "@pourover/www-app/pages/onboarding/command/StartOnboarding",
   {
@@ -22,16 +23,17 @@ export class StartOnboarding extends Command.Service<StartOnboarding>()(
     error: Problem,
   },
 ) {
+  /** Layer that wires `StartOnboarding` to `Onboarding`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const onboarding = yield* Onboarding;
 
-      return ({ userId }) => onboarding.start({ userId }).pipe(Effect.asVoid, Effect.mapError(toProblem));
+      return (args) => onboarding.start({ userId: args.userId }).pipe(Effect.asVoid, Effect.mapError(toProblem));
     }),
   );
 }
 
-/** A start whose success the page ignores, because the watch, not the reply, shows progress. */
+/** Creates a start command whose success is ignored because the live watch delivers progress. */
 export const startOnboarding = (userId: UserId) =>
   StartOnboarding.make({ userId }).pipe(
     Command.match({
@@ -40,37 +42,42 @@ export const startOnboarding = (userId: UserId) =>
     }),
   );
 
+/** Command that sends or resends an onboarding step under a client-owned command id. */
 export class SendStep extends Command.Service<SendStep>()("@pourover/www-app/pages/onboarding/command/SendStep", {
   args: { userId: UserId, intent: Intent, resend: Schema.Option(ClientCommandId) },
   success: OnboardingPageMessage,
 }) {
+  /** Layer that wires `SendStep` to `Onboarding`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const onboarding = yield* Onboarding;
 
-      return ({ userId, intent, resend }) =>
+      return (args) =>
         Effect.gen(function* () {
-          const commandId = yield* Option.match(resend, {
-            onNone: () => makeClientCommandId(userId),
+          const commandId = yield* Option.match(args.resend, {
+            onNone: () => makeClientCommandId(args.userId),
             onSome: Effect.succeed,
           });
 
-          const sent = Intent.match(intent, {
-            SaveProfile: ({ profile }) => onboarding.saveProfile({ userId, profile, commandId }),
-            AcceptTerms: () => onboarding.acceptTerms({ userId, commandId }),
-            Submit: () => onboarding.submit({ userId, commandId }),
+          const sent = Intent.match(args.intent, {
+            SaveProfile: (save) => onboarding.saveProfile({ userId: args.userId, profile: save.profile, commandId }),
+            AcceptTerms: () => onboarding.acceptTerms({ userId: args.userId, commandId }),
+            Submit: () => onboarding.submit({ userId: args.userId, commandId }),
           });
 
           return yield* sent.pipe(
             Effect.as(OnboardingPageMessage.SucceededStep()),
             Effect.mapError(toProblem),
-            Effect.catch((problem) => Effect.succeed(OnboardingPageMessage.FailedStep({ intent, problem, commandId }))),
+            Effect.catch((problem) =>
+              Effect.succeed(OnboardingPageMessage.FailedStep({ intent: args.intent, problem, commandId })),
+            ),
           );
         });
     }),
   );
 }
 
+/** Command that turns off onboarding reminder emails for the signed-in client. */
 export class StopReminders extends Command.Service<StopReminders>()(
   "@pourover/www-app/pages/onboarding/command/StopReminders",
   {
@@ -78,12 +85,13 @@ export class StopReminders extends Command.Service<StopReminders>()(
     success: OnboardingPageMessage,
   },
 ) {
+  /** Layer that wires `StopReminders` to `Onboarding`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const onboarding = yield* Onboarding;
 
-      return ({ userId }) =>
-        onboarding.stopReminders({ userId }).pipe(
+      return (args) =>
+        onboarding.stopReminders({ userId: args.userId }).pipe(
           Effect.mapBoth({
             onSuccess: (progress) => OnboardingPageMessage.SucceededStopReminders({ progress }),
             onFailure: toProblem,
@@ -94,9 +102,11 @@ export class StopReminders extends Command.Service<StopReminders>()(
   );
 }
 
+/** DOM element id applied to the active onboarding screen's focusable `h1`. */
 export const SCREEN_HEADING_ID = "onboarding-screen-heading";
 
-/** The one `h1` each screen shows. */
+/** Element ref for the active onboarding screen's `h1` heading. */
 export const ScreenHeading = Html.ref("OnboardingScreenHeading", "h1");
 
+/** Creates a focus command targeting the active onboarding screen heading. */
 export const focusScreenHeading = () => HtmlCommand.Focus.make({ ref: ScreenHeading }).pipe(Command.asNoop);

@@ -1,0 +1,18 @@
+---
+name: http-status-by-caller-meaning
+subject: HTTP status codes chosen for error responses in application endpoints.
+requirement: "Each error response uses the status that matches what the failure
+  means to the caller: 400 for malformed or invalid request data the caller can
+  correct, 401 when the request could not be authenticated, 403 when an
+  authenticated caller is not permitted to perform the operation, 404 for a
+  syntactically valid but unknown resource identity, 405 for an unsupported
+  method, 409 when current resource state conflicts with the operation, 415 for
+  an unsupported media type, 422 when syntactically valid input fails domain or
+  semantic validation, 429 when the caller is rate limited, 500 for an internal
+  invariant or non-transient internal failure, and 503 when a required
+  capability is temporarily unavailable."
+applicability: The concrete public `HttpApi` owns each endpoint's exact statuses
+  and error schemas. Upstream gateways or proxies may reject requests before
+  they reach the application contract.
+purpose: Lets callers react to a status without knowing which implementation failed.
+---

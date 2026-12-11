@@ -9,12 +9,15 @@ import { ClientMaintenanceKey, composeClientMaintenance } from "../../src/compos
 import { cloudflareDomainProviders } from "../../src/providers.ts";
 import RetentionDrillWorker, { DRILL_CAPABILITY } from "./worker.ts";
 
+/** Alchemy stack name for the deployed account-case retention drill. */
 export const STACK = "PvRetention";
 
+/** Deployment stage reserved for the account-case retention drill. */
 export const STAGE = "u8drill";
 
 const credentialId = MaintenanceCredentialId.make("u8-drill");
 
+/** Alchemy stack deploying the synthetic retention-drill Onboarding Worker and maintenance ingress. */
 export const drill = Alchemy.Stack(
   STACK,
   { providers: cloudflareDomainProviders, state: Alchemy.localState() },

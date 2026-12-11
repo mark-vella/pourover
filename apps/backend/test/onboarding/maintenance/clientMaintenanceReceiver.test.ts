@@ -66,27 +66,18 @@ import { CLIENT_MAINTENANCE_REAPPLY_PATH, ReappliedErasure } from "@pourover/onb
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { ActorLookup } from "../../../src/auth/ActorLookup.ts";
-import { AccountCaseAlertLive } from "../../../src/onboarding/AccountCaseAlert.ts";
-import { CaseReapply } from "../../../src/onboarding/CaseStore.ts";
-import { CaseTimings } from "../../../src/onboarding/CaseTimings.ts";
-import { composeOnboarding } from "../../../src/onboarding/composeOnboarding.ts";
-import { CaseErasureLedgerUnavailable } from "../../../src/onboarding/ledger/CaseErasureLedger.ts";
-import {
-  type AuthUser,
-  AuthUserDirectory,
-  AuthUserLookupUnavailable,
-} from "../../../src/onboarding/maintenance/AuthUserDirectory.ts";
-import { clientMaintenanceReceiver } from "../../../src/onboarding/maintenance/clientMaintenanceReceiver.ts";
-import {
-  type ClientMaintenanceCapability,
-  MaintenanceAdmission,
-  MaintenanceCredentialId,
-  readClientMaintenanceCapability,
-} from "../../../src/onboarding/maintenance/MaintenanceAdmission.ts";
-import { OnboardingEventTracer } from "../../../src/onboarding/OnboardingTelemetry.ts";
-import { inWorkerEvent } from "../../support/inWorkerEvent.ts";
-import { withLogLines } from "../../support/withLogLines.ts";
+import * as ActorLookupModule from "../../../src/auth/ActorLookup.ts";
+import * as AccountCaseAlert from "../../../src/onboarding/AccountCaseAlert.ts";
+import * as CaseStoreModule from "../../../src/onboarding/CaseStore.ts";
+import * as CaseTimingsModule from "../../../src/onboarding/CaseTimings.ts";
+import * as ComposeOnboarding from "../../../src/onboarding/composeOnboarding.ts";
+import * as CaseErasureLedgerModule from "../../../src/onboarding/ledger/CaseErasureLedger.ts";
+import * as AuthUserDirectoryModule from "../../../src/onboarding/maintenance/AuthUserDirectory.ts";
+import * as ClientMaintenanceReceiver from "../../../src/onboarding/maintenance/clientMaintenanceReceiver.ts";
+import * as MaintenanceAdmissionModule from "../../../src/onboarding/maintenance/MaintenanceAdmission.ts";
+import * as OnboardingTelemetry from "../../../src/onboarding/OnboardingTelemetry.ts";
+import * as InWorkerEvent from "../../support/inWorkerEvent.ts";
+import * as WithLogLines from "../../support/withLogLines.ts";
 
 const now = DateTime.makeUnsafe("2026-11-03T09:00:00.000Z");
 
@@ -100,11 +91,13 @@ const cookieCanary = "COOKIECANARY";
 
 const profileCanary = "Canary Profile Name";
 
-const capability = (key: string, credentialId: string, expiresAt: DateTime.Utc) =>
-  Option.some<ClientMaintenanceCapability>({
-    key: Redacted.make(key),
-    credentialId: MaintenanceCredentialId.make(credentialId),
-    expiresAt,
+const stripLogPrefix = String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ");
+
+const capability = (input: { readonly key: string; readonly credentialId: string; readonly expiresAt: DateTime.Utc }) =>
+  Option.some<MaintenanceAdmissionModule.ClientMaintenanceCapability>({
+    key: Redacted.make(input.key),
+    credentialId: MaintenanceAdmissionModule.MaintenanceCredentialId.make(input.credentialId),
+    expiresAt: input.expiresAt,
   });
 
 const sam = UserId.make("u-sam");
@@ -116,8 +109,8 @@ const actors: Record.ReadonlyRecord<string, Actor> = {
   "session=alex": { userId: "u-alex", role: "client", status: "created" },
 };
 
-const ActorLookupTest = Layer.succeed(ActorLookup, {
-  getActor: ({ cookie }) => Record.get(actors, cookie).pipe(Option.getOrNull, Effect.succeed),
+const ActorLookupTest = Layer.succeed(ActorLookupModule.ActorLookup, {
+  getActor: (request) => Record.get(actors, request.cookie).pipe(Option.getOrNull, Effect.succeed),
 });
 
 const as = (cookie: string) => ({ headers: { cookie } });
@@ -132,13 +125,48 @@ const samSubmitId = ClientCommandId.make("u-sam:44444444-4444-4444-8444-44444444
 
 const alexSubmitId = ClientCommandId.make("u-alex:55555555-5555-4555-8555-555555555555");
 
-const maintenanceRequest = (action: "retry" | "abandon") => (userId: UserId, requestId: MaintenanceRequestId) => ({
-  commandId: maintenanceCommandIdOf(requestId),
-  input: { userId, action, attempt: firstAttempt, requestId },
-});
+interface MaintenanceCommandRequest {
+  readonly commandId: string;
+  readonly input: {
+    readonly userId: UserId;
+    readonly action: "retry" | "abandon";
+    readonly attempt: AccountWriteAttempt;
+    readonly requestId: MaintenanceRequestId;
+  };
+}
 
-const sent = <Input>({ commandId, input }: { readonly commandId: string; readonly input: Input }) =>
-  [input, { commandId }] as const;
+interface DeletionCommandRequest {
+  readonly commandId: string;
+  readonly input: {
+    readonly userId: UserId;
+    readonly requestId: MaintenanceRequestId;
+  };
+}
+
+interface WireRequest {
+  readonly commandId: string;
+  readonly input: {
+    readonly userId: UserId;
+    readonly action: "retry" | "abandon";
+    readonly attempt: number;
+    readonly requestId: MaintenanceRequestId;
+  };
+}
+
+interface RecordedErasure {
+  readonly userId: UserId;
+  readonly through: ErasedThrough;
+}
+
+const maintenanceRequest =
+  (action: "retry" | "abandon") =>
+  (userId: UserId, requestId: MaintenanceRequestId): MaintenanceCommandRequest => ({
+    commandId: maintenanceCommandIdOf(requestId),
+    input: { userId, action, attempt: firstAttempt, requestId },
+  });
+
+const sent = <Input>(request: { readonly commandId: string; readonly input: Input }) =>
+  [request.input, { commandId: request.commandId }] as const;
 
 const retry = maintenanceRequest("retry");
 
@@ -174,11 +202,11 @@ const samErasure = ReappliedErasure.cases.Case.make({
 const accountWriteOf = (state: ClientOnboardingState) =>
   Predicate.isTagged(state, "Finishing") ? state.accountWrite : state._tag;
 
-const settle = ({ drain, idle }: DomainInMemory.Control) =>
-  drain.pipe(
+const settle = (control: DomainInMemory.Control) =>
+  control.drain.pipe(
     Effect.andThen(Effect.yieldNow),
-    Effect.andThen(idle),
-    Effect.repeat({ until: (settled) => settled, times: 200 }),
+    Effect.andThen(control.idle),
+    Effect.repeat({ until: Boolean, times: 200 }),
     Effect.flatMap((settled) => (settled ? Effect.void : Effect.die("the in-memory domain did not settle"))),
   );
 
@@ -196,20 +224,22 @@ const traced = () => {
     },
   });
 
-  return { spans, tracer, sends: () => Array.filter(spans, ({ name }) => name === sendSpanName).length };
+  return { spans, tracer, sends: () => Array.filter(spans, (span) => span.name === sendSpanName).length };
 };
 
-const eventTracer = Effect.map(Layer.build(OnboardingEventTracer), (context) => Context.get(context, Tracer.Tracer));
+const eventTracer = Layer.build(OnboardingTelemetry.OnboardingEventTracer).pipe(
+  Effect.map((context) => Context.get(context, Tracer.Tracer)),
+);
 
-const recordingInto = (tracer: Tracer.Tracer, spans: globalThis.Array<Tracer.Span>) =>
+const recordingInto = (input: { readonly tracer: Tracer.Tracer; readonly spans: globalThis.Array<Tracer.Span> }) =>
   Tracer.make({
     span: (options) => {
-      const span = tracer.span(options);
-      spans.push(span);
+      const span = input.tracer.span(options);
+      input.spans.push(span);
 
       return span;
     },
-    context: tracer.context,
+    context: input.tracer.context,
   });
 
 const world = Effect.fnUntraced(function* (displayName = "Sam") {
@@ -217,48 +247,46 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   const clock = yield* Clock.Clock;
   const platform = DomainInMemory.make({ manual: true, now: () => clock.currentTimeMillisUnsafe() });
   const writes: globalThis.Array<string> = [];
-  const erasures: globalThis.Array<{ readonly userId: UserId; readonly through: ErasedThrough }> = [];
+  const erasures: globalThis.Array<RecordedErasure> = [];
   const authDeletes: globalThis.Array<string> = [];
 
   const accountStatus = AccountStatus.toLayer(
     Effect.succeed({
-      deleteAuthUser: ({ userId }) => Effect.sync(() => void authDeletes.push(userId)),
-      markOnboarded: ({ userId }) =>
+      deleteAuthUser: (input) => Effect.sync(() => void authDeletes.push(input.userId)),
+      markOnboarded: (input) =>
         Effect.suspend(() => {
-          const isFirst = !writes.includes(userId);
-          writes.push(userId);
+          const isFirst = !writes.includes(input.userId);
+          writes.push(input.userId);
 
-          return isFirst ? Effect.fail(AccountNotWritable.make({ reason: "missing-user" })) : Effect.void;
+          return isFirst ? AccountNotWritable.make({ reason: "missing-user" }) : Effect.void;
         }),
     }),
   );
 
   const services = yield* Layer.build(
-    composeOnboarding("record", accountCaseTimings).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ActorLookupTest,
-          accountStatus,
-          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-          ReminderOffsets.layer,
-          CaseStore.toLayer(
-            Effect.succeed({
-              erase: () => Effect.die("no account case expires here"),
-              eraseDeletion: ({ userId, through }) =>
-                Effect.sync(() => {
-                  erasures.push({ userId, through });
+    ComposeOnboarding.composeOnboarding("record", accountCaseTimings).pipe(
+      Layer.provide([
+        ActorLookupTest,
+        accountStatus,
+        ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+        ReminderOffsets.layer,
+        CaseStore.toLayer(
+          Effect.succeed({
+            erase: () => Effect.die("no account case expires here"),
+            eraseDeletion: (input) =>
+              Effect.sync(() => {
+                erasures.push({ userId: input.userId, through: input.through });
 
-                  return CaseErasureResult.cases.Erased.make({
-                    counts: { events: through, receipts: 1, outbox: 1, scheduled: 0, inbox: 0 },
-                  });
-                }),
-              eraseChurn: () => Effect.die("no workflow expires here"),
-            }),
-          ),
-          AccountCaseAlertLive,
-          platform.layer,
+                return CaseErasureResult.cases.Erased.make({
+                  counts: { events: input.through, receipts: 1, outbox: 1, scheduled: 0, inbox: 0 },
+                });
+              }),
+            eraseChurn: () => Effect.die("no workflow expires here"),
+          }),
         ),
-      ),
+        AccountCaseAlert.AccountCaseAlertLive,
+        platform.layer,
+      ]),
     ),
   );
 
@@ -274,19 +302,15 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   });
 
   const accountWrite = (target: UserId) =>
-    Effect.map(Context.get(services, ClientOnboarding).get(target), accountWriteOf);
+    Context.get(services, ClientOnboarding).get(target).pipe(Effect.map(accountWriteOf));
 
   const countingReads = () => {
     const onboardings = Context.get(services, ClientOnboarding);
-    const reads: globalThis.Array<Parameters<typeof onboardings.get>[0]> = [];
+    const reads: globalThis.Array<UserId | { readonly id: UserId }> = [];
 
     const counted = Context.add(services, ClientOnboarding, {
       ...onboardings,
-      get: (target) =>
-        Effect.andThen(
-          Effect.sync(() => reads.push(target)),
-          onboardings.get(target),
-        ),
+      get: (target) => Effect.sync(() => reads.push(target)).pipe(Effect.andThen(onboardings.get(target))),
     });
 
     return { counted, reads };
@@ -295,38 +319,38 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   const reapplied: globalThis.Array<UserId> = [];
   const described: globalThis.Array<string> = [];
 
-  const authUsers: Record.ReadonlyRecord<string, AuthUser> = {
+  const authUsers: Record.ReadonlyRecord<string, AuthUserDirectoryModule.AuthUser> = {
     "u-sam": { userId: sam, kind: "client" },
     "sam@example.com": { userId: sam, kind: "client" },
     "u-owner": { userId: UserId.make("u-owner"), kind: "not-client" },
   };
 
-  const directory = AuthUserDirectory.of({
+  const directory = AuthUserDirectoryModule.AuthUserDirectory.of({
     describe: (target) =>
       Effect.suspend(() => {
         const key = AuthUserTarget.match(target, {
-          UserId: ({ userId }) => userId,
-          Email: ({ email }) => Redacted.value(email),
+          UserId: (entry) => entry.userId,
+          Email: (entry) => Redacted.value(entry.email),
         });
 
         described.push(key);
 
         return key === "u-down"
-          ? Effect.fail(AuthUserLookupUnavailable.make({}))
+          ? AuthUserDirectoryModule.AuthUserLookupUnavailable.make({})
           : Effect.succeed(Record.get(authUsers, key));
       }),
   });
 
-  const reapply = CaseReapply.of({
-    reapply: ({ userId }) =>
-      Match.value(userId).pipe(
-        Match.when("u-down", () => Effect.fail(CaseErasureLedgerUnavailable.make({}))),
-        Match.when("u-auth-down", () => Effect.fail(AccountUpdateFailed.make({}))),
+  const reapply = CaseStoreModule.CaseReapply.of({
+    reapply: (input) =>
+      Match.value(input.userId).pipe(
+        Match.when("u-down", () => CaseErasureLedgerModule.CaseErasureLedgerUnavailable.make({})),
+        Match.when("u-auth-down", () => AccountUpdateFailed.make({})),
         Match.orElse(() =>
           Effect.sync(() => {
-            reapplied.push(userId);
+            reapplied.push(input.userId);
 
-            return userId === sam
+            return input.userId === sam
               ? { version: { before: 4, after: 9 }, reapplied: [samErasure] }
               : { version: { before: 0, after: 0 }, reapplied: [] };
           }),
@@ -335,18 +359,20 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   });
 
   const receiver = Effect.fnUntraced(function* (
-    configured: Option.Option<ClientMaintenanceCapability>,
+    maybeConfigured: Option.Option<MaintenanceAdmissionModule.ClientMaintenanceCapability>,
     accountResolution: AccountResolution = "record",
     model: Context.Context<Internals> = services,
   ) {
-    const admission = yield* Layer.build(MaintenanceAdmission.layer(configured, accountResolution));
+    const admission = yield* Layer.build(
+      MaintenanceAdmissionModule.MaintenanceAdmission.layer(maybeConfigured, accountResolution),
+    );
 
     return yield* Effect.provideContext(
-      clientMaintenanceReceiver,
+      ClientMaintenanceReceiver.clientMaintenanceReceiver,
       Context.merge(Context.merge(services, model), admission).pipe(
-        Context.add(CaseTimings, accountCaseTimings),
-        Context.add(CaseReapply, reapply),
-        Context.add(AuthUserDirectory, directory),
+        Context.add(CaseTimingsModule.CaseTimings, accountCaseTimings),
+        Context.add(CaseStoreModule.CaseReapply, reapply),
+        Context.add(AuthUserDirectoryModule.AuthUserDirectory, directory),
       ),
     );
   });
@@ -367,18 +393,18 @@ const world = Effect.fnUntraced(function* (displayName = "Sam") {
   };
 });
 
-type Receiver = Effect.Success<typeof clientMaintenanceReceiver>;
+type Receiver = Effect.Success<typeof ClientMaintenanceReceiver.clientMaintenanceReceiver>;
 
-const inEvent = ({ fetch }: Receiver, tracer: Tracer.Tracer): Receiver => ({
-  fetch: Effect.provideService(fetch, Tracer.Tracer, tracer),
+const inEvent = (receiver: Receiver, tracer: Tracer.Tracer): Receiver => ({
+  fetch: Effect.provideService(receiver.fetch, Tracer.Tracer, tracer),
 });
 
 const origin = "http://onboarding.internal";
 
-const serve = Effect.fnUntraced(function* ({ fetch }: Receiver, request: globalThis.Request) {
-  const response = yield* fetch.pipe(
+const serve = Effect.fnUntraced(function* (receiver: Receiver, request: globalThis.Request) {
+  const response = yield* receiver.fetch.pipe(
     Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
-    inWorkerEvent,
+    InWorkerEvent.inWorkerEvent,
     Effect.orDie,
   );
 
@@ -398,36 +424,39 @@ const httpTo = (fetch: Receiver) =>
     ),
   );
 
-const protocolAt = (path: string, fetch: Receiver, key: string) =>
+const protocolAt = (input: { readonly path: string; readonly fetch: Receiver; readonly key: string }) =>
   Layer.build(
-    Domain.protocolHttp(`${origin}${path}`).pipe(
+    Domain.protocolHttp(`${origin}${input.path}`).pipe(
       Layer.provide(
         Layer.succeed(
           HttpClient.HttpClient,
-          HttpClient.mapRequest(httpTo(fetch), HttpClientRequest.setHeader("authorization", `Bearer ${key}`)),
+          HttpClient.mapRequest(
+            httpTo(input.fetch),
+            HttpClientRequest.setHeader("authorization", `Bearer ${input.key}`),
+          ),
         ),
       ),
     ),
   );
 
 const maintenanceClient = (fetch: Receiver, key: string) =>
-  protocolAt(CLIENT_MAINTENANCE_PATH, fetch, key).pipe(
+  protocolAt({ path: CLIENT_MAINTENANCE_PATH, fetch, key }).pipe(
     Effect.flatMap((protocol) => Effect.provideContext(ClientMaintenanceApi.client, protocol)),
   );
 
 const deletionClient = (fetch: Receiver, key: string) =>
-  protocolAt(CLIENT_MAINTENANCE_DELETION_PATH, fetch, key).pipe(
+  protocolAt({ path: CLIENT_MAINTENANCE_DELETION_PATH, fetch, key }).pipe(
     Effect.flatMap((protocol) => Effect.provideContext(ClientMaintenanceDeletionApi.client, protocol)),
   );
 
-const deletion = (userId: UserId, requestId: MaintenanceRequestId) => ({
+const deletion = (userId: UserId, requestId: MaintenanceRequestId): DeletionCommandRequest => ({
   commandId: maintenanceCommandIdOf(requestId),
   input: { userId, requestId },
 });
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const deletionLine = Effect.fnUntraced(function* (payload: ReturnType<typeof deletion>) {
+const deletionLine = Effect.fnUntraced(function* (payload: DeletionCommandRequest) {
   const encodedPayload = yield* encodeJson(payload).pipe(Effect.orDie);
 
   return `{"_tag":"Request","id":"1","tag":"DeleteClientAccount","payload":${encodedPayload},"headers":[]}\n`;
@@ -435,9 +464,10 @@ const deletionLine = Effect.fnUntraced(function* (payload: ReturnType<typeof del
 
 const asDeletion = { path: CLIENT_MAINTENANCE_DELETION_PATH };
 
-const wire = (request: ReturnType<typeof retry>) => ({ ...request, input: { ...request.input, attempt: 1 } });
-
-type WireRequest = ReturnType<typeof wire>;
+const wire = (request: MaintenanceCommandRequest): WireRequest => ({
+  ...request,
+  input: { ...request.input, attempt: 1 },
+});
 
 const rpcLine = Effect.fnUntraced(function* (
   payload: WireRequest,
@@ -456,36 +486,43 @@ const answered = (answer: Response, text: string) => ({
   allow: answer.headers.get("allow"),
 });
 
-const post = (
-  fetch: Receiver,
-  body: string | undefined,
-  headers: Record.ReadonlyRecord<string, string>,
-  { method = "POST", path = CLIENT_MAINTENANCE_PATH }: { readonly method?: string; readonly path?: string } = {},
-) => {
-  const init: RequestInit = { method, headers: { "content-type": "application/x-ndjson", ...headers } };
+const readAnswer = Effect.fnUntraced(function* (answer: Response) {
+  const text = yield* Effect.promise(() => answer.text());
 
-  if (body !== undefined && method !== "GET") {
-    init.body = body;
-  }
+  return answered(answer, text);
+});
 
-  return serve(fetch, new Request(`${origin}${path}`, init)).pipe(
-    Effect.flatMap((answer) =>
-      Effect.map(
-        Effect.promise(() => answer.text()),
-        (text) => answered(answer, text),
-      ),
-    ),
-  );
-};
+const post = Effect.fnUntraced(function* (input: {
+  readonly fetch: Receiver;
+  readonly body?: string | undefined;
+  readonly headers: Record.ReadonlyRecord<string, string>;
+  readonly method?: string | undefined;
+  readonly path?: string | undefined;
+}) {
+  const method = input.method ?? "POST";
+  const path = input.path ?? CLIENT_MAINTENANCE_PATH;
+  const headers = { "content-type": "application/x-ndjson", ...input.headers };
+
+  const init: RequestInit =
+    input.body !== undefined && method !== "GET" ? { method, headers, body: input.body } : { method, headers };
+
+  const answer = yield* serve(input.fetch, new Request(`${origin}${path}`, init));
+
+  return yield* readAnswer(answer);
+});
 
 const empty = (status: number, allow: string | null = null) => ({ status, text: "", challenge: null, allow });
 
 const succeeded = (text: string) => ({ status: 200, text: `${text}\n`, challenge: null, allow: null });
 
-const refusedAs = (status: number, tag: string, challenge: string | null = null) => ({
-  status,
-  text: `{"_tag":"${tag}"}`,
-  challenge,
+const refusedAs = (input: {
+  readonly status: number;
+  readonly tag: string;
+  readonly challenge?: string | null | undefined;
+}) => ({
+  status: input.status,
+  text: `{"_tag":"${input.tag}"}`,
+  challenge: input.challenge ?? null,
   allow: null,
 });
 
@@ -500,11 +537,11 @@ const retriedText = (requestId: string) =>
 const abandonedText = (requestId: string) =>
   `{"_tag":"Abandoned","requestId":"${requestId}","decidedAt":"2026-11-03T09:00:00.000Z","attempt":1}`;
 
-const unauthorized = refusedAs(401, "MaintenanceUnauthorized", "Bearer");
+const unauthorized = refusedAs({ status: 401, tag: "MaintenanceUnauthorized", challenge: "Bearer" });
 
-const writersDisabled = refusedAs(403, "MaintenanceDisabled");
+const writersDisabled = refusedAs({ status: 403, tag: "MaintenanceDisabled" });
 
-const unavailable = refusedAs(503, "MaintenanceUnavailable");
+const unavailable = refusedAs({ status: 503, tag: "MaintenanceUnavailable" });
 
 const tomorrow = DateTime.add(now, { days: 1 });
 
@@ -516,7 +553,7 @@ it.effect(
     return Effect.gen(function* () {
       const { settled, writes, requireResolution, accountWrite, receiver } = yield* world();
       yield* requireResolution(sam, "session=sam");
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
       const maintenance = yield* maintenanceClient(fetch, keyA);
 
       const first = yield* maintenance.ResolveAccountResolution(...sent(retry(sam, r1)));
@@ -551,7 +588,7 @@ it.effect("abandons one stuck account write for an admitted request, and writes 
   Effect.gen(function* () {
     const { settled, writes, requireResolution, accountWrite, receiver } = yield* world();
     yield* requireResolution(sam, "session=sam");
-    const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+    const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
     const maintenance = yield* maintenanceClient(fetch, keyA);
 
     const decided = yield* maintenance.ResolveAccountResolution(...sent(abandon(sam, r2)));
@@ -583,10 +620,14 @@ it.effect(
     return Effect.gen(function* () {
       const { writes, requireResolution, accountWrite, receiver } = yield* world();
       yield* requireResolution(sam, "session=sam");
-      const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
-      const expired = yield* receiver(capability(keyA, "owner-1", now));
+      const configured = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
+      const expired = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: now }));
       const unconfigured = yield* receiver(Option.none());
-      const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
+
+      const writersOff = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "retry",
+      );
 
       const wired = wire(retry(sam, r1));
       const request = yield* rpcLine(wired);
@@ -596,19 +637,30 @@ it.effect(
 
       const forged = yield* rpcLine(forgedPayload);
 
-      const none = yield* post(configured, request, {});
-      const wrongKeyed = yield* post(configured, request, bearer(wrongKey));
-      const basic = yield* post(configured, request, { authorization: `Basic ${keyA}` });
-      const noToken = yield* post(configured, request, { authorization: "Bearer" });
-      const extraToken = yield* post(configured, request, { authorization: `Bearer ${keyA} ${keyA}` });
-      const clientSession = yield* post(configured, request, { cookie: "session=sam" });
+      const none = yield* post({ fetch: configured, body: request, headers: {} });
+      const wrongKeyed = yield* post({ fetch: configured, body: request, headers: bearer(wrongKey) });
+      const basic = yield* post({ fetch: configured, body: request, headers: { authorization: `Basic ${keyA}` } });
+      const noToken = yield* post({ fetch: configured, body: request, headers: { authorization: "Bearer" } });
+
+      const extraToken = yield* post({
+        fetch: configured,
+        body: request,
+        headers: { authorization: `Bearer ${keyA} ${keyA}` },
+      });
+
+      const clientSession = yield* post({ fetch: configured, body: request, headers: { cookie: "session=sam" } });
 
       const messageHeaderOnlyLine = yield* rpcLine(wire(retry(sam, r1)), [["authorization", `Bearer ${keyA}`]]);
-      const messageHeaderOnly = yield* post(configured, messageHeaderOnlyLine, {});
+      const messageHeaderOnly = yield* post({ fetch: configured, body: messageHeaderOnlyLine, headers: {} });
 
-      const expiredKey = yield* post(expired, request, bearer(keyA));
-      const unconfiguredKey = yield* post(unconfigured, request, bearer(keyA));
-      const forgedAuthority = yield* post(writersOff, forged, { ...bearer(keyA), "x-account-resolution": "record" });
+      const expiredKey = yield* post({ fetch: expired, body: request, headers: bearer(keyA) });
+      const unconfiguredKey = yield* post({ fetch: unconfigured, body: request, headers: bearer(keyA) });
+
+      const forgedAuthority = yield* post({
+        fetch: writersOff,
+        body: forged,
+        headers: { ...bearer(keyA), "x-account-resolution": "record" },
+      });
 
       const refusals = {
         none,
@@ -631,7 +683,7 @@ it.effect(
         ["x-account-resolution", "retry"],
       ]);
 
-      const first = yield* post(configured, hostileMessageHeaders, bearer(keyA));
+      const first = yield* post({ fetch: configured, body: hostileMessageHeaders, headers: bearer(keyA) });
 
       expect({ refusals, afterRefusals, sendsAfterRefusals, first, writes }).toStrictEqual({
         refusals: {
@@ -656,7 +708,7 @@ it.effect(
 );
 
 const capabilityFrom = (env: Record.ReadonlyRecord<string, string>, phase = "runtime") =>
-  readClientMaintenanceCapability.pipe(
+  MaintenanceAdmissionModule.readClientMaintenanceCapability.pipe(
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.orElse(
@@ -695,14 +747,14 @@ it.effect(
       const { client, receiver } = yield* world();
       const fetch = yield* receiver(read.shortKey);
       const maintenanceLine = yield* rpcLine(wire(retry(alex, r1)));
-      const maintenance = yield* post(fetch, maintenanceLine, bearer("short-key"));
+      const maintenance = yield* post({ fetch, body: maintenanceLine, headers: bearer("short-key") });
       const started = yield* client.StartOnboarding({ userId: alex }, as("session=alex"));
 
       expect({
-        valid: Option.map(read.valid, ({ key, credentialId, expiresAt }) => ({
-          key: Redacted.value(key),
-          credentialId,
-          expiresAt: DateTime.formatIso(expiresAt),
+        valid: Option.map(read.valid, (entry) => ({
+          key: Redacted.value(entry.key),
+          credentialId: entry.credentialId,
+          expiresAt: DateTime.formatIso(entry.expiresAt),
         })),
         unusable: [read.atPlan, read.missing, read.keyOnly, read.shortKey, read.emailCredentialId, read.dateOnlyExpiry],
         maintenance,
@@ -722,7 +774,7 @@ it.effect("refuses any command id but the request's own maintenance id before Do
   return Effect.gen(function* () {
     const { requireResolution, receiver } = yield* world();
     yield* requireResolution(sam, "session=sam");
-    const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+    const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
     const maintenance = yield* maintenanceClient(fetch, keyA);
     const { input } = retry(sam, r1);
 
@@ -758,12 +810,20 @@ it.effect("refuses any command id but the request's own maintenance id before Do
   }).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.scoped);
 });
 
-const deletedReply = (outcome: "deleted" | "already-deleted", version: number, target = "u-sam") => ({
-  reply: { outcome, requestedAt: now },
-  stream: `ClientOnboarding/${target}`,
-  version,
-  commits: [{ stream: `ClientOnboarding/${target}`, version }],
-});
+const deletedReply = (input: {
+  readonly outcome: "deleted" | "already-deleted";
+  readonly version: number;
+  readonly target?: string | undefined;
+}) => {
+  const target = input.target ?? "u-sam";
+
+  return {
+    reply: { outcome: input.outcome, requestedAt: now },
+    stream: `ClientOnboarding/${target}`,
+    version: input.version,
+    commits: [{ stream: `ClientOnboarding/${target}`, version: input.version }],
+  };
+};
 
 it.effect(
   "deletes one client's account for an admitted request while resolution writers are off, and a resend returns its first receipt",
@@ -771,21 +831,32 @@ it.effect(
     Effect.gen(function* () {
       const { client, settled, erasures, authDeletes, receiver, services } = yield* world();
       yield* client.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
-      const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
+
+      const writersOff = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "retry",
+      );
+
       const owner = yield* deletionClient(writersOff, keyA);
 
       const first = yield* owner.DeleteClientAccount(...sent(deletion(sam, r1)));
       const resent = yield* owner.DeleteClientAccount(...sent(deletion(sam, r1)));
       const resolutionWhileOffLine = yield* rpcLine(wire(retry(sam, r2)));
-      const resolutionWhileOff = yield* post(writersOff, resolutionWhileOffLine, bearer(keyA));
+
+      const resolutionWhileOff = yield* post({
+        fetch: writersOff,
+        body: resolutionWhileOffLine,
+        headers: bearer(keyA),
+      });
+
       yield* settled;
       const later = yield* owner.DeleteClientAccount(...sent(deletion(sam, r2)));
       const state = yield* Context.get(services, ClientOnboarding).get(sam);
 
       expect({ first, resent, later, resolutionWhileOff, erasures, authDeletes, state }).toStrictEqual({
-        first: deletedReply("deleted", 2),
-        resent: deletedReply("deleted", 2),
-        later: deletedReply("already-deleted", 2),
+        first: deletedReply({ outcome: "deleted", version: 2 }),
+        resent: deletedReply({ outcome: "deleted", version: 2 }),
+        later: deletedReply({ outcome: "already-deleted", version: 2 }),
         resolutionWhileOff: writersDisabled,
         erasures: [{ userId: sam, through: ErasedThrough.make(2) }],
         authDeletes: ["u-sam"],
@@ -799,7 +870,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { client, settled, erasures, authDeletes, receiver } = yield* world();
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
       const owner = yield* deletionClient(fetch, keyA);
 
       const deleted = yield* owner.DeleteClientAccount(...sent(deletion(alex, r3)));
@@ -807,7 +878,7 @@ it.effect(
       const started = yield* client.StartOnboarding({ userId: alex }, as("session=alex"));
 
       expect({ deleted, erasures, authDeletes, started: started.reply }).toStrictEqual({
-        deleted: deletedReply("deleted", 1, "u-alex"),
+        deleted: deletedReply({ outcome: "deleted", version: 1, target: "u-alex" }),
         erasures: [{ userId: alex, through: ErasedThrough.make(1) }],
         authDeletes: ["u-alex"],
         started: { state: "not-started", next: [] },
@@ -819,19 +890,19 @@ it.effect("refuses a deletion without the current capability or under another co
   Effect.gen(function* () {
     const { client, settled, erasures, authDeletes, receiver, services } = yield* world();
     yield* client.StartOnboarding({ userId: sam }, as("session=sam"));
-    const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
-    const expired = yield* receiver(capability(keyA, "owner-1", now));
+    const configured = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
+    const expired = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: now }));
     const unconfigured = yield* receiver(Option.none());
     const owner = yield* deletionClient(configured, keyA);
     const request = yield* deletionLine(deletion(sam, r1));
 
     const refusals = yield* Effect.all(
       {
-        none: post(configured, request, {}, asDeletion),
-        wrongKey: post(configured, request, bearer(wrongKey), asDeletion),
-        clientSession: post(configured, request, { cookie: "session=sam" }, asDeletion),
-        expired: post(expired, request, bearer(keyA), asDeletion),
-        unconfigured: post(unconfigured, request, bearer(keyA), asDeletion),
+        none: post({ fetch: configured, body: request, headers: {}, ...asDeletion }),
+        wrongKey: post({ fetch: configured, body: request, headers: bearer(wrongKey), ...asDeletion }),
+        clientSession: post({ fetch: configured, body: request, headers: { cookie: "session=sam" }, ...asDeletion }),
+        expired: post({ fetch: expired, body: request, headers: bearer(keyA), ...asDeletion }),
+        unconfigured: post({ fetch: unconfigured, body: request, headers: bearer(keyA), ...asDeletion }),
         anotherRequestsId: Effect.flip(
           owner.DeleteClientAccount(...sent({ ...deletion(sam, r1), commandId: maintenanceCommandIdOf(r2) })),
         ),
@@ -876,8 +947,13 @@ it.effect(
     Effect.gen(function* () {
       const { client, receiver, described } = yield* world();
       yield* client.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, as("session=sam"));
-      const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
-      const expired = yield* receiver(capability(keyA, "owner-1", now), "retry");
+
+      const writersOff = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "retry",
+      );
+
+      const expired = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: now }), "retry");
       const admitted = { ...json, ...bearer(keyA) };
       const samById = yield* previewById("u-sam");
       const samByEmail = yield* previewByEmail("sam@example.com");
@@ -889,9 +965,9 @@ it.effect(
 
       const refusals = yield* Effect.all(
         {
-          noKey: post(writersOff, samById, json, asPreview),
-          wrongKey: post(writersOff, samById, { ...json, ...bearer(wrongKey) }, asPreview),
-          expired: post(expired, samById, admitted, asPreview),
+          noKey: post({ fetch: writersOff, body: samById, headers: json, ...asPreview }),
+          wrongKey: post({ fetch: writersOff, body: samById, headers: { ...json, ...bearer(wrongKey) }, ...asPreview }),
+          expired: post({ fetch: expired, body: samById, headers: admitted, ...asPreview }),
         },
         { concurrency: 1 },
       );
@@ -900,14 +976,14 @@ it.effect(
 
       const previews = yield* Effect.all(
         {
-          clientById: post(writersOff, samById, admitted, asPreview),
-          clientByEmail: post(writersOff, samByEmail, admitted, asPreview),
-          notClient: post(writersOff, ownerById, admitted, asPreview),
-          missingById: post(writersOff, nobodyById, admitted, asPreview),
-          noUserByEmail: post(writersOff, nobodyByEmail, admitted, asPreview),
-          notAnAddress: post(writersOff, notAnAddressBody, admitted, asPreview),
-          authDown: post(writersOff, downById, admitted, asPreview),
-          ndjson: post(writersOff, samById, bearer(keyA), asPreview),
+          clientById: post({ fetch: writersOff, body: samById, headers: admitted, ...asPreview }),
+          clientByEmail: post({ fetch: writersOff, body: samByEmail, headers: admitted, ...asPreview }),
+          notClient: post({ fetch: writersOff, body: ownerById, headers: admitted, ...asPreview }),
+          missingById: post({ fetch: writersOff, body: nobodyById, headers: admitted, ...asPreview }),
+          noUserByEmail: post({ fetch: writersOff, body: nobodyByEmail, headers: admitted, ...asPreview }),
+          notAnAddress: post({ fetch: writersOff, body: notAnAddressBody, headers: admitted, ...asPreview }),
+          authDown: post({ fetch: writersOff, body: downById, headers: admitted, ...asPreview }),
+          ndjson: post({ fetch: writersOff, body: samById, headers: bearer(keyA), ...asPreview }),
         },
         { concurrency: 1 },
       );
@@ -951,7 +1027,7 @@ it.effect("logs each admitted owner deletion with its user id and request id, an
 
   return Effect.gen(function* () {
     const { receiver } = yield* world();
-    const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
+    const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }), "retry");
     const owner = yield* deletionClient(fetch, keyA);
 
     yield* owner.DeleteClientAccount(...sent(deletion(sam, r1)));
@@ -959,15 +1035,11 @@ it.effect("logs each admitted owner deletion with its user id and request id, an
       owner.DeleteClientAccount(...sent({ ...deletion(alex, r2), commandId: maintenanceCommandIdOf(r3) })),
     );
     const requestLine = yield* deletionLine(deletion(alex, r2));
-    yield* post(fetch, requestLine, bearer(wrongKey), asDeletion);
+    yield* post({ fetch, body: requestLine, headers: bearer(wrongKey), ...asDeletion });
 
-    expect(
-      Function.pipe(
-        lines,
-        Array.filter((line) => String.includes("deletion")(line)),
-        Array.map((line) => String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line)),
-      ),
-    ).toStrictEqual([`level=INFO message="Client account deletion requested" userId=u-sam requestId=${r1}`]);
+    expect(Function.pipe(lines, Array.filter(String.includes("deletion")), Array.map(stripLogPrefix))).toStrictEqual([
+      `level=INFO message="Client account deletion requested" userId=u-sam requestId=${r1}`,
+    ]);
   }).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([capture])), Effect.scoped);
 });
 
@@ -989,21 +1061,70 @@ it.effect("inspects one target's account write for an admitted request, and read
     const { requireResolution, receiver, countingReads } = yield* world(profileCanary);
     yield* requireResolution(sam, "session=sam");
     const { counted, reads } = countingReads();
-    const configured = yield* receiver(capability(keyA, "owner-1", tomorrow), "record", counted);
-    const expired = yield* receiver(capability(keyA, "owner-1", now), "record", counted);
 
-    const noKey = yield* post(configured, inspectSam, json, asInspect);
-    const wrong = yield* post(configured, inspectSam, { ...json, ...bearer(wrongKey) }, asInspect);
-    const afterExpiry = yield* post(expired, inspectSam, { ...json, ...bearer(keyA) }, asInspect);
+    const configured = yield* receiver(
+      capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+      "record",
+      counted,
+    );
+
+    const expired = yield* receiver(
+      capability({ key: keyA, credentialId: "owner-1", expiresAt: now }),
+      "record",
+      counted,
+    );
+
+    const noKey = yield* post({ fetch: configured, body: inspectSam, headers: json, ...asInspect });
+
+    const wrong = yield* post({
+      fetch: configured,
+      body: inspectSam,
+      headers: { ...json, ...bearer(wrongKey) },
+      ...asInspect,
+    });
+
+    const afterExpiry = yield* post({
+      fetch: expired,
+      body: inspectSam,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
+
     const refusedReads = reads.length;
-    const admitted = yield* post(configured, inspectSam, { ...json, ...bearer(keyA) }, asInspect);
+
+    const admitted = yield* post({
+      fetch: configured,
+      body: inspectSam,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
+
     const inspectNobody = yield* encodeJson({ target: "u-nobody" }).pipe(Effect.orDie);
-    const missing = yield* post(configured, inspectNobody, { ...json, ...bearer(keyA) }, asInspect);
+
+    const missing = yield* post({
+      fetch: configured,
+      body: inspectNobody,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
 
     const emptyTarget = yield* encodeJson({ target: "" }).pipe(Effect.orDie);
-    const malformed = yield* post(configured, emptyTarget, { ...json, ...bearer(keyA) }, asInspect);
-    const ndjson = yield* post(configured, inspectSam, bearer(keyA), asInspect);
-    const viaGet = yield* post(configured, undefined, { ...json, ...bearer(keyA) }, { ...asInspect, method: "GET" });
+
+    const malformed = yield* post({
+      fetch: configured,
+      body: emptyTarget,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
+
+    const ndjson = yield* post({ fetch: configured, body: inspectSam, headers: bearer(keyA), ...asInspect });
+
+    const viaGet = yield* post({
+      fetch: configured,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+      method: "GET",
+    });
 
     expect({
       noKey,
@@ -1042,26 +1163,62 @@ it.effect("inspects for an admitted request while writers are off, and still rea
     const { requireResolution, receiver, countingReads } = yield* world(profileCanary);
     yield* requireResolution(sam, "session=sam");
     const { counted, reads } = countingReads();
-    const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry", counted);
-    const expired = yield* receiver(capability(keyA, "owner-1", now), "retry", counted);
+
+    const writersOff = yield* receiver(
+      capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+      "retry",
+      counted,
+    );
+
+    const expired = yield* receiver(
+      capability({ key: keyA, credentialId: "owner-1", expiresAt: now }),
+      "retry",
+      counted,
+    );
+
     const unconfigured = yield* receiver(Option.none(), "retry", counted);
     lines.splice(0);
 
-    const noKey = yield* post(writersOff, inspectSam, json, asInspect);
-    const wrongKeyed = yield* post(writersOff, inspectSam, { ...json, ...bearer(wrongKey) }, asInspect);
-    const afterExpiry = yield* post(expired, inspectSam, { ...json, ...bearer(keyA) }, asInspect);
-    const unconfiguredKey = yield* post(unconfigured, inspectSam, { ...json, ...bearer(keyA) }, asInspect);
+    const noKey = yield* post({ fetch: writersOff, body: inspectSam, headers: json, ...asInspect });
+
+    const wrongKeyed = yield* post({
+      fetch: writersOff,
+      body: inspectSam,
+      headers: { ...json, ...bearer(wrongKey) },
+      ...asInspect,
+    });
+
+    const afterExpiry = yield* post({
+      fetch: expired,
+      body: inspectSam,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
+
+    const unconfiguredKey = yield* post({
+      fetch: unconfigured,
+      body: inspectSam,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
+
     const refusals = { noKey, wrongKey: wrongKeyed, afterExpiry, unconfigured: unconfiguredKey };
 
     const refusedReads = reads.length;
-    const admitted = yield* post(writersOff, inspectSam, { ...json, ...bearer(keyA) }, asInspect);
+
+    const admitted = yield* post({
+      fetch: writersOff,
+      body: inspectSam,
+      headers: { ...json, ...bearer(keyA) },
+      ...asInspect,
+    });
 
     expect({
       refusals,
       refusedReads,
       admitted,
       reads,
-      logged: Array.map(lines, (line) => String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line)),
+      logged: Array.map(lines, stripLogPrefix),
     }).toStrictEqual({
       refusals: { noKey: unauthorized, wrongKey: unauthorized, afterExpiry: unauthorized, unconfigured: unavailable },
       refusedReads: 0,
@@ -1085,33 +1242,50 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { receiver, reapplied } = yield* world();
-      const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
-      const writersOff = yield* receiver(capability(keyA, "owner-1", tomorrow), "retry");
-      const expired = yield* receiver(capability(keyA, "owner-1", now));
+      const configured = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
+
+      const writersOff = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "retry",
+      );
+
+      const expired = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: now }));
       const unconfigured = yield* receiver(Option.none());
       const keyed = { ...json, ...bearer(keyA) };
 
-      const noKey = yield* post(configured, inspectSam, json, asReapply);
-      const wrongKeyed = yield* post(configured, inspectSam, { ...json, ...bearer(wrongKey) }, asReapply);
-      const afterExpiry = yield* post(expired, inspectSam, keyed, asReapply);
-      const unconfiguredKey = yield* post(unconfigured, inspectSam, keyed, asReapply);
+      const noKey = yield* post({ fetch: configured, body: inspectSam, headers: json, ...asReapply });
+
+      const wrongKeyed = yield* post({
+        fetch: configured,
+        body: inspectSam,
+        headers: { ...json, ...bearer(wrongKey) },
+        ...asReapply,
+      });
+
+      const afterExpiry = yield* post({ fetch: expired, body: inspectSam, headers: keyed, ...asReapply });
+      const unconfiguredKey = yield* post({ fetch: unconfigured, body: inspectSam, headers: keyed, ...asReapply });
       const refusals = { noKey, wrongKey: wrongKeyed, afterExpiry, unconfigured: unconfiguredKey };
 
       const refusedReapplies = reapplied.length;
-      const admitted = yield* post(configured, inspectSam, keyed, asReapply);
-      const withWritersOff = yield* post(writersOff, inspectSam, keyed, asReapply);
+      const admitted = yield* post({ fetch: configured, body: inspectSam, headers: keyed, ...asReapply });
+      const withWritersOff = yield* post({ fetch: writersOff, body: inspectSam, headers: keyed, ...asReapply });
       const alexBody = yield* encodeJson({ target: "u-alex" }).pipe(Effect.orDie);
       const downBody = yield* encodeJson({ target: "u-down" }).pipe(Effect.orDie);
       const authDownBody = yield* encodeJson({ target: "u-auth-down" }).pipe(Effect.orDie);
       const emptyTarget = yield* encodeJson({ target: "" }).pipe(Effect.orDie);
-      const noEntries = yield* post(configured, alexBody, keyed, asReapply);
-      const ledgerDown = yield* withLogLines(post(configured, downBody, keyed, asReapply));
+      const noEntries = yield* post({ fetch: configured, body: alexBody, headers: keyed, ...asReapply });
 
-      const authDown = yield* withLogLines(post(configured, authDownBody, keyed, asReapply));
+      const ledgerDown = yield* WithLogLines.withLogLines(
+        post({ fetch: configured, body: downBody, headers: keyed, ...asReapply }),
+      );
 
-      const malformed = yield* post(configured, emptyTarget, keyed, asReapply);
-      const ndjson = yield* post(configured, inspectSam, bearer(keyA), asReapply);
-      const viaGet = yield* post(configured, undefined, keyed, { ...asReapply, method: "GET" });
+      const authDown = yield* WithLogLines.withLogLines(
+        post({ fetch: configured, body: authDownBody, headers: keyed, ...asReapply }),
+      );
+
+      const malformed = yield* post({ fetch: configured, body: emptyTarget, headers: keyed, ...asReapply });
+      const ndjson = yield* post({ fetch: configured, body: inspectSam, headers: bearer(keyA), ...asReapply });
+      const viaGet = yield* post({ fetch: configured, headers: keyed, ...asReapply, method: "GET" });
 
       const samReapplied = {
         status: 200,
@@ -1176,9 +1350,17 @@ it.effect("replays an accepted decision to a rotated capability, and to no expir
   return Effect.gen(function* () {
     const { settled, requireResolution, receiver } = yield* world();
     yield* requireResolution(sam, "session=sam");
-    const before = yield* receiver(capability(keyA, "owner-1", tomorrow));
-    const rotated = yield* receiver(capability(keyB, "owner-2", DateTime.add(now, { hours: 2 })));
-    const disabled = yield* receiver(capability(keyB, "owner-2", DateTime.add(now, { hours: 2 })), "retry");
+    const before = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
+
+    const rotated = yield* receiver(
+      capability({ key: keyB, credentialId: "owner-2", expiresAt: DateTime.add(now, { hours: 2 }) }),
+    );
+
+    const disabled = yield* receiver(
+      capability({ key: keyB, credentialId: "owner-2", expiresAt: DateTime.add(now, { hours: 2 }) }),
+      "retry",
+    );
+
     const firstClient = yield* maintenanceClient(before, keyA);
     const rotatedClient = yield* maintenanceClient(rotated, keyB);
     const resend = yield* rpcLine(wire(retry(sam, r1)));
@@ -1186,14 +1368,14 @@ it.effect("replays an accepted decision to a rotated capability, and to no expir
     const first = yield* firstClient.ResolveAccountResolution(...sent(retry(sam, r1)));
     yield* settled;
     const replayed = yield* rotatedClient.ResolveAccountResolution(...sent(retry(sam, r1)));
-    const revoked = yield* post(rotated, resend, bearer(keyA));
+    const revoked = yield* post({ fetch: rotated, body: resend, headers: bearer(keyA) });
 
-    const whileDisabled = yield* post(disabled, resend, bearer(keyB)).pipe(
+    const whileDisabled = yield* post({ fetch: disabled, body: resend, headers: bearer(keyB) }).pipe(
       Effect.provideService(Logger.CurrentLoggers, new Set([capture])),
     );
 
     yield* TestClock.adjust("3 hours");
-    const afterExpiry = yield* post(rotated, resend, bearer(keyB));
+    const afterExpiry = yield* post({ fetch: rotated, body: resend, headers: bearer(keyB) });
 
     expect({
       first,
@@ -1202,9 +1384,7 @@ it.effect("replays an accepted decision to a rotated capability, and to no expir
       whileDisabled,
       afterExpiry,
       sends: sends(),
-      loggedWhileDisabled: Array.map(lines, (line) =>
-        String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line),
-      ),
+      loggedWhileDisabled: Array.map(lines, stripLogPrefix),
     }).toStrictEqual({
       first: {
         reply: retried(r1),
@@ -1239,14 +1419,14 @@ it.effect(
       const { requireResolution, receiver } = yield* world();
       yield* requireResolution(sam, "session=sam");
       yield* requireResolution(alex, "session=alex");
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
 
       const aLine = yield* rpcLine(wire(retry(sam, r1)));
-      const a = yield* post(fetch, aLine, bearer(keyA));
+      const a = yield* post({ fetch, body: aLine, headers: bearer(keyA) });
       const bLine = yield* rpcLine(wire(retry(alex, r2)));
-      const b = yield* post(fetch, bLine, bearer(wrongKey));
+      const b = yield* post({ fetch, body: bLine, headers: bearer(wrongKey) });
       const cLine = yield* rpcLine(wire(abandon(alex, r3)));
-      const c = yield* post(fetch, cLine, bearer(keyA));
+      const c = yield* post({ fetch, body: cLine, headers: bearer(keyA) });
 
       expect({ a, b, c, sends: sends() }).toStrictEqual({
         a: succeeded(exitText("u-sam", retriedText(r1))),
@@ -1266,38 +1446,49 @@ interface SeenAtSend {
 const observingSends = (services: Context.Context<Internals>, seen: globalThis.Array<Option.Option<SeenAtSend>>) => {
   const internals = Context.get(services, Internals);
 
-  const commands = new Map(
-    Array.map(Array.fromIterable(internals.commands), ([tag, client]) => [
-      tag,
-      {
-        ...client,
-        send: (...args: Parameters<typeof client.send>) =>
-          Effect.flatMap(Effect.serviceOption(HttpServerRequest.HttpServerRequest), (request) => {
-            seen.push(
-              Option.map(request, ({ headers, source }) => ({
-                headers: Array.fromIterable(new globalThis.Headers(headers).keys()),
-                nativeRequest: source instanceof Request,
-              })),
-            );
+  const commands = Function.pipe(
+    Array.fromIterable(internals.commands),
+    Array.map(
+      ([tag, client]) =>
+        [
+          tag,
+          {
+            ...client,
+            send: (...args: Parameters<typeof client.send>) =>
+              Effect.serviceOption(HttpServerRequest.HttpServerRequest).pipe(
+                Effect.flatMap((maybeRequest) => {
+                  seen.push(
+                    Option.map(maybeRequest, (request) => ({
+                      headers: Array.fromIterable(new globalThis.Headers(request.headers).keys()),
+                      nativeRequest: request.source instanceof Request,
+                    })),
+                  );
 
-            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Domain's untyped ClientImpl.send fails with the command's rejections as unknown; this observer passes them through unchanged.
-            return client.send(...args);
-          }),
-      },
-    ]),
+                  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Domain's untyped ClientImpl.send fails with the command's rejections as unknown; this observer passes them through unchanged.
+                  return client.send(...args);
+                }),
+              ),
+          },
+        ] as const,
+    ),
+    (entries) => new Map(entries),
   );
 
   return Context.make(Internals, { ...internals, commands });
 };
 
-const heldBody = (body: string, reading: Deferred.Deferred<void>, released: Promise<void>) =>
+const heldBody = (input: {
+  readonly body: string;
+  readonly reading: Deferred.Deferred<void>;
+  readonly released: Promise<void>;
+}) =>
   new ReadableStream<Uint8Array>(
     {
       // oxlint-disable-next-line effecttsgo/async-function -- ReadableStream's pull returns a Promise; it waits on the test's release before it yields the body.
       pull: async (controller) => {
-        Deferred.doneUnsafe(reading, Exit.void);
-        await released;
-        controller.enqueue(new TextEncoder().encode(body));
+        Deferred.doneUnsafe(input.reading, Exit.void);
+        await input.released;
+        controller.enqueue(new TextEncoder().encode(input.body));
         controller.close();
       },
     },
@@ -1313,7 +1504,7 @@ it.effect(
       const { requireResolution, receiver } = yield* world();
       yield* requireResolution(sam, "session=sam");
       yield* requireResolution(alex, "session=alex");
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
       const reading = yield* Deferred.make<void>();
       let release = () => {};
 
@@ -1329,25 +1520,17 @@ it.effect(
         new Request(`${origin}${CLIENT_MAINTENANCE_PATH}`, {
           method: "POST",
           headers: { "content-type": "application/x-ndjson", ...bearer(keyA) },
-          body: heldBody(heldLine, reading, released),
+          body: heldBody({ body: heldLine, reading, released }),
           duplex: "half",
         }),
-      ).pipe(
-        Effect.flatMap((answer) =>
-          Effect.map(
-            Effect.promise(() => answer.text()),
-            (text) => answered(answer, text),
-          ),
-        ),
-        Effect.forkChild,
-      );
+      ).pipe(Effect.flatMap(readAnswer), Effect.forkChild);
 
       yield* Deferred.await(reading);
       const sendsWhileHeld = sends();
       const refusedLine = yield* rpcLine(wire(retry(alex, r2)));
-      const refused = yield* post(fetch, refusedLine, bearer(wrongKey));
+      const refused = yield* post({ fetch, body: refusedLine, headers: bearer(wrongKey) });
       const passingLine = yield* rpcLine(wire(abandon(alex, r3)));
-      const passing = yield* post(fetch, passingLine, bearer(keyA));
+      const passing = yield* post({ fetch, body: passingLine, headers: bearer(keyA) });
       yield* Effect.sync(() => release());
       const heldOutcome = yield* Fiber.join(held);
 
@@ -1376,20 +1559,58 @@ it.effect(
       const { requireResolution, receiver, services } = yield* world(profileCanary);
       yield* requireResolution(sam, "session=sam");
       const seen: globalThis.Array<Option.Option<SeenAtSend>> = [];
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow), "record", observingSends(services, seen));
+
+      const fetch = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "record",
+        observingSends(services, seen),
+      );
+
       const request = yield* rpcLine(wire(retry(sam, r1)));
       const caller = { ...bearer(keyA), cookie: `session=sam; probe=${cookieCanary}` };
 
-      const otherPath = yield* post(fetch, request, caller, { path: "/maintenance/other" });
-      const withQuery = yield* post(fetch, request, caller, { path: `${CLIENT_MAINTENANCE_PATH}?retry=1` });
-      const subPath = yield* post(fetch, request, caller, { path: `${CLIENT_MAINTENANCE_PATH}/retry` });
-      const doubleSlash = yield* post(fetch, request, caller, { path: `${CLIENT_MAINTENANCE_PATH}//` });
-      const get = yield* post(fetch, request, caller, { method: "GET" });
-      const getUpgrade = yield* post(fetch, request, { ...caller, upgrade: "websocket" }, { method: "GET" });
-      const postUpgrade = yield* post(fetch, request, { ...caller, upgrade: "websocket" });
-      const plainText = yield* post(fetch, request, { ...caller, "content-type": "text/plain" });
-      const oversized = yield* post(fetch, `${request}${String.repeat(2048)(" ")}`, caller);
-      const noBody = yield* post(fetch, undefined, caller);
+      const otherPath = yield* post({ fetch, body: request, headers: caller, path: "/maintenance/other" });
+
+      const withQuery = yield* post({
+        fetch,
+        body: request,
+        headers: caller,
+        path: `${CLIENT_MAINTENANCE_PATH}?retry=1`,
+      });
+
+      const subPath = yield* post({
+        fetch,
+        body: request,
+        headers: caller,
+        path: `${CLIENT_MAINTENANCE_PATH}/retry`,
+      });
+
+      const doubleSlash = yield* post({
+        fetch,
+        body: request,
+        headers: caller,
+        path: `${CLIENT_MAINTENANCE_PATH}//`,
+      });
+
+      const get = yield* post({ fetch, body: request, headers: caller, method: "GET" });
+
+      const getUpgrade = yield* post({
+        fetch,
+        body: request,
+        headers: { ...caller, upgrade: "websocket" },
+        method: "GET",
+      });
+
+      const postUpgrade = yield* post({ fetch, body: request, headers: { ...caller, upgrade: "websocket" } });
+      const plainText = yield* post({ fetch, body: request, headers: { ...caller, "content-type": "text/plain" } });
+
+      const oversized = yield* post({
+        fetch,
+        body: `${request}${Function.pipe(" ", String.repeat(2048))}`,
+        headers: caller,
+      });
+
+      const noBody = yield* post({ fetch, headers: caller });
 
       const boundaries = {
         otherPath,
@@ -1405,31 +1626,37 @@ it.effect(
       };
 
       const sendsAtBoundaries = sends();
-      const wrong = yield* post(fetch, request, { ...bearer(wrongKey), cookie: `probe=${cookieCanary}` });
-      const admitted = yield* post(fetch, request, caller);
+
+      const wrong = yield* post({
+        fetch,
+        body: request,
+        headers: { ...bearer(wrongKey), cookie: `probe=${cookieCanary}` },
+      });
+
+      const admitted = yield* post({ fetch, body: request, headers: caller });
 
       const recorded = yield* encodeJson([
         lines,
-        Array.map(spans, ({ name, attributes, events }) => [
-          name,
-          Record.fromEntries(attributes),
-          Array.map(events, ([event, , eventAttributes]) => [event, eventAttributes]),
+        Array.map(spans, (span) => [
+          span.name,
+          Record.fromEntries(span.attributes),
+          Array.map(span.events, ([event, , eventAttributes]) => [event, eventAttributes]),
         ]),
       ]).pipe(Effect.orDie);
 
-      const neighbour = Array.findFirst(spans, ({ name }) => name === sendSpanName);
+      const maybeNeighbour = Array.findFirst(spans, (span) => span.name === sendSpanName);
 
       expect({
         boundaries,
         sendsAtBoundaries,
         wrong,
         admitted: admitted.status,
-        neighbourOutcome: neighbour.pipe(
+        neighbourOutcome: maybeNeighbour.pipe(
           Option.map((span) => span.attributes.get("domain.outcome")),
           Option.getOrUndefined,
         ),
         seen,
-        logged: Array.map(lines, (line) => String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line)),
+        logged: Array.map(lines, stripLogPrefix),
       }).toStrictEqual({
         boundaries: {
           otherPath: empty(404),
@@ -1499,15 +1726,20 @@ it.effect("keeps the Cloudflare tracer's own span active for its context hook un
 
     const { requireResolution, receiver } = yield* world();
     yield* requireResolution(sam, "session=sam");
-    const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
+    const configured = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
     const fetch = inEvent(configured, tracer);
     active.splice(0);
 
     const refusedLine = yield* rpcLine(wire(abandon(sam, r1)));
-    const refused = yield* post(fetch, refusedLine, bearer(wrongKey));
+    const refused = yield* post({ fetch, body: refusedLine, headers: bearer(wrongKey) });
     const acceptedLine = yield* rpcLine(wire(abandon(sam, r1)));
-    const accepted = yield* post(fetch, acceptedLine, bearer(keyA));
-    const names = new Set(Array.map(active, ({ name }) => name));
+    const accepted = yield* post({ fetch, body: acceptedLine, headers: bearer(keyA) });
+
+    const names = Function.pipe(
+      active,
+      Array.map((span) => span.name),
+      (values) => new Set(values),
+    );
 
     expect({
       cloudflareClass: CloudflareSpan?.name,
@@ -1552,7 +1784,8 @@ const leaksIn = (spans: ReadonlyArray<Tracer.Span>, canaries: ReadonlyArray<unkn
     const isCanary = Array.some(
       canaries,
       (canary) =>
-        value === canary || (Predicate.isString(value) && Predicate.isString(canary) && String.includes(canary)(value)),
+        value === canary ||
+        (Predicate.isString(value) && Predicate.isString(canary) && Function.pipe(value, String.includes(canary))),
     );
 
     if (isCanary) {
@@ -1604,24 +1837,25 @@ const failingBody = (failure: Error) =>
 const dyingSends = (services: Context.Context<Internals>, defect: Error) => {
   const internals = Context.get(services, Internals);
 
-  const commands = new Map(
-    Array.map(Array.fromIterable(internals.commands), ([tag, client]) => [
-      tag,
-      { ...client, send: () => Effect.die(defect) },
-    ]),
+  const commands = Function.pipe(
+    Array.fromIterable(internals.commands),
+    Array.map(([tag, client]) => [tag, { ...client, send: () => Effect.die(defect) }] as const),
+    (entries) => new Map(entries),
   );
 
   return Context.make(Internals, { ...internals, commands });
 };
 
-const exitOf = ({ status }: Tracer.Span) =>
-  Predicate.isTagged(status, "Ended") ? Option.some(status.exit) : Option.none();
+const exitOf = (span: Tracer.Span) =>
+  Predicate.isTagged(span.status, "Ended") ? Option.some(span.status.exit) : Option.none();
 
 const failureTagsOf = (span: Tracer.Span) =>
-  Option.map(exitOf(span), (exit) =>
-    Exit.isFailure(exit)
-      ? Array.map(exit.cause.reasons, (reason) => (Predicate.isTagged(reason, "Fail") ? reason.error : reason._tag))
-      : [],
+  exitOf(span).pipe(
+    Option.map((exit) =>
+      Exit.isFailure(exit)
+        ? Array.map(exit.cause.reasons, (reason) => (Predicate.isTagged(reason, "Fail") ? reason.error : reason._tag))
+        : [],
+    ),
   );
 
 it.effect(
@@ -1641,32 +1875,42 @@ it.effect(
       yield* requireResolution(sam, "session=sam");
       yield* requireResolution(alex, "session=alex");
       const owner = yield* eventTracer;
-      const onboardingEvent = recordingInto(owner, spans);
-      const configured = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const onboardingEvent = recordingInto({ tracer: owner, spans });
+      const configured = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
       const fetch = inEvent(configured, onboardingEvent);
       const model = dyingSends(services, storageFailure);
-      const dyingReceiver = yield* receiver(capability(keyA, "owner-1", tomorrow), "record", model);
+
+      const dyingReceiver = yield* receiver(
+        capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }),
+        "record",
+        model,
+      );
+
       const dying = inEvent(dyingReceiver, onboardingEvent);
       const caller = { ...bearer(keyA), cookie: `session=sam; probe=${cookieCanary}` };
       spans.splice(0);
 
       const retriedByCallerLine = yield* rpcLine(wire(retry(sam, r1)));
-      const retriedByCaller = yield* post(fetch, retriedByCallerLine, caller).pipe(Effect.withSpan("caller"));
+
+      const retriedByCaller = yield* post({ fetch, body: retriedByCallerLine, headers: caller }).pipe(
+        Effect.withSpan("caller"),
+      );
+
       const abandonedOutcomeLine = yield* rpcLine(wire(abandon(alex, r2)));
-      const abandonedOutcome = yield* post(fetch, abandonedOutcomeLine, caller);
+      const abandonedOutcome = yield* post({ fetch, body: abandonedOutcomeLine, headers: caller });
       const wrongLine = yield* rpcLine(wire(retry(sam, r3)));
-      const wrong = yield* post(fetch, wrongLine, { ...bearer(wrongKey), cookie: cookieCanary });
+      const wrong = yield* post({ fetch, body: wrongLine, headers: { ...bearer(wrongKey), cookie: cookieCanary } });
 
       const foreignCommandIdLine = yield* rpcLine({ ...wire(retry(sam, r3)), commandId: `maintenance:v1:${r3}` });
-      const foreignCommandId = yield* post(fetch, foreignCommandIdLine, caller);
+      const foreignCommandId = yield* post({ fetch, body: foreignCommandIdLine, headers: caller });
 
       const malformedLine = yield* rpcLine(wire(retry(sam, r3)));
 
-      const malformed = yield* post(
+      const malformed = yield* post({
         fetch,
-        String.replace('"attempt":1', `"attempt":"${malformedCanary}"`)(malformedLine),
-        caller,
-      );
+        body: Function.pipe(malformedLine, String.replace('"attempt":1', `"attempt":"${malformedCanary}"`)),
+        headers: caller,
+      });
 
       const bodyFailed = yield* serve(
         fetch,
@@ -1679,7 +1923,7 @@ it.effect(
       ).pipe(Effect.map((answer) => answer.status));
 
       const modelDefectLine = yield* rpcLine(wire(retry(sam, r3)));
-      const modelDefect = yield* post(dying, modelDefectLine, caller);
+      const modelDefect = yield* post({ fetch: dying, body: modelDefectLine, headers: caller });
       const maintenanceSpans = spans.splice(0);
       yield* settled;
       spans.splice(0);
@@ -1701,13 +1945,13 @@ it.effect(
       const samState = yield* accountWrite(sam);
       const alexState = yield* accountWrite(alex);
       const states = { sam: samState, alex: alexState };
-      const callerSpan = Array.findFirst(maintenanceSpans, ({ name }) => name === "caller");
+      const maybeCallerSpan = Array.findFirst(maintenanceSpans, (span) => span.name === "caller");
       const named = (name: string) => Array.filter(maintenanceSpans, (span) => span.name === name);
       const made = new Set<unknown>(maintenanceSpans);
 
       expect({
         retriedByCaller,
-        callerKeepsItsOutcome: Option.flatMap(callerSpan, exitOf),
+        callerKeepsItsOutcome: Option.flatMap(maybeCallerSpan, exitOf),
         abandonedOutcome,
         wrong,
         foreignCommandId: foreignCommandId.status,
@@ -1717,20 +1961,20 @@ it.effect(
         handlers: Array.map(named("ResolveAccountResolution"), failureTagsOf),
         states,
         writes,
-        sendOutcomes: Array.map(named(sendSpanName), ({ attributes }) => attributes.get("domain.outcome")),
-        decisions: Array.map(
-          named("Domain.decide ClientOnboarding.ResolveAccountResolution"),
-          ({ attributes, events }) => [attributes.get("domain.version"), Array.map(events, ([event]) => event)],
-        ),
+        sendOutcomes: Array.map(named(sendSpanName), (span) => span.attributes.get("domain.outcome")),
+        decisions: Array.map(named("Domain.decide ClientOnboarding.ResolveAccountResolution"), (span) => [
+          span.attributes.get("domain.version"),
+          Array.map(span.events, ([event]) => event),
+        ]),
         admissions: Array.map(named("MaintenanceAdmission.admit"), failureTagsOf),
         admittedUnderCaller: Option.getOrUndefined(named("MaintenanceAdmission.admit")[0]?.parent ?? Option.none()),
-        sendParents: Array.map(named(sendSpanName), ({ parent }) => Option.exists(parent, (span) => made.has(span))),
+        sendParents: Array.map(named(sendSpanName), (span) => Option.exists(span.parent, (parent) => made.has(parent))),
         foreignParents: Function.pipe(
           maintenanceSpans,
-          Array.filter(({ parent }) =>
-            Option.exists(parent, (span) => Predicate.isTagged(span, "Span") && !made.has(span)),
+          Array.filter((span) =>
+            Option.exists(span.parent, (parent) => Predicate.isTagged(parent, "Span") && !made.has(parent)),
           ),
-          Array.map(({ name }) => name),
+          Array.map((span) => span.name),
         ),
         leaks: leaksIn(maintenanceSpans, [
           profileCanary,
@@ -1778,7 +2022,7 @@ it.effect(
           Option.some([]),
           Option.some([]),
         ],
-        admittedUnderCaller: Option.getOrUndefined(callerSpan),
+        admittedUnderCaller: Option.getOrUndefined(maybeCallerSpan),
         sendParents: [true, true],
         foreignParents: [],
         leaks: [],
@@ -1819,26 +2063,26 @@ it.effect(
     return Effect.gen(function* () {
       const { requireResolution, accountWrite, receiver } = yield* world();
       yield* requireResolution(sam, "session=sam");
-      const fetch = yield* receiver(capability(keyA, "owner-1", tomorrow));
+      const fetch = yield* receiver(capability({ key: keyA, credentialId: "owner-1", expiresAt: tomorrow }));
       const request = yield* rpcLine(wire(retry(sam, r1)));
       spans.splice(0);
 
-      const whileFailing = yield* post(fetch, request, bearer(keyA)).pipe(
+      const whileFailing = yield* post({ fetch, body: request, headers: bearer(keyA) }).pipe(
         failingDigest(digestFailure),
         Effect.provideService(Logger.CurrentLoggers, new Set([capture])),
         Effect.exit,
       );
 
       const failingSpans = spans.splice(0);
-      const sendsWhileFailing = Array.filter(failingSpans, ({ name }) => name === sendSpanName).length;
+      const sendsWhileFailing = Array.filter(failingSpans, (span) => span.name === sendSpanName).length;
       const afterFailure = yield* accountWrite(sam);
-      const recovered = yield* post(fetch, request, bearer(keyA));
+      const recovered = yield* post({ fetch, body: request, headers: bearer(keyA) });
 
       expect({
         whileFailing,
         sendsWhileFailing,
         afterFailure,
-        logged: Array.map(lines, (line) => String.replace(/^timestamp=\S+ (level=\S+) fiber=#\d+ /, "$1 ")(line)),
+        logged: Array.map(lines, stripLogPrefix),
         leaks: leaksIn(failingSpans, [digestFailure, digestCanary, keyA]),
         recovered,
       }).toStrictEqual({
@@ -1856,9 +2100,12 @@ it.effect(
   },
 );
 
-type RequiredByReceiver<Service extends Effect.Services<typeof clientMaintenanceReceiver>> = Service;
+type RequiredByReceiver<Service extends Effect.Services<typeof ClientMaintenanceReceiver.clientMaintenanceReceiver>> =
+  Service;
 
-type _NeedsAdmissionAndTheModel = RequiredByReceiver<MaintenanceAdmission | Internals | CaseTimings>;
+type _NeedsAdmissionAndTheModel = RequiredByReceiver<
+  MaintenanceAdmissionModule.MaintenanceAdmission | Internals | CaseTimingsModule.CaseTimings
+>;
 
 // @ts-expect-error -- Domain types a model without projections as providing unknown; the receiver must keep its own requirements
 type _NeedsNothingElse = RequiredByReceiver<HttpClient.HttpClient>;
