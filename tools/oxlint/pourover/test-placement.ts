@@ -1,4 +1,5 @@
 import * as Array from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -36,46 +37,50 @@ const SCHEMA: RuleOptionsSchema = [
 const decodeOptions = Schema.decodeUnknownOption(
   Schema.Struct({
     workspaces: Schema.Array(Schema.String),
-    testsInSrc: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    testsInSrc: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
   }),
 );
 
 type Pattern = ReadonlyArray<RegExp>;
 
-const escaped = (text: string): string => String.replace(/[.+?^${}()|[\]\\]/gu, globalThis.String.raw`\$&`)(text);
+const escaped = (text: string): string => String.replace(text, /[.+?^${}()|[\]\\]/gu, globalThis.String.raw`\$&`);
 
 // One regular expression per segment, so `apps/www-*` matches the folder `apps/www-app` and nothing deeper.
 const compile = (pattern: string): Pattern =>
-  Array.map(
-    String.split("/")(pattern),
-    (segment) =>
-      new RegExp(`^${Function.pipe(String.split("*")(segment), Array.map(escaped), Array.join("[^/]*"))}$`, "u"),
+  Function.pipe(
+    pattern,
+    String.split("/"),
+    Array.map(
+      (segment) =>
+        new RegExp(`^${Function.pipe(segment, String.split("*"), Array.map(escaped), Array.join("[^/]*"))}$`, "u"),
+    ),
   );
 
-const toPosix = (path: string): string => String.replaceAll("\\", "/")(path);
+const toPosix = (path: string): string => String.replaceAll(path, "\\", "/");
 
 // The linted file's path from the directory oxlint runs in, `/`-separated, without a leading `./`, or none for an
 // absolute path outside it, which no workspace pattern can place.
 const relativePath = (cwd: string, filename: string): Option.Option<string> => {
   const root = toPosix(cwd);
   const file = toPosix(filename);
-  const prefix = String.endsWith("/")(root) ? root : `${root}/`;
+  const prefix = String.endsWith(root, "/") ? root : `${root}/`;
 
-  if (String.startsWith(prefix)(file)) {
-    return Option.some(String.slice(prefix.length)(file));
+  if (String.startsWith(file, prefix)) {
+    return Option.some(String.slice(file, prefix.length));
   }
 
-  if (String.startsWith("/")(file) || /^[A-Za-z]:\//u.test(file)) {
+  if (String.startsWith(file, "/") || /^[A-Za-z]:\//u.test(file)) {
     return Option.none();
   }
 
-  return Option.some(String.startsWith("./")(file) ? String.slice(2)(file) : file);
+  return Option.some(String.startsWith(file, "./") ? String.slice(file, 2) : file);
 };
 
 const matches = (pattern: Pattern, segments: ReadonlyArray<string>): boolean =>
   segments.length > pattern.length &&
   Array.every(pattern, (segment, index) => Option.exists(Array.get(segments, index), (name) => segment.test(name)));
 
+/** Oxlint rule requiring test files to live in their workspace's `test/` folder (or `src/` when listed in `testsInSrc`). */
 export const inTestFolder = defineRule({
   meta: {
     type: "problem",
@@ -94,19 +99,19 @@ export const inTestFolder = defineRule({
   create(context) {
     return Option.match(decodeOptions(context.options[0]), {
       onNone: () => ({}),
-      onSome: ({ workspaces, testsInSrc = [] }) => {
-        const relative = relativePath(context.cwd, context.filename);
+      onSome: (parsed) => {
+        const maybeRelative = relativePath(context.cwd, context.filename);
 
-        if (Option.isNone(relative) || !TEST_FILE.test(relative.value)) {
+        if (Option.isNone(maybeRelative) || !TEST_FILE.test(maybeRelative.value)) {
           return {};
         }
 
-        const file = relative.value;
+        const relative = maybeRelative.value;
+        const segments = String.split(relative, "/");
 
-        const segments = String.split("/")(file);
-
-        const workspace = Function.pipe(
-          Array.map(workspaces, compile),
+        const maybeWorkspace = Function.pipe(
+          parsed.workspaces,
+          Array.map(compile),
           Array.filter((pattern) => matches(pattern, segments)),
           Array.sort(Order.flip(Order.mapInput(Order.Number, (pattern: Pattern) => pattern.length))),
           Array.head,
@@ -115,16 +120,16 @@ export const inTestFolder = defineRule({
 
         return {
           Program(node) {
-            Option.match(workspace, {
+            Option.match(maybeWorkspace, {
               onNone: () => {
-                context.report({ node, messageId: "outside", data: { file } });
+                context.report({ node, messageId: "outside", data: { file: relative } });
               },
               onSome: (root) => {
-                const inSrc = Array.some(testsInSrc, (pattern) => matches(compile(pattern), segments));
+                const inSrc = Array.some(parsed.testsInSrc, (pattern) => matches(compile(pattern), segments));
                 const folder = Array.join([...root, inSrc ? "src" : "test"], "/");
 
-                if (!String.startsWith(`${folder}/`)(file)) {
-                  context.report({ node, messageId: "misplaced", data: { file, folder } });
+                if (!String.startsWith(relative, `${folder}/`)) {
+                  context.report({ node, messageId: "misplaced", data: { file: relative, folder } });
                 }
               },
             });
@@ -135,6 +140,7 @@ export const inTestFolder = defineRule({
   },
 });
 
+/** Oxlint plugin registering Pourover's test-file placement rule. */
 // @public -- oxlint `jsPlugins` load this module's default export.
 export default definePlugin({
   meta: { name: "pourover-test-placement" },

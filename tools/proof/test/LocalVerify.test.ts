@@ -13,26 +13,26 @@ import * as String from "effect/String";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import { type GitCommandFailed, gitLine, runGit } from "../src/Git.ts";
-import { DirtyTree, type Suite, runLocal } from "../src/LocalRun.ts";
-import { Coverage, type MissingReceipt, ReceiptMissing, pushedRefs, verifyCommits } from "../src/LocalVerify.ts";
+import * as Git from "../src/Git.ts";
+import * as LocalRun from "../src/LocalRun.ts";
+import * as LocalVerify from "../src/LocalVerify.ts";
 import { receiptPath } from "../src/Receipt.ts";
 import { keyOf, keyRule } from "../src/ReceiptKey.ts";
 import { noPostgres } from "./support/fakePostgres.ts";
-import { commitFiles, makeRepo, writeFiles } from "./support/gitRepo.ts";
+import * as GitRepo from "./support/gitRepo.ts";
 import { placeReceipt } from "./support/receipts.ts";
 
-const zeros = String.repeat(40)("0");
+const zeros = String.repeat("0", 40);
 
-const sha = (digit: string) => String.repeat(40)(digit);
+const sha = (digit: string) => String.repeat(digit, 40);
 
 // A bare repository in a temporary folder, added to root as a remote under name.
 const addRemote = Effect.fnUntraced(function* (root: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
   const remote = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-remote-" });
 
-  yield* runGit({ root: remote, args: ["init", "--quiet", "--bare"] });
-  yield* runGit({ root, args: ["remote", "add", name, remote] });
+  yield* Git.runGit({ root: remote, args: ["init", "--quiet", "--bare"] });
+  yield* Git.runGit({ root, args: ["remote", "add", name, remote] });
 });
 
 // A receipt for the commit's own key, as a passing run on it writes.
@@ -43,13 +43,16 @@ const receiptFor = Effect.fnUntraced(function* (root: string, commit: string) {
 });
 
 // A receipt as a run writes it to disk, with test:local's result given as JSON text.
-const writtenReceipt = Effect.fnUntraced(function* (root: string, commit: string, local: string) {
+const writtenReceipt = Effect.fnUntraced(function* (
+  root: string,
+  input: { readonly commit: string; readonly local: string },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const key = yield* keyOf({ root, commit });
+  const key = yield* keyOf({ root, commit: input.commit });
   const file = yield* receiptPath({ root, key });
 
-  const text = `{"level":"local","outcome":"passed","keyRule":"${keyRule}","key":"${key}","commit":"${commit}","stage":"test_mark_0a1b2c3d","startedAt":"2026-11-20T08:00:00.000Z","finishedAt":"2026-11-20T08:45:00.000Z","suites":[{"name":"pnpm check","files":[]},${local}]}`;
+  const text = `{"level":"local","outcome":"passed","keyRule":"${keyRule}","key":"${key}","commit":"${input.commit}","stage":"test_mark_0a1b2c3d","startedAt":"2026-11-20T08:00:00.000Z","finishedAt":"2026-11-20T08:45:00.000Z","suites":[{"name":"pnpm check","files":[]},${input.local}]}`;
 
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file, text);
@@ -60,9 +63,9 @@ const localResult = (workers: string) =>
 
 // Three layers of a stack on main, each changing code, so each has a key of its own.
 const threeLayers = Effect.gen(function* () {
-  const { root, commit: bottom } = yield* makeRepo({ "src/a.ts": "1\n" });
-  const middle = yield* commitFiles(root, { "src/b.ts": "1\n" });
-  const top = yield* commitFiles(root, { "src/c.ts": "1\n" });
+  const { root, commit: bottom } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
+  const middle = yield* GitRepo.commitFiles(root, { "src/b.ts": "1\n" });
+  const top = yield* GitRepo.commitFiles(root, { "src/c.ts": "1\n" });
 
   return { root, bottom, middle, top };
 });
@@ -78,22 +81,26 @@ const passingSuite = {
   stopWithin: Duration.millis(500),
   requires: [],
   setup: "",
-} satisfies Suite;
+} satisfies LocalRun.Suite;
 
 // The commits a refused push names, or none when verify let every one through.
 const missingOf = <R>(
-  verify: Effect.Effect<ReadonlyArray<Coverage>, ReceiptMissing | GitCommandFailed | PlatformError.PlatformError, R>,
+  verify: Effect.Effect<
+    ReadonlyArray<LocalVerify.Coverage>,
+    LocalVerify.ReceiptMissing | Git.GitCommandFailed | PlatformError.PlatformError,
+    R
+  >,
 ) =>
   verify.pipe(
-    Effect.as<ReadonlyArray<MissingReceipt>>([]),
-    Effect.catchTag("ReceiptMissing", ({ missing }) => Effect.succeed(missing)),
+    Effect.as<ReadonlyArray<LocalVerify.MissingReceipt>>([]),
+    Effect.catchTag("ReceiptMissing", (error) => Effect.succeed(error.missing)),
   );
 
 // Each pushed commit the gate let through, and the commit whose receipt let it through.
-const coveredBy = (coverage: Coverage) =>
-  Coverage.match(coverage, {
-    Own: ({ commit }) => [commit, "Own", commit],
-    Descendant: ({ commit, descendant }) => [commit, "Descendant", descendant],
+const coveredBy = (coverage: LocalVerify.Coverage) =>
+  LocalVerify.Coverage.match(coverage, {
+    Own: (entry) => [entry.commit, "Own", entry.commit],
+    Descendant: (entry) => [entry.commit, "Descendant", entry.descendant],
   });
 
 describe("pushedRefs", () => {
@@ -107,7 +114,7 @@ describe("pushedRefs", () => {
       "noise",
     ];
 
-    expect(pushedRefs(Array.join(input, "\n"))).toEqual({
+    expect(LocalVerify.pushedRefs(Array.join(input, "\n"))).toEqual({
       commits: [sha("a"), sha("b")],
       held: [sha("c"), sha("d")],
       refs: [
@@ -125,14 +132,18 @@ describe("verifyCommits", () => {
       repo.effect("names the missing receipt and the commit when no passing run covers it", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
           const key = yield* keyOf({ root, commit });
 
-          const error = yield* Effect.flip(
-            verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "origin",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(error.missing).toEqual([
             {
@@ -148,13 +159,20 @@ describe("verifyCommits", () => {
 
       repo.effect("accepts a commit after a passing run, and a later commit that changes only Markdown", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n", "README.md": "a\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n", "README.md": "a\n" });
           const key = yield* keyOf({ root, commit });
 
           yield* placeReceipt({ root, key, commit });
 
-          const docs = yield* commitFiles(root, { "README.md": "b\n", "docs/x.md": "c\n" });
-          const checked = yield* verifyCommits({ root, commits: [commit, docs], remote: "origin", held: [], refs: [] });
+          const docs = yield* GitRepo.commitFiles(root, { "README.md": "b\n", "docs/x.md": "c\n" });
+
+          const checked = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit, docs],
+            remote: "origin",
+            held: [],
+            refs: [],
+          });
 
           expect(Array.map(checked, coveredBy)).toEqual([
             [commit, "Own", commit],
@@ -165,13 +183,13 @@ describe("verifyCommits", () => {
 
       repo.effect("accepts a receipt written before suites recorded their width, and one that records it", () =>
         Effect.gen(function* () {
-          const { root, commit: before } = yield* makeRepo({ "src/a.ts": "1\n" });
-          const after = yield* commitFiles(root, { "src/a.ts": "2\n" });
+          const { root, commit: before } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
+          const after = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
 
-          yield* writtenReceipt(root, before, localResult(""));
-          yield* writtenReceipt(root, after, localResult(`,"workers":2`));
+          yield* writtenReceipt(root, { commit: before, local: localResult("") });
+          yield* writtenReceipt(root, { commit: after, local: localResult(`,"workers":2`) });
 
-          const checked = yield* verifyCommits({
+          const checked = yield* LocalVerify.verifyCommits({
             root,
             commits: [before, after],
             remote: "origin",
@@ -188,12 +206,12 @@ describe("verifyCommits", () => {
 
       repo.effect("refuses a receipt whose suite ran no file at a time", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
 
-          yield* writtenReceipt(root, commit, localResult(`,"workers":0`));
+          yield* writtenReceipt(root, { commit, local: localResult(`,"workers":0`) });
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
+            LocalVerify.verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
           );
 
           expect(Array.map(missing, (found) => found.commit)).toEqual([commit]);
@@ -202,18 +220,22 @@ describe("verifyCommits", () => {
 
       repo.effect("refuses a commit that changes code after the passing run", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
           const key = yield* keyOf({ root, commit });
 
           yield* placeReceipt({ root, key, commit });
 
-          const code = yield* commitFiles(root, { "src/a.ts": "2\n" });
+          const code = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
 
-          const error = yield* Effect.flip(
-            verifyCommits({ root, commits: [code], remote: "origin", held: [], refs: [] }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [code],
+            remote: "origin",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([code]);
         }),
@@ -225,7 +247,7 @@ describe("verifyCommits", () => {
 
           yield* receiptFor(root, top);
 
-          const checked = yield* verifyCommits({
+          const checked = yield* LocalVerify.verifyCommits({
             root,
             commits: [bottom, middle, top],
             remote: "origin",
@@ -252,10 +274,10 @@ describe("verifyCommits", () => {
           yield* receiptFor(root, top);
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [bottom, middle], remote: "origin", held: [], refs: [] }),
+            LocalVerify.verifyCommits({ root, commits: [bottom, middle], remote: "origin", held: [], refs: [] }),
           );
 
-          expect(Array.map(missing, ({ commit, descendants }) => [commit, descendants])).toEqual([
+          expect(Array.map(missing, (entry) => [entry.commit, entry.descendants])).toEqual([
             [bottom, [middle]],
             [middle, []],
           ]);
@@ -266,18 +288,24 @@ describe("verifyCommits", () => {
         Effect.gen(function* () {
           const { root, bottom, middle, top } = yield* threeLayers;
 
-          yield* runGit({ root, args: ["switch", "--quiet", "--create", "side", bottom] });
+          yield* Git.runGit({ root, args: ["switch", "--quiet", "--create", "side", bottom] });
 
-          const side = yield* commitFiles(root, { "src/side.ts": "1\n" });
+          const side = yield* GitRepo.commitFiles(root, { "src/side.ts": "1\n" });
 
           yield* receiptFor(root, side);
           yield* receiptFor(root, bottom);
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [bottom, middle, top, side], remote: "origin", held: [], refs: [] }),
+            LocalVerify.verifyCommits({
+              root,
+              commits: [bottom, middle, top, side],
+              remote: "origin",
+              held: [],
+              refs: [],
+            }),
           );
 
-          expect(Array.map(missing, ({ commit }) => commit)).toEqual([middle, top]);
+          expect(Array.map(missing, (entry) => entry.commit)).toEqual([middle, top]);
         }),
       );
 
@@ -288,10 +316,10 @@ describe("verifyCommits", () => {
           yield* receiptFor(root, top);
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [bottom], remote: "/some/url.git", held: [top], refs: [] }),
+            LocalVerify.verifyCommits({ root, commits: [bottom], remote: "/some/url.git", held: [top], refs: [] }),
           );
 
-          expect(Array.map(missing, ({ commit }) => commit)).toEqual([bottom]);
+          expect(Array.map(missing, (entry) => entry.commit)).toEqual([bottom]);
         }),
       );
 
@@ -301,7 +329,7 @@ describe("verifyCommits", () => {
 
           yield* receiptFor(root, top);
 
-          const checked = yield* verifyCommits({
+          const checked = yield* LocalVerify.verifyCommits({
             root,
             commits: [bottom, top],
             remote: "/some/url.git",
@@ -318,16 +346,16 @@ describe("verifyCommits", () => {
           const { root, bottom, middle, top: before } = yield* threeLayers;
 
           yield* receiptFor(root, before);
-          yield* writeFiles(root, { "src/c.ts": "changed\n" });
-          yield* runGit({ root, args: ["commit", "--quiet", "--all", "--amend", "--no-edit"] });
+          yield* GitRepo.writeFiles(root, { "src/c.ts": "changed\n" });
+          yield* Git.runGit({ root, args: ["commit", "--quiet", "--all", "--amend", "--no-edit"] });
 
-          const top = yield* gitLine({ root, args: ["rev-parse", "HEAD"] });
+          const top = yield* Git.gitLine({ root, args: ["rev-parse", "HEAD"] });
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [bottom, middle, top], remote: "origin", held: [], refs: [] }),
+            LocalVerify.verifyCommits({ root, commits: [bottom, middle, top], remote: "origin", held: [], refs: [] }),
           );
 
-          expect(Array.map(missing, ({ commit }) => commit)).toEqual([bottom, middle, top]);
+          expect(Array.map(missing, (entry) => entry.commit)).toEqual([bottom, middle, top]);
         }),
       );
 
@@ -338,9 +366,9 @@ describe("verifyCommits", () => {
           const { root, bottom, middle, top } = yield* threeLayers;
           const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-lock-" });
 
-          yield* writeFiles(root, { "src/c.ts": "edited, not committed\n" });
+          yield* GitRepo.writeFiles(root, { "src/c.ts": "edited, not committed\n" });
 
-          const run = yield* runLocal({
+          const run = yield* LocalRun.runLocal({
             root,
             suites: [passingSuite],
             lockFile: path.join(state, "heavy-run.lock"),
@@ -349,10 +377,13 @@ describe("verifyCommits", () => {
           }).pipe(Effect.scoped, Effect.flip);
 
           const missing = yield* missingOf(
-            verifyCommits({ root, commits: [bottom, middle, top], remote: "origin", held: [], refs: [] }),
+            LocalVerify.verifyCommits({ root, commits: [bottom, middle, top], remote: "origin", held: [], refs: [] }),
           );
 
-          expect({ run: Schema.is(DirtyTree)(run), missing: Array.map(missing, ({ commit }) => commit) }).toEqual({
+          expect({
+            run: Schema.is(LocalRun.DirtyTree)(run),
+            missing: Array.map(missing, (entry) => entry.commit),
+          }).toEqual({
             run: true,
             missing: [bottom, middle, top],
           });
@@ -361,12 +392,18 @@ describe("verifyCommits", () => {
 
       repo.effect("skips a commit the destination remote already holds", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
 
           yield* addRemote(root, "origin");
-          yield* runGit({ root, args: ["push", "--quiet", "origin", "main"] });
+          yield* Git.runGit({ root, args: ["push", "--quiet", "origin", "main"] });
 
-          const checked = yield* verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] });
+          const checked = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "origin",
+            held: [],
+            refs: [],
+          });
 
           expect(Array.map(checked, coveredBy)).toEqual([]);
         }),
@@ -374,9 +411,9 @@ describe("verifyCommits", () => {
 
       repo.effect("skips a commit the pushed-over ref already holds, by the sha git sends", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
 
-          const checked = yield* verifyCommits({
+          const checked = yield* LocalVerify.verifyCommits({
             root,
             commits: [commit],
             remote: "/some/url.git",
@@ -392,19 +429,23 @@ describe("verifyCommits", () => {
         "checks a lower commit pushed as its own ref after the destination received the commit above it",
         () =>
           Effect.gen(function* () {
-            const { root, commit: lower } = yield* makeRepo({ "src/a.ts": "1\n" });
-            const upper = yield* commitFiles(root, { "src/a.ts": "2\n" });
+            const { root, commit: lower } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
+            const upper = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
             const key = yield* keyOf({ root, commit: upper });
 
             yield* placeReceipt({ root, key, commit: upper });
             yield* addRemote(root, "origin");
-            yield* runGit({ root, args: ["push", "--quiet", "origin", "main"] });
+            yield* Git.runGit({ root, args: ["push", "--quiet", "origin", "main"] });
 
-            const error = yield* Effect.flip(
-              verifyCommits({ root, commits: [lower], remote: "origin", held: [], refs: [] }),
-            );
+            const error = yield* LocalVerify.verifyCommits({
+              root,
+              commits: [lower],
+              remote: "origin",
+              held: [],
+              refs: [],
+            }).pipe(Effect.flip);
 
-            assert(Schema.is(ReceiptMissing)(error));
+            assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
             expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([lower]);
           }),
@@ -412,14 +453,18 @@ describe("verifyCommits", () => {
 
       repo.effect("checks a ref forced back to a commit below the one the destination holds", () =>
         Effect.gen(function* () {
-          const { root, commit: lower } = yield* makeRepo({ "src/a.ts": "1\n" });
-          const upper = yield* commitFiles(root, { "src/a.ts": "2\n" });
+          const { root, commit: lower } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
+          const upper = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
 
-          const error = yield* Effect.flip(
-            verifyCommits({ root, commits: [lower], remote: "/some/url.git", held: [upper], refs: [] }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [lower],
+            remote: "/some/url.git",
+            held: [upper],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([lower]);
         }),
@@ -427,38 +472,53 @@ describe("verifyCommits", () => {
 
       repo.effect("checks a commit that only another remote holds", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
 
           yield* addRemote(root, "origin");
           yield* addRemote(root, "elsewhere");
-          yield* runGit({ root, args: ["push", "--quiet", "elsewhere", "main"] });
+          yield* Git.runGit({ root, args: ["push", "--quiet", "elsewhere", "main"] });
 
-          const toOrigin = yield* Effect.flip(
-            verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
-          );
+          const toOrigin = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "origin",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          const toUrl = yield* Effect.flip(
-            verifyCommits({ root, commits: [commit], remote: "/some/url.git", held: [], refs: [] }),
-          );
+          const toUrl = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "/some/url.git",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          expect([Schema.is(ReceiptMissing)(toOrigin), Schema.is(ReceiptMissing)(toUrl)]).toEqual([true, true]);
+          expect([
+            Schema.is(LocalVerify.ReceiptMissing)(toOrigin),
+            Schema.is(LocalVerify.ReceiptMissing)(toUrl),
+          ]).toEqual([true, true]);
         }),
       );
 
       repo.effect("keys the commit git pushes, not the one a refs/replace ref stands in for it", () =>
         Effect.gen(function* () {
-          const { root, commit: failing } = yield* makeRepo({ "src/a.ts": "1\n" });
-          const passing = yield* commitFiles(root, { "src/a.ts": "2\n" });
+          const { root, commit: failing } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
+          const passing = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
           const key = yield* keyOf({ root, commit: passing });
 
           yield* placeReceipt({ root, key, commit: passing });
-          yield* runGit({ root, args: ["replace", failing, passing] });
+          yield* Git.runGit({ root, args: ["replace", failing, passing] });
 
-          const error = yield* Effect.flip(
-            verifyCommits({ root, commits: [failing], remote: "origin", held: [], refs: [] }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [failing],
+            remote: "origin",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([failing]);
         }),
@@ -466,19 +526,17 @@ describe("verifyCommits", () => {
 
       repo.effect("names the destination ref of a commit that has no receipt", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
 
-          const error = yield* Effect.flip(
-            verifyCommits({
-              root,
-              commits: [commit],
-              remote: "origin",
-              held: [],
-              refs: [{ commit, ref: "refs/notes/commits" }],
-            }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "origin",
+            held: [],
+            refs: [{ commit, ref: "refs/notes/commits" }],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.refs)).toEqual([["refs/notes/commits"]]);
         }),
@@ -486,18 +544,22 @@ describe("verifyCommits", () => {
 
       repo.effect("ignores a receipt file whose content names another key", () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "src/a.ts": "1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "src/a.ts": "1\n" });
           const key = yield* keyOf({ root, commit });
-          const other = yield* commitFiles(root, { "src/a.ts": "2\n" });
+          const other = yield* GitRepo.commitFiles(root, { "src/a.ts": "2\n" });
           const otherKey = yield* keyOf({ root, commit: other });
 
           yield* placeReceipt({ root, key: otherKey, named: key });
 
-          const error = yield* Effect.flip(
-            verifyCommits({ root, commits: [commit], remote: "origin", held: [], refs: [] }),
-          );
+          const error = yield* LocalVerify.verifyCommits({
+            root,
+            commits: [commit],
+            remote: "origin",
+            held: [],
+            refs: [],
+          }).pipe(Effect.flip);
 
-          assert(Schema.is(ReceiptMissing)(error));
+          assert(Schema.is(LocalVerify.ReceiptMissing)(error));
 
           expect(Array.map(error.missing, (missing) => missing.commit)).toEqual([commit]);
         }),

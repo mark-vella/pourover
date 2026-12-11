@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -66,16 +67,31 @@ import { UserId } from "@pourover/onboarding/UserId";
 const EXIT_CODES = { accepted: 0, local: 1, notApplied: 2, conflict: 3, unconfirmed: 4, refusedAtEntry: 5 } as const;
 
 const isLoopback = (url: URL) =>
-  url.hostname === "localhost" || String.endsWith(".localhost")(url.hostname) || url.hostname === "127.0.0.1";
+  url.hostname === "localhost" || String.endsWith(url.hostname, ".localhost") || url.hostname === "127.0.0.1";
+
+type Deployment = {
+  readonly url: URL;
+  readonly stage: string;
+};
 
 const Deployment = Schema.Struct({ url: Schema.URLFromString, stage: Schema.NonEmptyString });
 
-type Deployment = typeof Deployment.Type;
+type Action = "retry" | "abandon";
 
 const Action = Schema.Literals(["retry", "abandon"]);
 
-type Action = typeof Action.Type;
+/** Protected maintenance request file written by `prepare` and sent unchanged by `send`. */
+export type MaintenanceRequestFile = {
+  readonly version: 1;
+  readonly stage: string;
+  readonly target: UserId;
+  readonly action: Action;
+  readonly expectedAttempt: AccountWriteAttempt;
+  readonly requestId: MaintenanceRequestId;
+  readonly commandId: string;
+};
 
+/** Schema for {@link MaintenanceRequestFile}. */
 export const MaintenanceRequestFile = Schema.Struct({
   version: Schema.Literal(1),
   stage: Schema.NonEmptyString,
@@ -86,8 +102,14 @@ export const MaintenanceRequestFile = Schema.Struct({
   commandId: Schema.String,
 });
 
-export type MaintenanceRequestFile = typeof MaintenanceRequestFile.Type;
+/** Saved maintenance receipt combining the sent request with the stage's recorded decision. */
+export type MaintenanceReceipt = MaintenanceRequestFile & {
+  readonly stream: string;
+  readonly streamVersion: number;
+  readonly decision: typeof MaintenanceDecision.Type;
+};
 
+/** Schema for {@link MaintenanceReceipt}. */
 export const MaintenanceReceipt = Schema.Struct({
   ...MaintenanceRequestFile.fields,
   stream: Schema.String,
@@ -95,7 +117,14 @@ export const MaintenanceReceipt = Schema.Struct({
   decision: MaintenanceDecision,
 });
 
-export type MaintenanceReceipt = typeof MaintenanceReceipt.Type;
+type DeletionRequestFile = {
+  readonly version: 1;
+  readonly stage: string;
+  readonly target: UserId;
+  readonly operation: "delete";
+  readonly requestId: MaintenanceRequestId;
+  readonly commandId: string;
+};
 
 const DeletionRequestFile = Schema.Struct({
   version: Schema.Literal(1),
@@ -106,7 +135,12 @@ const DeletionRequestFile = Schema.Struct({
   commandId: Schema.String,
 });
 
-type DeletionRequestFile = typeof DeletionRequestFile.Type;
+type DeletionReceipt = DeletionRequestFile & {
+  readonly stream: string;
+  readonly streamVersion: number;
+  readonly outcome: typeof DeletionOutcome.Type;
+  readonly requestedAt: DateTime.Utc;
+};
 
 const DeletionReceipt = Schema.Struct({
   ...DeletionRequestFile.fields,
@@ -116,11 +150,26 @@ const DeletionReceipt = Schema.Struct({
   requestedAt: Schema.DateTimeUtc,
 });
 
-type DeletionReceipt = typeof DeletionReceipt.Type;
-
 const decodeTargetFile = Schema.decodeUnknownEffect(Schema.fromJsonString(InspectRequest));
 
-const encodeInspectRequest = Schema.encodeEffect(Schema.fromJsonString(InspectRequest));
+type LocalInputFile = "deployment" | "request" | "credential" | "target" | "receipt";
+
+type NotAppliedRejection =
+  | "AccountResolutionDisabled"
+  | "MaintenanceTargetMissing"
+  | "MaintenanceNotApplicable"
+  | "MaintenanceDeletionRefused";
+
+type UnconfirmedReason =
+  | "transport"
+  | "deadline"
+  | "undecodable"
+  | "defect"
+  | "interrupted"
+  | "mismatched-receipt"
+  | "receipt-not-saved";
+
+const UnansweredReason = Schema.Literals(["transport", "deadline", "undecodable"]);
 
 class LocalInputInvalid extends Schema.TaggedError<LocalInputInvalid, { readonly brand: unique symbol }>()(
   "LocalInputInvalid",
@@ -251,7 +300,7 @@ class MaintenanceUnconfirmed extends Schema.TaggedError<MaintenanceUnconfirmed, 
 
 class InspectUnanswered extends Schema.TaggedError<InspectUnanswered, { readonly brand: unique symbol }>()(
   "InspectUnanswered",
-  { reason: Schema.Literals(["transport", "deadline", "undecodable"]) },
+  { reason: UnansweredReason },
 ) {
   override readonly [Runtime.errorExitCode] = EXIT_CODES.unconfirmed;
   override readonly [Runtime.errorReported] = false;
@@ -274,7 +323,7 @@ class ReapplyRefused extends Schema.TaggedError<ReapplyRefused, { readonly brand
 
 class ReapplyUnanswered extends Schema.TaggedError<ReapplyUnanswered, { readonly brand: unique symbol }>()(
   "ReapplyUnanswered",
-  { reason: Schema.Literals(["transport", "deadline", "undecodable"]) },
+  { reason: UnansweredReason },
 ) {
   override readonly [Runtime.errorExitCode] = EXIT_CODES.unconfirmed;
   override readonly [Runtime.errorReported] = false;
@@ -297,7 +346,7 @@ class PreviewRefused extends Schema.TaggedError<PreviewRefused, { readonly brand
 
 class PreviewUnanswered extends Schema.TaggedError<PreviewUnanswered, { readonly brand: unique symbol }>()(
   "PreviewUnanswered",
-  { reason: Schema.Literals(["transport", "deadline", "undecodable"]) },
+  { reason: UnansweredReason },
 ) {
   override readonly [Runtime.errorExitCode] = EXIT_CODES.unconfirmed;
   override readonly [Runtime.errorReported] = false;
@@ -346,40 +395,41 @@ class DeletionNotSent extends Schema.TaggedError<DeletionNotSent, { readonly bra
   }
 }
 
+/** HTTP client layer for maintenance requests that never follows redirects automatically. */
 export const MaintenanceHttpClient = FetchHttpClient.layer.pipe(
   Layer.provide(Layer.succeed(FetchHttpClient.RequestInit)({ redirect: "manual" })),
 );
 
 const DEFAULT_DEADLINE = Duration.seconds(20);
 
-const readJsonFile = Effect.fnUntraced(function* <A>(
-  file: LocalInputInvalid["file"],
-  path: string,
-  decode: (text: string) => Effect.Effect<A, Schema.SchemaError>,
-) {
+const readJsonFile = Effect.fnUntraced(function* <A>(input: {
+  readonly file: LocalInputFile;
+  readonly path: string;
+  readonly decode: (text: string) => Effect.Effect<A, Schema.SchemaError>;
+}) {
   const fs = yield* FileSystem.FileSystem;
 
   const text = yield* fs
-    .readFileString(path)
-    .pipe(Effect.mapError(() => LocalInputInvalid.make({ file, path, reason: "unreadable" })));
+    .readFileString(input.path)
+    .pipe(Effect.mapError(() => LocalInputInvalid.make({ file: input.file, path: input.path, reason: "unreadable" })));
 
-  return yield* decode(text).pipe(Effect.mapError(() => LocalInputInvalid.make({ file, path, reason: "malformed" })));
+  return yield* input
+    .decode(text)
+    .pipe(Effect.mapError(() => LocalInputInvalid.make({ file: input.file, path: input.path, reason: "malformed" })));
 });
 
-const decodeDeployment = Schema.decodeUnknownEffect(Schema.fromJsonString(Deployment));
-
-const readDeployment = Effect.fnUntraced(function* (path: string) {
-  const deployment = yield* readJsonFile("deployment", path, decodeDeployment);
-  const { protocol } = deployment.url;
-
-  if (protocol !== "https:" && !(protocol === "http:" && isLoopback(deployment.url))) {
-    return yield* LocalInputInvalid.make({ file: "deployment", path, reason: "insecure-url" });
-  }
-
-  return deployment;
-});
-
-const Credential = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
+const readDeployment = (path: string) =>
+  readJsonFile({
+    file: "deployment",
+    path,
+    decode: Schema.decodeUnknownEffect(Schema.fromJsonString(Deployment)),
+  }).pipe(
+    Effect.filterOrFail(
+      (deployment) =>
+        deployment.url.protocol === "https:" || (deployment.url.protocol === "http:" && isLoopback(deployment.url)),
+      () => LocalInputInvalid.make({ file: "deployment", path, reason: "insecure-url" }),
+    ),
+  );
 
 const readCredential = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -388,18 +438,19 @@ const readCredential = Effect.fnUntraced(function* (path: string) {
     .readFileString(path)
     .pipe(Effect.mapError(() => LocalInputInvalid.make({ file: "credential", path, reason: "unreadable" })));
 
-  const token = yield* Schema.decodeEffect(Credential)(String.trim(text)).pipe(
-    Effect.mapError(() => LocalInputInvalid.make({ file: "credential", path, reason: "malformed" })),
+  return yield* Function.pipe(
+    String.trim(text),
+    Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/))),
+    Effect.mapBoth({
+      onSuccess: Redacted.make,
+      onFailure: () => LocalInputInvalid.make({ file: "credential", path, reason: "malformed" }),
+    }),
   );
-
-  return Redacted.make(token);
 });
 
 const RequestFileJson = MaintenanceRequestFile.pipe(Schema.toCodecJson, Schema.fromJsonString);
 
 const ReceiptJson = MaintenanceReceipt.pipe(Schema.toCodecJson, Schema.fromJsonString);
-
-const decodeRequestFile = Schema.decodeUnknownEffect(RequestFileJson);
 
 const DeletionRequestJson = DeletionRequestFile.pipe(Schema.toCodecJson, Schema.fromJsonString);
 
@@ -411,23 +462,21 @@ type RequestFile = {
   readonly commandId: string;
 };
 
-const readRequest = Effect.fnUntraced(function* <A extends RequestFile>(
-  path: string,
-  deployment: Deployment,
-  decode: (text: string) => Effect.Effect<A, Schema.SchemaError>,
-) {
-  const request = yield* readJsonFile("request", path, decode);
-
-  if (request.commandId !== maintenanceCommandIdOf(request.requestId)) {
-    return yield* LocalInputInvalid.make({ file: "request", path, reason: "command-id-mismatch" });
-  }
-
-  if (request.stage !== deployment.stage) {
-    return yield* LocalInputInvalid.make({ file: "request", path, reason: "stage-mismatch" });
-  }
-
-  return request;
-});
+const readRequest = <A extends RequestFile>(input: {
+  readonly path: string;
+  readonly deployment: Deployment;
+  readonly decode: (text: string) => Effect.Effect<A, Schema.SchemaError>;
+}) =>
+  readJsonFile({ file: "request", path: input.path, decode: input.decode }).pipe(
+    Effect.filterOrFail(
+      (request) => request.commandId === maintenanceCommandIdOf(request.requestId),
+      () => LocalInputInvalid.make({ file: "request", path: input.path, reason: "command-id-mismatch" }),
+    ),
+    Effect.filterOrFail(
+      (request) => request.stage === input.deployment.stage,
+      () => LocalInputInvalid.make({ file: "request", path: input.path, reason: "stage-mismatch" }),
+    ),
+  );
 
 const writeProtected = Effect.fnUntraced(function* (path: string, text: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -457,7 +506,7 @@ const prepare = Effect.fn("ClientMaintenance.prepare")(function* (options: Prepa
   const secureRandom = yield* SecureRandom.SecureRandom;
   const deployment = yield* readDeployment(options.deploymentFile);
   const minted = yield* secureRandom.uuidV4();
-  const requestId = yield* Schema.decodeEffect(MaintenanceRequestId)(minted).pipe(Effect.orDie);
+  const requestId = yield* Function.pipe(minted, Schema.decodeEffect(MaintenanceRequestId), Effect.orDie);
 
   const request = MaintenanceRequestFile.make({
     version: 1,
@@ -469,10 +518,10 @@ const prepare = Effect.fn("ClientMaintenance.prepare")(function* (options: Prepa
     commandId: maintenanceCommandIdOf(requestId),
   });
 
-  const text = yield* Schema.encodeEffect(RequestFileJson)(request).pipe(Effect.orDie);
+  const text = yield* Function.pipe(request, Schema.encodeEffect(RequestFileJson), Effect.orDie);
 
   const refused = (reason: "exists" | "unwritable") => () =>
-    Effect.fail(LocalInputInvalid.make({ file: "request", path: options.requestFile, reason }));
+    LocalInputInvalid.make({ file: "request", path: options.requestFile, reason });
 
   yield* fs
     .writeFileString(options.requestFile, `${text}\n`, { flag: "wx", mode: 0o600 })
@@ -491,11 +540,9 @@ const Answer = Data.taggedEnum<Answer>();
 
 const refusalStatus = { MaintenanceUnauthorized: 401, MaintenanceDisabled: 403, MaintenanceUnavailable: 503 } as const;
 
-const decodeRefusal = Schema.decodeUnknownEffect(ClientMaintenanceRefusal);
-
 const answerOf = (response: HttpClientResponse.HttpClientResponse) =>
   response.json.pipe(
-    Effect.flatMap(decodeRefusal),
+    Effect.flatMap(Schema.decodeUnknownEffect(ClientMaintenanceRefusal)),
     Effect.map((refusal): Answer =>
       refusalStatus[refusal._tag] === response.status
         ? Answer.Refusal({ refusal })
@@ -523,59 +570,65 @@ const authorizedClient = Effect.fnUntraced(function* (credential: Redacted.Redac
 
 const unconfirmedSend = (answer: Answer): Effect.Effect<never, MaintenanceRefusedAtEntry | MaintenanceUnconfirmed> =>
   Answer.$match(answer, {
-    None: () => Effect.fail(MaintenanceUnconfirmed.make({ reason: "transport" })),
-    Status: ({ status }) =>
-      Effect.fail(MaintenanceUnconfirmed.make({ reason: status === 200 ? "undecodable" : "transport" })),
-    Refusal: ({ refusal }) => Effect.fail(MaintenanceRefusedAtEntry.make({ refusal: refusal._tag })),
+    None: () => MaintenanceUnconfirmed.make({ reason: "transport" }),
+    Status: (entry) => MaintenanceUnconfirmed.make({ reason: entry.status === 200 ? "undecodable" : "transport" }),
+    Refusal: (entry) => MaintenanceRefusedAtEntry.make({ refusal: entry.refusal._tag }),
   });
 
 const unansweredInspect = (answer: Answer): Effect.Effect<never, InspectRefused | InspectUnanswered> =>
   Answer.$match(answer, {
-    None: () => Effect.fail(InspectUnanswered.make({ reason: "transport" })),
-    Status: ({ status }) =>
-      Effect.fail(InspectUnanswered.make({ reason: status === 200 ? "undecodable" : "transport" })),
-    Refusal: ({ refusal }) => Effect.fail(InspectRefused.make({ refusal: refusal._tag })),
+    None: () => InspectUnanswered.make({ reason: "transport" }),
+    Status: (entry) => InspectUnanswered.make({ reason: entry.status === 200 ? "undecodable" : "transport" }),
+    Refusal: (entry) => InspectRefused.make({ refusal: entry.refusal._tag }),
   });
 
 const unansweredReapply = (answer: Answer): Effect.Effect<never, ReapplyRefused | ReapplyUnanswered> =>
   Answer.$match(answer, {
-    None: () => Effect.fail(ReapplyUnanswered.make({ reason: "transport" })),
-    Status: ({ status }) =>
-      Effect.fail(ReapplyUnanswered.make({ reason: status === 200 ? "undecodable" : "transport" })),
-    Refusal: ({ refusal }) => Effect.fail(ReapplyRefused.make({ refusal: refusal._tag })),
+    None: () => ReapplyUnanswered.make({ reason: "transport" }),
+    Status: (entry) => ReapplyUnanswered.make({ reason: entry.status === 200 ? "undecodable" : "transport" }),
+    Refusal: (entry) => ReapplyRefused.make({ refusal: entry.refusal._tag }),
   });
 
+/** Input file paths and optional deadline for {@link send}. */
 export type SendOptions = {
   readonly deploymentFile: string;
   readonly requestFile: string;
   readonly credentialFile: string;
   readonly receiptFile: string;
-  readonly deadline?: Duration.Duration;
+  readonly deadline?: Duration.Duration | undefined;
 };
 
-const isTargetStream = (target: UserId, stream: string, version: number) =>
-  stream === `ClientOnboarding/${target}` && Number.isInteger(version) && version >= 1;
+const isTargetStream = (input: { readonly target: UserId; readonly stream: string; readonly version: number }) =>
+  input.stream === `ClientOnboarding/${input.target}` && Number.isInteger(input.version) && input.version >= 1;
 
-const receiptOf = Effect.fnUntraced(function* (
-  request: MaintenanceRequestFile,
-  stream: string,
-  version: number,
-  decision: typeof MaintenanceDecision.Type,
-) {
-  if (!isTargetStream(request.target, stream, version) || decision.requestId !== request.requestId) {
+const receiptOf = Effect.fnUntraced(function* (input: {
+  readonly request: MaintenanceRequestFile;
+  readonly stream: string;
+  readonly version: number;
+  readonly decision: typeof MaintenanceDecision.Type;
+}) {
+  if (
+    !isTargetStream({ target: input.request.target, stream: input.stream, version: input.version }) ||
+    input.decision.requestId !== input.request.requestId
+  ) {
     return yield* MaintenanceUnconfirmed.make({ reason: "mismatched-receipt" });
   }
 
-  const sameDecision = MaintenanceDecision.match(decision, {
-    Retried: ({ nextAttempt }) => request.action === "retry" && nextAttempt === request.expectedAttempt + 1,
-    Abandoned: ({ attempt }) => request.action === "abandon" && attempt === request.expectedAttempt,
+  const sameDecision = MaintenanceDecision.match(input.decision, {
+    Retried: (retried) => input.request.action === "retry" && retried.nextAttempt === input.request.expectedAttempt + 1,
+    Abandoned: (abandoned) => input.request.action === "abandon" && abandoned.attempt === input.request.expectedAttempt,
   });
 
   if (!sameDecision) {
-    return yield* MaintenanceRequestConflict.make({ decision });
+    return yield* MaintenanceRequestConflict.make({ decision: input.decision });
   }
 
-  return MaintenanceReceipt.make({ ...request, stream, streamVersion: version, decision });
+  return MaintenanceReceipt.make({
+    ...input.request,
+    stream: input.stream,
+    streamVersion: input.version,
+    decision: input.decision,
+  });
 });
 
 type CliServices = FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom | HttpClient.HttpClient;
@@ -596,7 +649,13 @@ const connect = Effect.fnUntraced(function* (options: SendOptions) {
   }
 
   const deployment = yield* readDeployment(options.deploymentFile);
-  const request = yield* readRequest(options.requestFile, deployment, decodeRequestFile);
+
+  const request = yield* readRequest({
+    path: options.requestFile,
+    deployment,
+    decode: Schema.decodeUnknownEffect(RequestFileJson),
+  });
+
   const credential = yield* readCredential(options.credentialFile);
   const { client, answered } = yield* authorizedClient(credential);
 
@@ -611,15 +670,13 @@ const connect = Effect.fnUntraced(function* (options: SendOptions) {
   return { request, maintenance, answered };
 });
 
-const unconfirmed = (reason: MaintenanceUnconfirmed["reason"]) => Effect.fail(MaintenanceUnconfirmed.make({ reason }));
+const unconfirmed = (reason: UnconfirmedReason) => MaintenanceUnconfirmed.make({ reason });
 
-const notApplied = (rejection: MaintenanceNotApplied["rejection"]) =>
-  Effect.fail(MaintenanceNotApplied.make({ rejection }));
+const notApplied = (rejection: NotAppliedRejection) => MaintenanceNotApplied.make({ rejection });
 
-const refusedCommandId = () => Effect.fail(MaintenanceRefusedAtEntry.make({ refusal: "MaintenanceCommandIdRefused" }));
+const refusedCommandId = () => MaintenanceRefusedAtEntry.make({ refusal: "MaintenanceCommandIdRefused" });
 
-const reusedRequest = ({ commandId }: Domain.CommandIdReused) =>
-  Effect.fail(MaintenanceRequestReused.make({ commandId }));
+const reusedRequest = (error: Domain.CommandIdReused) => MaintenanceRequestReused.make({ commandId: error.commandId });
 
 // Only a command sent with consistency "strong" waits for its views; the CLI sends every command eventual.
 const unexpectedTimeout = (timeout: Domain.ConsistencyTimeout) => Effect.die(timeout);
@@ -634,6 +691,7 @@ const answeredWithin =
       Effect.catchDefect((defect) => unconfirmed(Schema.isSchemaError(defect) ? "undecodable" : "defect")),
     );
 
+/** Sends a prepared maintenance request unchanged to the stage and writes its mode-0600 receipt. */
 export const send = Effect.fn("ClientMaintenance.send")(function* (
   options: SendOptions,
 ): Effect.fn.Return<MaintenanceReceipt, SendError, CliServices | Scope.Scope> {
@@ -662,8 +720,14 @@ export const send = Effect.fn("ClientMaintenance.send")(function* (
       answeredWithin(options.deadline),
     );
 
-  const receipt = yield* receiptOf(request, answer.stream, answer.version, answer.reply.decision);
-  const text = yield* Schema.encodeEffect(ReceiptJson)(receipt).pipe(Effect.orDie);
+  const receipt = yield* receiptOf({
+    request,
+    stream: answer.stream,
+    version: answer.version,
+    decision: answer.reply.decision,
+  });
+
+  const text = yield* Function.pipe(receipt, Schema.encodeEffect(ReceiptJson), Effect.orDie);
 
   yield* writeProtected(options.receiptFile, `${text}\n`).pipe(
     Effect.mapError(() => MaintenanceUnconfirmed.make({ reason: "receipt-not-saved" })),
@@ -686,115 +750,126 @@ type DeleteOptions = {
   readonly receiptFile: string;
   readonly confirm: Option.Option<string>;
   readonly stage: Option.Option<string>;
-  readonly deadline?: Duration.Duration;
+  readonly deadline?: Duration.Duration | undefined;
 };
 
-const decodeDeletionRequest = Schema.decodeUnknownEffect(DeletionRequestJson);
-
-/** Better Auth's default ids are `[a-zA-Z0-9]` only (@better-auth/core dist/utils/id.mjs:3-5), so an `@` names an address. */
-const deletionTargetOf = (target: string) => {
-  if (!String.includes("@")(target)) {
-    return Effect.succeed(DeletionTarget.cases.UserId.make({ userId: UserId.make(target) }));
-  }
-
-  return Schema.is(EmailAddress)(target)
-    ? Effect.succeed(DeletionTarget.cases.Email.make({ email: target }))
-    : Effect.fail(DeletionNotSent.make({ reason: "not-an-address" }));
-};
+/**
+ * Classifies a target string as a user id or an email address.
+ *
+ * Better Auth's default ids are `[a-zA-Z0-9]` only (@better-auth/core dist/utils/id.mjs:3-5), so an `@` names an
+ * address.
+ */
+const deletionTargetOf = (target: string) =>
+  !String.includes(target, "@")
+    ? Effect.succeed(DeletionTarget.cases.UserId.make({ userId: UserId.make(target) }))
+    : Effect.filterOrFail(Effect.succeed(target), Schema.is(EmailAddress), () =>
+        DeletionNotSent.make({ reason: "not-an-address" }),
+      ).pipe(Effect.map((email) => DeletionTarget.cases.Email.make({ email })));
 
 const unansweredPreview = (answer: Answer): Effect.Effect<never, PreviewRefused | PreviewUnanswered> =>
   Answer.$match(answer, {
-    None: () => Effect.fail(PreviewUnanswered.make({ reason: "transport" })),
-    Status: ({ status }) =>
-      Effect.fail(PreviewUnanswered.make({ reason: status === 200 ? "undecodable" : "transport" })),
-    Refusal: ({ refusal }) => Effect.fail(PreviewRefused.make({ refusal: refusal._tag })),
+    None: () => PreviewUnanswered.make({ reason: "transport" }),
+    Status: (entry) => PreviewUnanswered.make({ reason: entry.status === 200 ? "undecodable" : "transport" }),
+    Refusal: (entry) => PreviewRefused.make({ refusal: entry.refusal._tag }),
   });
-
-const encodePreviewRequest = Schema.encodeEffect(Schema.fromJsonString(DeletionPreviewRequest));
 
 const previewLines = (deployment: Deployment, preview: DeletionPreview) => [
   `stage: ${deployment.stage}`,
   `ingress: ${deployment.url.host}`,
   ...DeletionPreview.match(preview, {
-    Resolved: ({ userId, account, state }) => [`target: ${userId}`, `account: ${account}`, `state: ${state._tag}`],
+    Resolved: (resolved) => [
+      `target: ${resolved.userId}`,
+      `account: ${resolved.account}`,
+      `state: ${resolved.state._tag}`,
+    ],
     NoUser: () => ["target: none", "account: missing", "state: none"],
   }),
 ];
 
 const deletableTarget = (preview: DeletionPreview) =>
   DeletionPreview.match(preview, {
-    NoUser: () => Effect.fail(DeletionNotSent.make({ reason: "nothing-to-delete" })),
-    Resolved: ({ userId, account, state }) => {
-      if (account === "not-client") {
-        return Effect.fail(DeletionNotSent.make({ reason: "not-client" }));
+    NoUser: () => DeletionNotSent.make({ reason: "nothing-to-delete" }),
+    Resolved: (resolved) => {
+      if (resolved.account === "not-client") {
+        return DeletionNotSent.make({ reason: "not-client" });
       }
 
-      const workflowLeft = !Predicate.isTagged(state, "NotStarted") && !Predicate.isTagged(state, "Deleted");
+      const workflowLeft =
+        !Predicate.isTagged(resolved.state, "NotStarted") && !Predicate.isTagged(resolved.state, "Deleted");
 
-      return account === "missing" && !workflowLeft
-        ? Effect.fail(DeletionNotSent.make({ reason: "nothing-to-delete" }))
-        : Effect.succeed(userId);
+      return resolved.account === "missing" && !workflowLeft
+        ? DeletionNotSent.make({ reason: "nothing-to-delete" })
+        : Effect.succeed(resolved.userId);
     },
   });
 
-const deletionRequest = Effect.fnUntraced(function* (options: DeleteOptions, deployment: Deployment, target: UserId) {
+type DeletionTargetInput = {
+  readonly options: DeleteOptions;
+  readonly deployment: Deployment;
+  readonly target: UserId;
+};
+
+const deletionRequest = Effect.fnUntraced(function* (input: DeletionTargetInput) {
   const fs = yield* FileSystem.FileSystem;
   const secureRandom = yield* SecureRandom.SecureRandom;
 
   const saved = yield* fs
-    .exists(options.requestFile)
+    .exists(input.options.requestFile)
     .pipe(
       Effect.mapError(() =>
-        LocalInputInvalid.make({ file: "request", path: options.requestFile, reason: "unreadable" }),
+        LocalInputInvalid.make({ file: "request", path: input.options.requestFile, reason: "unreadable" }),
       ),
     );
 
   if (saved) {
-    const request = yield* readRequest(options.requestFile, deployment, decodeDeletionRequest);
-
-    if (request.target !== target) {
-      return yield* LocalInputInvalid.make({ file: "request", path: options.requestFile, reason: "target-mismatch" });
-    }
-
-    return request;
+    return yield* readRequest({
+      path: input.options.requestFile,
+      deployment: input.deployment,
+      decode: Schema.decodeUnknownEffect(DeletionRequestJson),
+    }).pipe(
+      Effect.filterOrFail(
+        (request) => request.target === input.target,
+        () => LocalInputInvalid.make({ file: "request", path: input.options.requestFile, reason: "target-mismatch" }),
+      ),
+    );
   }
 
   const minted = yield* secureRandom.uuidV4();
-  const requestId = yield* Schema.decodeEffect(MaintenanceRequestId)(minted).pipe(Effect.orDie);
+  const requestId = yield* Function.pipe(minted, Schema.decodeEffect(MaintenanceRequestId), Effect.orDie);
 
   const request = DeletionRequestFile.make({
     version: 1,
-    stage: deployment.stage,
-    target,
+    stage: input.deployment.stage,
+    target: input.target,
     operation: "delete",
     requestId,
     commandId: maintenanceCommandIdOf(requestId),
   });
 
-  const text = yield* Schema.encodeEffect(DeletionRequestJson)(request).pipe(Effect.orDie);
+  const text = yield* Function.pipe(request, Schema.encodeEffect(DeletionRequestJson), Effect.orDie);
 
   const refused = (reason: "exists" | "unwritable") => () =>
-    Effect.fail(LocalInputInvalid.make({ file: "request", path: options.requestFile, reason }));
+    LocalInputInvalid.make({ file: "request", path: input.options.requestFile, reason });
 
   yield* fs
-    .writeFileString(options.requestFile, `${text}\n`, { flag: "wx", mode: 0o600 })
+    .writeFileString(input.options.requestFile, `${text}\n`, { flag: "wx", mode: 0o600 })
     .pipe(Effect.catchReason("PlatformError", "AlreadyExists", refused("exists"), refused("unwritable")));
 
   return request;
 });
 
-const confirmation = (options: DeleteOptions, deployment: Deployment, target: UserId) => {
-  if (Option.isNone(options.confirm) || Option.isNone(options.stage)) {
-    return Effect.fail(DeletionNotSent.make({ reason: "unconfirmed" }));
+const confirmation = (input: DeletionTargetInput) => {
+  if (Option.isNone(input.options.confirm) || Option.isNone(input.options.stage)) {
+    return DeletionNotSent.make({ reason: "unconfirmed" });
   }
 
-  if (options.confirm.value !== target) {
-    return Effect.fail(DeletionNotSent.make({ reason: "confirm-mismatch" }));
+  if (input.options.confirm.value !== input.target) {
+    return DeletionNotSent.make({ reason: "confirm-mismatch" });
   }
 
-  return options.stage.value === deployment.stage
+  return input.options.stage.value === input.deployment.stage
     ? Effect.void
-    : Effect.fail(DeletionNotSent.make({ reason: "stage-mismatch" }));
+    : DeletionNotSent.make({ reason: "stage-mismatch" });
 };
 
 type DeleteError =
@@ -821,7 +896,12 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
   const credential = yield* readCredential(options.credentialFile);
   const target = yield* deletionTargetOf(options.target);
   const { client, answered } = yield* authorizedClient(credential);
-  const body = yield* encodePreviewRequest({ target }).pipe(Effect.orDie);
+
+  const body = yield* Function.pipe(
+    { target },
+    Schema.encodeEffect(Schema.fromJsonString(DeletionPreviewRequest)),
+    Effect.orDie,
+  );
 
   const preview = yield* client
     .execute(
@@ -833,11 +913,11 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
       Effect.flatMap(HttpClientResponse.schemaBodyJson(DeletionPreview)),
       Effect.timeoutOrElse({
         duration: options.deadline ?? DEFAULT_DEADLINE,
-        orElse: () => Effect.fail(PreviewUnanswered.make({ reason: "deadline" })),
+        orElse: () => PreviewUnanswered.make({ reason: "deadline" }),
       }),
       Effect.catchTags({
         HttpClientError: () => Effect.flatMap(answered, unansweredPreview),
-        SchemaError: () => Effect.fail(PreviewUnanswered.make({ reason: "undecodable" })),
+        SchemaError: () => PreviewUnanswered.make({ reason: "undecodable" }),
       }),
       Effect.interruptible,
     );
@@ -845,9 +925,9 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
   yield* printed(previewLines(deployment, preview));
 
   const userId = yield* deletableTarget(preview);
-  const request = yield* deletionRequest(options, deployment, userId);
+  const request = yield* deletionRequest({ options, deployment, target: userId });
 
-  yield* confirmation(options, deployment, userId);
+  yield* confirmation({ options, deployment, target: userId });
 
   const sender = yield* authorizedClient(credential);
 
@@ -870,11 +950,11 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
         MaintenanceDeletionRefused: () => notApplied("MaintenanceDeletionRefused"),
       }),
       answeredWithin(options.deadline),
+      Effect.filterOrFail(
+        (received) => isTargetStream({ target: request.target, stream: received.stream, version: received.version }),
+        () => MaintenanceUnconfirmed.make({ reason: "mismatched-receipt" }),
+      ),
     );
-
-  if (!isTargetStream(request.target, answer.stream, answer.version)) {
-    return yield* MaintenanceUnconfirmed.make({ reason: "mismatched-receipt" });
-  }
 
   const receipt = DeletionReceipt.make({
     ...request,
@@ -884,7 +964,7 @@ const deleteAccount = Effect.fn("ClientMaintenance.delete")(function* (
     requestedAt: answer.reply.requestedAt,
   });
 
-  const text = yield* Schema.encodeEffect(DeletionReceiptJson)(receipt).pipe(Effect.orDie);
+  const text = yield* Function.pipe(receipt, Schema.encodeEffect(DeletionReceiptJson), Effect.orDie);
 
   yield* writeProtected(options.receiptFile, `${text}\n`).pipe(
     Effect.mapError(() => MaintenanceUnconfirmed.make({ reason: "receipt-not-saved" })),
@@ -897,7 +977,7 @@ type InspectOptions = {
   readonly deploymentFile: string;
   readonly targetFile: string;
   readonly credentialFile: string;
-  readonly deadline?: Duration.Duration;
+  readonly deadline?: Duration.Duration | undefined;
 };
 
 type Inspected = { readonly stage: string; readonly diagnostic: CaseDiagnostic };
@@ -906,11 +986,15 @@ const inspect = Effect.fn("ClientMaintenance.inspect")(function* (
   options: InspectOptions,
 ): Effect.fn.Return<Inspected, LocalInputInvalid | InspectRefused | InspectUnanswered, CliServices> {
   const deployment = yield* readDeployment(options.deploymentFile);
-  const { target } = yield* readJsonFile("target", options.targetFile, decodeTargetFile);
+  const { target } = yield* readJsonFile({ file: "target", path: options.targetFile, decode: decodeTargetFile });
   const credential = yield* readCredential(options.credentialFile);
   const { client, answered } = yield* authorizedClient(credential);
 
-  const body = yield* encodeInspectRequest({ target }).pipe(Effect.orDie);
+  const body = yield* Function.pipe(
+    { target },
+    Schema.encodeEffect(Schema.fromJsonString(InspectRequest)),
+    Effect.orDie,
+  );
 
   const response = yield* client
     .execute(
@@ -922,11 +1006,11 @@ const inspect = Effect.fn("ClientMaintenance.inspect")(function* (
       Effect.flatMap(HttpClientResponse.schemaBodyJson(CaseDiagnostic)),
       Effect.timeoutOrElse({
         duration: options.deadline ?? DEFAULT_DEADLINE,
-        orElse: () => Effect.fail(InspectUnanswered.make({ reason: "deadline" })),
+        orElse: () => InspectUnanswered.make({ reason: "deadline" }),
       }),
       Effect.catchTags({
         HttpClientError: () => Effect.flatMap(answered, unansweredInspect),
-        SchemaError: () => Effect.fail(InspectUnanswered.make({ reason: "undecodable" })),
+        SchemaError: () => InspectUnanswered.make({ reason: "undecodable" }),
       }),
     );
 
@@ -935,17 +1019,19 @@ const inspect = Effect.fn("ClientMaintenance.inspect")(function* (
 
 type Reapplied = { readonly stage: string } & ReapplyAnswer;
 
-const encodeReapplyRequest = Schema.encodeEffect(Schema.fromJsonString(ReapplyRequest));
-
 const reapply = Effect.fn("ClientMaintenance.reapply")(function* (
   options: InspectOptions,
 ): Effect.fn.Return<Reapplied, LocalInputInvalid | ReapplyRefused | ReapplyUnanswered, CliServices> {
   const deployment = yield* readDeployment(options.deploymentFile);
-  const { target } = yield* readJsonFile("target", options.targetFile, decodeTargetFile);
+  const { target } = yield* readJsonFile({ file: "target", path: options.targetFile, decode: decodeTargetFile });
   const credential = yield* readCredential(options.credentialFile);
   const { client, answered } = yield* authorizedClient(credential);
 
-  const body = yield* encodeReapplyRequest({ target }).pipe(Effect.orDie);
+  const body = yield* Function.pipe(
+    { target },
+    Schema.encodeEffect(Schema.fromJsonString(ReapplyRequest)),
+    Effect.orDie,
+  );
 
   const answer = yield* client
     .execute(
@@ -957,11 +1043,11 @@ const reapply = Effect.fn("ClientMaintenance.reapply")(function* (
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ReapplyAnswer)),
       Effect.timeoutOrElse({
         duration: options.deadline ?? DEFAULT_DEADLINE,
-        orElse: () => Effect.fail(ReapplyUnanswered.make({ reason: "deadline" })),
+        orElse: () => ReapplyUnanswered.make({ reason: "deadline" }),
       }),
       Effect.catchTags({
         HttpClientError: () => Effect.flatMap(answered, unansweredReapply),
-        SchemaError: () => Effect.fail(ReapplyUnanswered.make({ reason: "undecodable" })),
+        SchemaError: () => ReapplyUnanswered.make({ reason: "undecodable" }),
       }),
     );
 
@@ -971,38 +1057,40 @@ const reapply = Effect.fn("ClientMaintenance.reapply")(function* (
 const countsLine = (counts: ErasureCounts) =>
   `events ${counts.events}, receipts ${counts.receipts}, outbox ${counts.outbox}, scheduled ${counts.scheduled}, inbox ${counts.inbox}`;
 
-const versionLine = ({ before, after }: ReapplyAnswer["version"]) =>
-  before === after ? `version: ${after}, not advanced` : `version: advanced from ${before} to ${after}`;
+const versionLine = (version: { readonly before: number; readonly after: number }) =>
+  version.before === version.after
+    ? `version: ${version.after}, not advanced`
+    : `version: advanced from ${version.before} to ${version.after}`;
 
 const authUserLines: Record<AuthUserDeletion, string> = {
   deleted: "; auth user deleted again, or already gone",
   "not-deletable": "; the auth user is not a client's and was not deleted, so report this output",
 };
 
-const reappliedLines = ({ stage, version: workflow, reapplied, confirmed }: Reapplied) => {
+const reappliedLines = (reapplied: Reapplied) => {
   const confirmedLines =
-    confirmed === undefined
+    reapplied.confirmed === undefined
       ? []
-      : [`confirmed: already erased through ${confirmed} with no ledger entry; confirmed so the client can start over`];
+      : [
+          `confirmed: already erased through ${reapplied.confirmed} with no ledger entry; confirmed so the client can start over`,
+        ];
 
   return [
-    `stage: ${stage}`,
-    versionLine(workflow),
-    `entries: ${reapplied.length}`,
-    ...Array.map(reapplied, (reappliedEntry) => {
-      const { through, recordedAt, result } = reappliedEntry;
-
+    `stage: ${reapplied.stage}`,
+    versionLine(reapplied.version),
+    `entries: ${reapplied.reapplied.length}`,
+    ...Array.map(reapplied.reapplied, (reappliedEntry) => {
       const kind = ReappliedErasure.match(reappliedEntry, {
-        Case: ({ mode }) => mode,
+        Case: (caseEntry) => caseEntry.mode,
         Deletion: () => "deletion",
         Churn: () => "workflow expiry",
       });
 
-      const entry = `through ${through} (${kind}, recorded at ${DateTime.formatIso(recordedAt)})`;
+      const entry = `through ${reappliedEntry.through} (${kind}, recorded at ${DateTime.formatIso(reappliedEntry.recordedAt)})`;
 
       const authUser = ReappliedErasure.match(reappliedEntry, {
         Case: () => "",
-        Deletion: ({ authUser: deleted }) => (deleted === undefined ? "" : authUserLines[deleted]),
+        Deletion: (deletion) => (deletion.authUser === undefined ? "" : authUserLines[deletion.authUser]),
         Churn: () => "",
       });
 
@@ -1010,16 +1098,16 @@ const reappliedLines = ({ stage, version: workflow, reapplied, confirmed }: Reap
         ? "CaseErasure erases it"
         : "CaseErasure erases and confirms it";
 
-      const outcome = Match.valueTags(result, {
-        Erased: ({ counts }) => `${entry}: erased ${countsLine(counts)}`,
-        ReExpired: ({ through: expiredThrough }) =>
-          `${entry}: restored behind it or onto a different history, expired again through ${expiredThrough}; ${erasedBy}`,
-        ReDeleted: ({ through: deletedThrough }) =>
-          `${entry}: restored to before its deletion, deleted again through ${deletedThrough}; CaseErasure erases it and deletes the auth user`,
-        NothingToErase: ({ version }) =>
-          `${entry}: restored to before onboarding started, at version ${version}; nothing to erase`,
-        BehindUnhandled: ({ version, state }) =>
-          `${entry}: behind or on a different history, the workflow is ${state} at version ${version} and nothing was erased; reapply cannot settle this state, so report this output`,
+      const outcome = Match.valueTags(reappliedEntry.result, {
+        Erased: (erased) => `${entry}: erased ${countsLine(erased.counts)}`,
+        ReExpired: (reExpired) =>
+          `${entry}: restored behind it or onto a different history, expired again through ${reExpired.through}; ${erasedBy}`,
+        ReDeleted: (reDeleted) =>
+          `${entry}: restored to before its deletion, deleted again through ${reDeleted.through}; CaseErasure erases it and deletes the auth user`,
+        NothingToErase: (nothing) =>
+          `${entry}: restored to before onboarding started, at version ${nothing.version}; nothing to erase`,
+        BehindUnhandled: (behind) =>
+          `${entry}: behind or on a different history, the workflow is ${behind.state} at version ${behind.version} and nothing was erased; reapply cannot settle this state, so report this output`,
         NotReapplied: () =>
           `${entry}: left as recorded by an Onboarding Worker that reapplies only account case entries; a restore may have brought back what it erased, so deploy the current release and run reapply again`,
       });
@@ -1032,19 +1120,24 @@ const reappliedLines = ({ stage, version: workflow, reapplied, confirmed }: Reap
 
 type CaseClock = { readonly openedAt: DateTime.Utc; readonly reviewAt: DateTime.Utc; readonly expiresAt: DateTime.Utc };
 
-const clockLines = ({ clock }: { readonly clock?: CaseClock }) =>
-  clock === undefined
+const clockLines = (input: { readonly clock?: CaseClock | undefined }) =>
+  input.clock === undefined
     ? []
     : [
-        `opened at: ${DateTime.formatIso(clock.openedAt)}`,
-        `review at: ${DateTime.formatIso(clock.reviewAt)}`,
-        `expires at: ${DateTime.formatIso(clock.expiresAt)}`,
+        `opened at: ${DateTime.formatIso(input.clock.openedAt)}`,
+        `review at: ${DateTime.formatIso(input.clock.reviewAt)}`,
+        `expires at: ${DateTime.formatIso(input.clock.expiresAt)}`,
       ];
 
-const inspectLines = ({ stage, diagnostic }: Inspected) => {
-  const outcome = [`stage: ${stage}`, `outcome: ${diagnostic._tag}`];
+const inspectLines = (inspected: Inspected) => {
+  const outcome = [`stage: ${inspected.stage}`, `outcome: ${inspected.diagnostic._tag}`];
 
-  const resolution = (resolved: { attempt: number; reason: string; at: DateTime.Utc; clock?: CaseClock }) => [
+  const resolution = (resolved: {
+    readonly attempt: number;
+    readonly reason: string;
+    readonly at: DateTime.Utc;
+    readonly clock?: CaseClock | undefined;
+  }) => [
     ...outcome,
     `attempt: ${resolved.attempt}`,
     `reason: ${resolved.reason}`,
@@ -1052,27 +1145,27 @@ const inspectLines = ({ stage, diagnostic }: Inspected) => {
     ...clockLines(resolved),
   ];
 
-  return Match.valueTags(diagnostic, {
+  return Match.valueTags(inspected.diagnostic, {
     NotStarted: () => outcome,
     NotFinishing: () => outcome,
     Completed: (completed) => [...outcome, ...clockLines(completed)],
     Pending: (pending) => [...outcome, `attempt: ${pending.attempt}`, ...clockLines(pending)],
     ResolutionRequired: resolution,
     Abandoned: resolution,
-    Expired: ({ caseOpenedAt, expiredAt }) => [
+    Expired: (expired) => [
       ...outcome,
-      `case opened at: ${DateTime.formatIso(caseOpenedAt)}`,
-      `expired at: ${DateTime.formatIso(expiredAt)}`,
+      `case opened at: ${DateTime.formatIso(expired.caseOpenedAt)}`,
+      `expired at: ${DateTime.formatIso(expired.expiredAt)}`,
     ],
-    Deleted: ({ requestedAt }) => [...outcome, `deletion requested at: ${DateTime.formatIso(requestedAt)}`],
+    Deleted: (deleted) => [...outcome, `deletion requested at: ${DateTime.formatIso(deleted.requestedAt)}`],
   });
 };
 
 const receiptLines = (receipt: MaintenanceReceipt, receiptFile: string) => [
   `accepted: ${receipt.decision._tag}`,
   MaintenanceDecision.match(receipt.decision, {
-    Retried: ({ nextAttempt }) => `next attempt: ${nextAttempt}`,
-    Abandoned: ({ attempt }) => `abandoned attempt: ${attempt}`,
+    Retried: (retried) => `next attempt: ${retried.nextAttempt}`,
+    Abandoned: (abandoned) => `abandoned attempt: ${abandoned.attempt}`,
   }),
   `decided at: ${DateTime.formatIso(receipt.decision.decidedAt)}`,
   `receipt: ${receiptFile}`,
@@ -1212,6 +1305,7 @@ const deleteCommand = Command.make(
   ),
 );
 
+/** Root `client-maintenance` CLI command with `prepare`, `inspect`, `send`, `delete`, and `reapply` subcommands. */
 export const clientMaintenanceCommand = Command.make("client-maintenance").pipe(
   Command.withDescription(
     "Retry or abandon one client's stuck account write, delete a client's account, or erase a restored case again, through the stage's maintenance ingress.",
