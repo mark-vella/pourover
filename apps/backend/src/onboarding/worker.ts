@@ -28,12 +28,10 @@ import { OnboardingTelemetry } from "./OnboardingTelemetry.ts";
 import { ReminderMailLive } from "./ReminderMail.ts";
 import { withRequestBounds } from "./RequestBounds.ts";
 
-type ConfigLayer<A, R> = Layer.Layer<A, Config.ConfigError, R>;
-
 const onboardingLive = <RMailer, ROffsets, RTimings>(layers: {
-  readonly mailer: ConfigLayer<Mailer, RMailer>;
-  readonly offsets: ConfigLayer<ReminderOffsets, ROffsets>;
-  readonly timings: ConfigLayer<CaseTimings, RTimings>;
+  readonly mailer: Layer.Layer<Mailer, Config.ConfigError, RMailer>;
+  readonly offsets: Layer.Layer<ReminderOffsets, Config.ConfigError, ROffsets>;
+  readonly timings: Layer.Layer<CaseTimings, Config.ConfigError, RTimings>;
 }) =>
   Effect.gen(function* () {
     const accountResolution = yield* readAccountResolution;
@@ -64,9 +62,9 @@ const onboardingLive = <RMailer, ROffsets, RTimings>(layers: {
 /** Builds the Onboarding Worker from its entrypoint and configurable mailer, reminder-offset, and case-timing layers. */
 export const composeOnboardingWorker = <RMailer, ROffsets, RTimings>(
   main: string,
-  mailer: ConfigLayer<Mailer, RMailer>,
-  offsets: ConfigLayer<ReminderOffsets, ROffsets>,
-  timings: ConfigLayer<CaseTimings, RTimings>,
+  mailer: Layer.Layer<Mailer, Config.ConfigError, RMailer>,
+  offsets: Layer.Layer<ReminderOffsets, Config.ConfigError, ROffsets>,
+  timings: Layer.Layer<CaseTimings, Config.ConfigError, RTimings>,
 ) =>
   OnboardingWorker.make(
     {
