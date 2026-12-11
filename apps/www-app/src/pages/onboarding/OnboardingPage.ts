@@ -6,25 +6,19 @@ import * as Subscription from "effect/ui/Subscription";
 
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { ApplicationRoute, carriesStopReminders, signedInRoute } from "../../routes.ts";
-import { SendStep, StartOnboarding, StopReminders, startOnboarding } from "./command.ts";
+import * as Routes from "../../routes.ts";
+import * as OnboardingCommand from "./command.ts";
 import { OnboardingPageEvents, OnboardingPageMessage } from "./message.ts";
-import { OnboardingPageModel, Workflow, initModel } from "./model.ts";
+import * as Model from "./model.ts";
 import { requestStop, update } from "./update.ts";
 import { view } from "./view.ts";
 import { watchClientProgress } from "./watchClientProgress.ts";
 
-/**
- * The address the page is first placed at, as the Router holds it, and whose workflow it shows. Later addresses reach the
- * page through its own Router Subscription. The page holds each address as `signedInRoute` reads it.
- */
-const OnboardingPageProps = Schema.Struct({ initialRoute: ApplicationRoute, userId: UserId });
-
-/** `/onboarding`: the client's workflow as its `ClientProgress` View shows it, and the steps that move it. */
+/** Component that renders the onboarding workflow page without wired command layers, for tests. */
 export const OnboardingPageNoDeps = Html.component({
   name: "OnboardingPage",
-  props: OnboardingPageProps,
-  model: OnboardingPageModel,
+  props: Schema.Struct({ initialRoute: Routes.ApplicationRoute, userId: UserId }),
+  model: Model.OnboardingPageModel,
   message: OnboardingPageMessage,
   events: OnboardingPageEvents,
   restore: false,
@@ -32,28 +26,33 @@ export const OnboardingPageNoDeps = Html.component({
   // The first placement starts or resumes the workflow; a repeated start records nothing.
   init: ($) => {
     const { userId, initialRoute } = $.props;
-    const model = initModel(userId, signedInRoute(initialRoute));
+    const model = Model.initModel(userId, Routes.signedInRoute(initialRoute));
 
-    if (!carriesStopReminders(model.route)) {
-      return $.set(model).run(startOnboarding(userId));
+    if (!Routes.carriesStopReminders(model.route)) {
+      return $.set(model).run(OnboardingCommand.startOnboarding(userId));
     }
 
     const stop = requestStop(model);
 
-    return $.set(stop.model).run(startOnboarding(userId), ...stop.commands);
+    return $.set(stop.model).run(OnboardingCommand.startOnboarding(userId), ...stop.commands);
   },
   update,
   view,
-  subscriptions: ({ model, props }) => [
-    Router.subscription(ApplicationRoute, props.initialRoute, (route) =>
-      OnboardingPageMessage.ChangedRoute({ route: signedInRoute(route) }),
+  subscriptions: (ctx) => [
+    Router.subscription(Routes.ApplicationRoute, ctx.props.initialRoute, (route) =>
+      OnboardingPageMessage.ChangedRoute({ route: Routes.signedInRoute(route) }),
     ),
-    ApplicationRoute.guards.Onboarding(model.route) &&
-      !Workflow.guards.Failed(model.workflow) &&
-      Subscription.make("WatchClientProgress", model.userId, watchClientProgress),
+    Routes.ApplicationRoute.guards.Onboarding(ctx.model.route) &&
+      !Model.Workflow.guards.Failed(ctx.model.workflow) &&
+      Subscription.make("WatchClientProgress", ctx.model.userId, watchClientProgress),
   ],
 });
 
+/** Component that renders `/onboarding` with all onboarding command layers provided. */
 export const OnboardingPage = OnboardingPageNoDeps.pipe(
-  Component.provide([StartOnboarding.layer, SendStep.layer, StopReminders.layer]),
+  Component.provide([
+    OnboardingCommand.StartOnboarding.layer,
+    OnboardingCommand.SendStep.layer,
+    OnboardingCommand.StopReminders.layer,
+  ]),
 );

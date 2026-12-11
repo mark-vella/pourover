@@ -26,17 +26,10 @@ import { type Session, AuthenticationUnavailable as SessionUnavailable } from "@
 
 import { App, appProps } from "./App.ts";
 import { ApplicationRoute, readableHref } from "./routes.ts";
-import { AuthSession, type AuthSessionService, AuthenticationUnavailable } from "./service/AuthSession.ts";
-import { Onboarding, type OnboardingService, OnboardingUnavailable } from "./service/Onboarding.ts";
-import {
-  clientOnInMemory,
-  samActor,
-  signedInAsSam,
-  signedInAt,
-  signedOut as withoutSession,
-} from "./testing/hostedOnboarding.ts";
+import * as AuthSessionModule from "./service/AuthSession.ts";
+import * as OnboardingModule from "./service/Onboarding.ts";
+import * as HostedOnboarding from "./testing/hostedOnboarding.ts";
 
-/** Runs `effect` in what `layer` builds, for this test's scope. */
 const within =
   <ROut, E2, RIn>(layer: Layer.Layer<ROut, E2, RIn>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -44,42 +37,41 @@ const within =
 
 const { label, role } = HtmlLocator;
 
-/** What the app asked of its services, in order: `start`, `stop`, `signIn`, `signOut`, `email`, `reset <token>`. */
 class Calls extends Context.Service<Calls, Ref.Ref<ReadonlyArray<string>>>()("@pourover/www-app/App.play.test/Calls") {}
 
 const record = (calls: Ref.Ref<ReadonlyArray<string>>, call: string) => Ref.update(calls, Array.append(call));
 
 const callsOf = Effect.fnUntraced(function* (name: string) {
   const calls = yield* Calls;
-  const made = yield* Ref.get(calls);
 
-  return Array.filter(made, (call) => call === name);
+  return yield* Ref.get(calls).pipe(Effect.map(Array.filter((call) => call === name)));
 });
 
 const unused = Effect.die("not used by this test");
 
+type StartEffect = ReturnType<OnboardingModule.OnboardingService["start"]>;
+
 type Answers = Readonly<{
-  start: (start: ReturnType<OnboardingService["start"]>) => ReturnType<OnboardingService["start"]>;
-  current: AuthSessionService["current"];
-  signIn: AuthSessionService["signIn"];
-  signOut: AuthSessionService["signOut"];
-  signedInEmail: AuthSessionService["signedInEmail"];
+  start: (start: StartEffect) => StartEffect;
+  current: AuthSessionModule.AuthSessionService["current"];
+  signIn: AuthSessionModule.AuthSessionService["signIn"];
+  signOut: AuthSessionModule.AuthSessionService["signOut"];
+  signedInEmail: AuthSessionModule.AuthSessionService["signedInEmail"];
   stopReminders: (stop: Effect.Effect<void>) => Effect.Effect<void>;
 }>;
 
 const answers: Answers = {
   start: (start) => start,
   current: Effect.succeedNone,
-  signIn: () => Effect.succeed(samActor),
+  signIn: () => Effect.succeed(HostedOnboarding.samActor),
   signOut: Effect.void,
   signedInEmail: Effect.succeedSome("sam@example.com"),
   stopReminders: (stop) => stop,
 };
 
-/** Who is signed in and how each call answers, recording each call in `Calls`. */
 const authSession = (given: Answers) =>
   Layer.effect(
-    AuthSession,
+    AuthSessionModule.AuthSession,
     Effect.gen(function* () {
       const calls = yield* Calls;
 
@@ -91,13 +83,12 @@ const authSession = (given: Answers) =>
         signOut: Effect.andThen(record(calls, "signOut"), given.signOut),
         signedInEmail: Effect.andThen(record(calls, "email"), given.signedInEmail),
         requestPasswordReset: () => unused,
-        resetPassword: ({ token }) => record(calls, `reset ${Redacted.value(token)}`),
+        resetPassword: (input) => record(calls, `reset ${Redacted.value(input.token)}`),
         changePassword: () => unused,
       };
     }),
   );
 
-/** The real onboarding model's client, each start and end of a progress watch recorded as `watch` and `watch ended`. */
 const recordedClient = (session: Layer.Layer<Session>) =>
   Layer.effect(
     ClientOnboardingApi.Client,
@@ -119,17 +110,18 @@ const recordedClient = (session: Layer.Layer<Session>) =>
     }),
   ).pipe(
     Layer.provide(
-      Layer.unwrap(Effect.sync(() => clientOnInMemory(session, InMemory.make({ now: () => signedInAt + 60_000 })))),
+      Effect.sync(() =>
+        HostedOnboarding.clientOnInMemory(session, InMemory.make({ now: () => HostedOnboarding.signedInAt + 60_000 })),
+      ).pipe(Layer.unwrap),
     ),
   );
 
-/** The app's own onboarding service over the real onboarding model, each start and stop recorded. */
 const onboarding = (given: Answers, session: Layer.Layer<Session>) =>
   Layer.effect(
-    Onboarding,
+    OnboardingModule.Onboarding,
     Effect.gen(function* () {
       const calls = yield* Calls;
-      const real = yield* Onboarding.make;
+      const real = yield* OnboardingModule.Onboarding.make;
 
       return {
         ...real,
@@ -139,8 +131,11 @@ const onboarding = (given: Answers, session: Layer.Layer<Session>) =>
     }),
   ).pipe(Layer.provideMerge(recordedClient(session)));
 
-/** The whole app's world at `url`: the Router there, the services, and the test host beneath them. */
-const world = (url: string, given: Partial<Answers> = {}, session: Layer.Layer<Session> = signedInAsSam) => {
+const world = (
+  url: string,
+  given: Partial<Answers> = {},
+  session: Layer.Layer<Session> = HostedOnboarding.signedInAsSam,
+) => {
   const all = { ...answers, ...given };
 
   return Layer.mergeAll(
@@ -150,30 +145,27 @@ const world = (url: string, given: Partial<Answers> = {}, session: Layer.Layer<S
   ).pipe(Layer.provideMerge(recording), Layer.provideMerge(TestHost.layer()));
 };
 
-const signedIn = { current: Effect.succeedSome(samActor) };
+const signedIn = { current: Effect.succeedSome(HostedOnboarding.samActor) };
 
 const signedOut = { current: Effect.succeedNone };
 
 const recording = Layer.effect(Calls, Ref.make<ReadonlyArray<string>>([]));
 
-/** The answer a test holds back and gives when it chooses. */
-class Answered extends Context.Service<Answered, Deferred.Deferred<void, AuthenticationUnavailable>>()(
-  "@pourover/www-app/App.play.test/Answered",
-) {}
+class Answered extends Context.Service<
+  Answered,
+  Deferred.Deferred<void, AuthSessionModule.AuthenticationUnavailable>
+>()("@pourover/www-app/App.play.test/Answered") {}
 
-/** The world at `url`, with answers that wait for the test's `Answered`. */
 const worldAnswering = (
   url: string,
-  given: (answered: Deferred.Deferred<void, AuthenticationUnavailable>) => Partial<Answers>,
+  given: (answered: Deferred.Deferred<void, AuthSessionModule.AuthenticationUnavailable>) => Partial<Answers>,
 ) =>
-  Layer.unwrap(
-    Effect.map(Deferred.make<void, AuthenticationUnavailable>(), (answered) =>
-      world(url, given(answered)).pipe(Layer.provideMerge(Layer.succeed(Answered, answered))),
-    ),
+  Deferred.make<void, AuthSessionModule.AuthenticationUnavailable>().pipe(
+    Effect.map((answered) => world(url, given(answered)).pipe(Layer.provideMerge(Layer.succeed(Answered, answered)))),
+    Layer.unwrap,
   );
 
-/** Waits for the test's answer the first time, and answers at once after it. */
-const firstWaits = (answered: Deferred.Deferred<void, AuthenticationUnavailable>) =>
+const firstWaits = (answered: Deferred.Deferred<void, AuthSessionModule.AuthenticationUnavailable>) =>
   Effect.flatMap(Deferred.isDone(answered), (done) => (done ? Effect.void : Deferred.await(answered)));
 
 const currentUrl = Effect.map(Router.Router, (router) => router.location().url);
@@ -191,7 +183,6 @@ const onboardingHeading = role("heading", { name: "Tell us about you" });
 
 const signInHeading = role("heading", { name: "Sign In" });
 
-/** A start's reply, for a test that lets the start succeed while the session refuses everything else. */
 const startReply: Progress = { state: "not-started", next: ["profile"] };
 
 const remindersOff = "Reminder emails are off.";
@@ -294,15 +285,20 @@ describe("landing", () => {
   it.effect.each([
     { failure: OnboardingForbidden.make({}), logLevel: "Error" },
     { failure: SessionUnavailable.make({}), logLevel: "Warn" },
-    { failure: OnboardingUnavailable.make({}), logLevel: "Warn" },
+    { failure: OnboardingModule.OnboardingUnavailable.make({}), logLevel: "Warn" },
   ])("a signed-in visit to /account whose start fails with $failure._tag logs it and stays", (landing) =>
     Effect.gen(function* () {
       const logs: globalThis.Array<unknown> = [];
 
-      const logger = Logger.make(({ logLevel, message, fiber }) => {
-        const annotations = fiber.getRef(References.CurrentLogAnnotations);
+      const logger = Logger.make((entry) => {
+        const annotations = entry.fiber.getRef(References.CurrentLogAnnotations);
 
-        logs.push({ logLevel, message, userId: annotations["userId"], error: annotations["error"] });
+        logs.push({
+          logLevel: entry.logLevel,
+          message: entry.message,
+          userId: annotations["userId"],
+          error: annotations["error"],
+        });
       });
 
       const at = yield* Effect.gen(function* () {
@@ -325,7 +321,7 @@ describe("landing", () => {
           },
         ],
       });
-    }).pipe(within(world("/account", { ...signedIn, start: () => Effect.fail(landing.failure) }))),
+    }).pipe(within(world("/account", { ...signedIn, start: () => landing.failure }))),
   );
 
   it.effect("a signed-in visit to /account whose start finds the session lost lands on the login page", () =>
@@ -339,7 +335,7 @@ describe("landing", () => {
       const at = yield* currentUrl;
 
       expect({ url: at, starts: starts.length }).toStrictEqual({ url: "/login", starts: 1 });
-    }).pipe(within(world("/account", signedIn, withoutSession))),
+    }).pipe(within(world("/account", signedIn, HostedOnboarding.signedOut))),
   );
 
   it.effect("a signed-out visit to the stop link keeps the stop through the login page and the sign-in", () =>
@@ -458,18 +454,18 @@ describe("landing", () => {
 
   it.effect("appProps carries who the session check found, and none when signed out or when the check fails", () =>
     Effect.gen(function* () {
-      const found = (current: AuthSessionService["current"]) =>
+      const found = (current: AuthSessionModule.AuthSessionService["current"]) =>
         appProps.pipe(
-          Effect.map(({ maybeActor }) => maybeActor),
+          Effect.map((props) => props.maybeActor),
           within(authSession({ ...answers, current }).pipe(Layer.provide(recording))),
         );
 
-      const whenFound = yield* found(Effect.succeedSome(samActor));
+      const whenFound = yield* found(Effect.succeedSome(HostedOnboarding.samActor));
       const whenSignedOut = yield* found(Effect.succeedNone);
-      const whenFailed = yield* found(AuthenticationUnavailable.make({}).pipe(Effect.fail));
+      const whenFailed = yield* found(AuthSessionModule.AuthenticationUnavailable.make({}));
 
       expect([whenFound, whenSignedOut, whenFailed]).toStrictEqual([
-        Option.some(samActor),
+        Option.some(HostedOnboarding.samActor),
         Option.none(),
         Option.none(),
       ]);
@@ -496,14 +492,14 @@ describe("document title", () => {
       title: "Account | Pourover",
     },
     { url: "/missing", session: "signed in", shows: shown(notFound("/missing")), title: "NotFound | Pourover" },
-  ] as const)("$url, $session, is titled $title", ({ url, session, shows, title }) =>
+  ] as const)("$url, $session, is titled $title", (entry) =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, appProps);
 
-      yield* play.expect(shows).toExist();
+      yield* play.expect(entry.shows).toExist();
 
-      expect(play.root.head().title).toBe(title);
-    }).pipe(within(world(url, session === "signed in" ? signedIn : signedOut))),
+      expect(play.root.head().title).toBe(entry.title);
+    }).pipe(within(world(entry.url, entry.session === "signed in" ? signedIn : signedOut))),
   );
 });
 
@@ -626,7 +622,11 @@ describe("in the app", () => {
 
       expect({ signIns: signIns.length, stops: stops.length }).toStrictEqual({ signIns: 1, stops: 1 });
     }).pipe(
-      within(worldAnswering("/login", (answered) => ({ signIn: () => Effect.as(Deferred.await(answered), samActor) }))),
+      within(
+        worldAnswering("/login", (answered) => ({
+          signIn: () => Effect.as(Deferred.await(answered), HostedOnboarding.samActor),
+        })),
+      ),
     ),
   );
 
@@ -647,7 +647,11 @@ describe("in the app", () => {
 
       expect(at).toBe("/onboarding");
     }).pipe(
-      within(worldAnswering("/login", (answered) => ({ signIn: () => Effect.as(Deferred.await(answered), samActor) }))),
+      within(
+        worldAnswering("/login", (answered) => ({
+          signIn: () => Effect.as(Deferred.await(answered), HostedOnboarding.samActor),
+        })),
+      ),
     ),
   );
 
@@ -677,7 +681,7 @@ describe("in the app", () => {
       yield* play.click(role("button", { name: "Sign Out" }));
       yield* play.expect(role("button", { name: "Signing out..." })).toHaveAttribute("aria-disabled", "true");
       yield* play.expect(onboardingHeading).toExist();
-      yield* Deferred.fail(answered, AuthenticationUnavailable.make({}));
+      yield* Deferred.fail(answered, AuthSessionModule.AuthenticationUnavailable.make({}));
       yield* play.expect(shown("We could not confirm that you signed out. You may still be signed in.")).toExist();
       yield* play.expect(role("alert")).toHaveCount(1);
       yield* play.expect(role("heading", { name: "Welcome to Pourover" })).toBeAbsent();
@@ -754,12 +758,16 @@ describe("in the app", () => {
 
         const calls = yield* Calls;
         const made = yield* Ref.get(calls);
-        const watches = Array.filter(made, (call) => String.startsWith("watch")(call));
+        const watches = Array.filter(made, String.startsWith("watch"));
 
         const at = yield* currentUrl;
 
         expect({ url: at, watches }).toStrictEqual({ url: "/login", watches: ["watch", "watch ended"] });
-      }).pipe(within(world("/onboarding", { ...signedIn, start: () => Effect.succeed(startReply) }, withoutSession))),
+      }).pipe(
+        within(
+          world("/onboarding", { ...signedIn, start: () => Effect.succeed(startReply) }, HostedOnboarding.signedOut),
+        ),
+      ),
   );
 
   it.effect(
@@ -785,7 +793,7 @@ describe("in the app", () => {
                 done
                   ? started
                   : Deferred.succeed(answered, undefined).pipe(
-                      Effect.andThen(Effect.fail(OnboardingUnavailable.make({}))),
+                      Effect.andThen(OnboardingModule.OnboardingUnavailable.make({})),
                     ),
               ),
           })),
@@ -809,7 +817,7 @@ describe("in the app", () => {
         within(
           Layer.mergeAll(
             authSession(answers),
-            onboarding(answers, signedInAsSam),
+            onboarding(answers, HostedOnboarding.signedInAsSam),
             Router.memory({ routes: ApplicationRoute, history }),
           ).pipe(Layer.provideMerge(recording), Layer.provideMerge(TestHost.layer())),
         ),

@@ -5,20 +5,20 @@ import type * as Html from "effect/ui/html/Html";
 import type * as Renderer from "effect/ui/Renderer";
 
 import { Button } from "@pourover/ui-www/Button";
-import { type Field, isInvalid, match } from "@pourover/ui-www/Field";
+import * as FieldModule from "@pourover/ui-www/Field";
 import { Input } from "@pourover/ui-www/Input";
 
 import { MINIMUM_PASSWORD_LENGTH, redactPassword } from "../../domain/Password.ts";
 import { ApplicationRoute } from "../../routes.ts";
-import { EmailField, NameField, PasswordField } from "./command.ts";
+import * as LoginCommand from "./command.ts";
 import { isEmailValid, isFormValid } from "./form.ts";
 import { LoginPageMessage } from "./message.ts";
-import { AuthProblem, type LoginPageModel, Mode, Submission } from "./model.ts";
+import * as Model from "./model.ts";
 
 type H = Html.H<LoginPageMessage>;
 
-const fieldBorderClass = <A>(field: Field<A>) =>
-  match(field, {
+const fieldBorderClass = <A>(field: FieldModule.Field<A>) =>
+  FieldModule.match(field, {
     onNotValidated: () => "border-gray-300",
     onValidating: () => "border-blue-300",
     onValid: () => "border-green-500",
@@ -29,7 +29,7 @@ type FieldViewConfig<A> = Readonly<{
   id: string;
   ref: Renderer.Ref<HTMLInputElement>;
   labelText: string;
-  field: Field<A>;
+  field: FieldModule.Field<A>;
   value: string;
   onUpdate: (value: string) => LoginPageMessage;
   type: "text" | "email" | "password";
@@ -37,25 +37,22 @@ type FieldViewConfig<A> = Readonly<{
   isDisabled: boolean;
 }>;
 
-const FieldView = <A>(
-  h: H,
-  { id, ref, labelText, field, value, onUpdate, type, placeholder, isDisabled }: FieldViewConfig<A>,
-) => {
+const FieldView = <A>(h: H, config: FieldViewConfig<A>) => {
   const input = Input(h, {
-    id,
-    type,
-    value,
-    placeholder,
-    onInput: onUpdate,
-    isDisabled,
-    isInvalid: isInvalid(field),
-    hasDescription: isInvalid(field),
+    id: config.id,
+    type: config.type,
+    value: config.value,
+    placeholder: config.placeholder,
+    onInput: config.onUpdate,
+    isDisabled: config.isDisabled,
+    isInvalid: FieldModule.isInvalid(config.field),
+    hasDescription: FieldModule.isInvalid(config.field),
   });
 
   return h.div.children(
     h.div.class("flex items-center gap-2 mb-1").children(
-      input.label(h.label).class("block text-sm font-medium text-gray-700").children(labelText),
-      match(field, {
+      input.label(h.label).class("block text-sm font-medium text-gray-700").children(config.labelText),
+      FieldModule.match(config.field, {
         onNotValidated: () => null,
         onValidating: () => h.span.class("text-blue-600 text-sm").children("..."),
         onValid: () => h.span.class("text-green-600 text-sm").children("✓"),
@@ -63,25 +60,25 @@ const FieldView = <A>(
       }),
     ),
     input.input
-      .ref(ref)
+      .ref(config.ref)
       .class(
         clsx(
           "w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500",
-          fieldBorderClass(field),
+          fieldBorderClass(config.field),
         ),
       ),
-    match(field, {
+    FieldModule.match(config.field, {
       onNotValidated: () => null,
       onValidating: () => null,
       onValid: () => null,
-      onInvalid: ({ errors }) =>
-        input.description(h.div).class("text-red-600 text-sm mt-1").children(Array.headNonEmpty(errors)),
+      onInvalid: (invalid) =>
+        input.description(h.div).class("text-red-600 text-sm mt-1").children(Array.headNonEmpty(invalid.errors)),
     }),
   );
 };
 
-const problemText = (problem: AuthProblem): string =>
-  AuthProblem.match(problem, {
+const problemText = (problem: Model.AuthProblem): string =>
+  Model.AuthProblem.match(problem, {
     InvalidCredentials: () => "Invalid email or password",
     EmailNotVerified: () => "Verify your email first. We sent you a new link.",
     SignUpRejected: () => "Check your name, email and password",
@@ -91,38 +88,41 @@ const problemText = (problem: AuthProblem): string =>
     PasswordRejected: () => `Choose a password of ${MINIMUM_PASSWORD_LENGTH} to 128 characters`,
   });
 
-const Notice = (h: H, text: string, tone: "info" | "error") =>
+const Notice = (h: H, options: { readonly text: string; readonly tone: "info" | "error" }) =>
   h.div
-    .attr("role", tone === "error" ? "alert" : "status")
+    .attr("role", options.tone === "error" ? "alert" : "status")
     .class(
       clsx(
         "mb-6 p-3 border rounded-lg text-sm",
-        tone === "error" ? "bg-red-50 border-red-200 text-red-700" : "bg-blue-50 border-blue-200 text-blue-700",
+        options.tone === "error" ? "bg-red-50 border-red-200 text-red-700" : "bg-blue-50 border-blue-200 text-blue-700",
       ),
     )
-    .children(text);
+    .children(options.text);
 
-const SubmissionNotice = (h: H, model: LoginPageModel) =>
-  Submission.match(model.submission, {
+const SubmissionNotice = (h: H, model: Model.LoginPageModel) =>
+  Model.Submission.match(model.submission, {
     Idle: () => null,
     Submitting: () => null,
-    Failed: ({ problem }) => Notice(h, problemText(problem), "error"),
-    SentVerification: ({ email }) => Notice(h, `Check ${email} for a link to verify your account.`, "info"),
-    SentMagicLink: ({ email }) => Notice(h, `Check ${email} for a sign-in link.`, "info"),
-    SentPasswordReset: ({ email }) =>
-      Notice(
-        h,
-        `If ${email} has an account with a password, we sent it a link to choose a new one. The link works for 30 minutes.`,
-        "info",
-      ),
+    Failed: (failed) => Notice(h, { text: problemText(failed.problem), tone: "error" }),
+    SentVerification: (sent) =>
+      Notice(h, { text: `Check ${sent.email} for a link to verify your account.`, tone: "info" }),
+    SentMagicLink: (sent) => Notice(h, { text: `Check ${sent.email} for a sign-in link.`, tone: "info" }),
+    SentPasswordReset: (sent) =>
+      Notice(h, {
+        text: `If ${sent.email} has an account with a password, we sent it a link to choose a new one. The link works for 30 minutes.`,
+        tone: "info",
+      }),
     PasswordReset: () =>
-      Notice(h, "Your password is changed, and every device was signed out. Sign in with your new password.", "info"),
+      Notice(h, {
+        text: "Your password is changed, and every device was signed out. Sign in with your new password.",
+        tone: "info",
+      }),
   });
 
-const submitLabel = (model: LoginPageModel): string => {
-  const isSubmitting = Submission.guards.Submitting(model.submission);
+const submitLabel = (model: Model.LoginPageModel): string => {
+  const isSubmitting = Model.Submission.guards.Submitting(model.submission);
 
-  return Mode.match(model.mode, {
+  return Model.Mode.match(model.mode, {
     SignIn: () => (isSubmitting ? "Signing in..." : "Sign In"),
     SignUp: () => (isSubmitting ? "Creating account..." : "Create Account"),
     RequestReset: () => (isSubmitting ? "Sending..." : "Email me a reset link"),
@@ -138,21 +138,8 @@ const buttonClass = (isEnabled: boolean) =>
       : "bg-gray-300 text-gray-500 cursor-not-allowed",
   );
 
-const ModeSwitchButton = (h: H, onClick: LoginPageMessage, label: string, isDisabled: boolean) =>
-  h.button
-    .attr("type", "button")
-    .on("click", onClick)
-    .disabled(isDisabled)
-    .class(clsx("text-blue-700", isDisabled ? "opacity-50 cursor-not-allowed" : "hover:underline"))
-    .children(label);
-
-const BackToSignIn = (h: H, isSubmitting: boolean) =>
-  h.p
-    .class("mt-6 text-center text-gray-600")
-    .children("Remembered it? ", ModeSwitchButton(h, LoginPageMessage.ClickedSignInMode(), "Sign in", isSubmitting));
-
-const ModeIntro = (h: H, mode: Mode) =>
-  Mode.match(mode, {
+const ModeIntro = (h: H, mode: Model.Mode) =>
+  Model.Mode.match(mode, {
     SignIn: () => null,
     SignUp: () => null,
     RequestReset: () =>
@@ -165,18 +152,34 @@ const ModeIntro = (h: H, mode: Mode) =>
         .children("Choose a new password. Every device signed in to your account will be signed out."),
   });
 
-const ModeSwitch = (h: H, mode: Mode, isSubmitting: boolean) =>
-  Mode.match(mode, {
+const ModeSwitch = (h: H, state: { readonly mode: Model.Mode; readonly isSubmitting: boolean }) => {
+  const modeSwitchButton = (options: { readonly onClick: LoginPageMessage; readonly label: string }) =>
+    h.button
+      .attr("type", "button")
+      .on("click", options.onClick)
+      .disabled(state.isSubmitting)
+      .class(clsx("text-blue-700", state.isSubmitting ? "opacity-50 cursor-not-allowed" : "hover:underline"))
+      .children(options.label);
+
+  const backToSignIn = () =>
+    h.p
+      .class("mt-6 text-center text-gray-600")
+      .children(
+        "Remembered it? ",
+        modeSwitchButton({ onClick: LoginPageMessage.ClickedSignInMode(), label: "Sign in" }),
+      );
+
+  return Model.Mode.match(state.mode, {
     SignIn: () =>
       h.div
         .class("mt-6 space-y-3 text-center text-gray-600")
         .children(
           h.p.children(
-            ModeSwitchButton(h, LoginPageMessage.ClickedForgotPassword(), "Forgot your password?", isSubmitting),
+            modeSwitchButton({ onClick: LoginPageMessage.ClickedForgotPassword(), label: "Forgot your password?" }),
           ),
           h.p.children(
             "New here? ",
-            ModeSwitchButton(h, LoginPageMessage.ClickedSignUpMode(), "Create an account", isSubmitting),
+            modeSwitchButton({ onClick: LoginPageMessage.ClickedSignUpMode(), label: "Create an account" }),
           ),
         ),
     SignUp: () =>
@@ -184,29 +187,31 @@ const ModeSwitch = (h: H, mode: Mode, isSubmitting: boolean) =>
         .class("mt-6 text-center text-gray-600")
         .children(
           "Already have an account? ",
-          ModeSwitchButton(h, LoginPageMessage.ClickedSignInMode(), "Sign in", isSubmitting),
+          modeSwitchButton({ onClick: LoginPageMessage.ClickedSignInMode(), label: "Sign in" }),
         ),
-    RequestReset: () => BackToSignIn(h, isSubmitting),
-    ChooseNewPassword: () => BackToSignIn(h, isSubmitting),
+    RequestReset: backToSignIn,
+    ChooseNewPassword: backToSignIn,
   });
+};
 
-export const view = (h: H, model: LoginPageModel) => {
-  const isSubmitting = Submission.guards.Submitting(model.submission);
+/** Renders the login, sign-up, and password-reset forms for the active mode. */
+export const view = (h: H, model: Model.LoginPageModel) => {
+  const isSubmitting = Model.Submission.guards.Submitting(model.submission);
   const canSubmit = isFormValid(model) && !isSubmitting;
   const canSendMagicLink = isEmailValid(model) && !isSubmitting;
 
-  const heading = Mode.match(model.mode, {
+  const heading = Model.Mode.match(model.mode, {
     SignIn: () => "Sign In",
     SignUp: () => "Create Account",
     RequestReset: () => "Reset your password",
     ChooseNewPassword: () => "Choose a new password",
   });
 
-  const emailField = Mode.guards.ChooseNewPassword(model.mode)
+  const emailField = Model.Mode.guards.ChooseNewPassword(model.mode)
     ? null
     : FieldView(h, {
         id: "email",
-        ref: EmailField,
+        ref: LoginCommand.EmailField,
         labelText: "Email",
         field: model.email,
         value: model.email.value,
@@ -216,26 +221,26 @@ export const view = (h: H, model: LoginPageModel) => {
         isDisabled: isSubmitting,
       });
 
-  const passwordField = Mode.guards.RequestReset(model.mode)
+  const passwordField = Model.Mode.guards.RequestReset(model.mode)
     ? null
     : FieldView(h, {
         id: "password",
-        ref: PasswordField,
-        labelText: Mode.guards.ChooseNewPassword(model.mode) ? "New password" : "Password",
+        ref: LoginCommand.PasswordField,
+        labelText: Model.Mode.guards.ChooseNewPassword(model.mode) ? "New password" : "Password",
         field: model.password,
         value: Redacted.value(model.password.value),
         onUpdate: (value) => LoginPageMessage.ChangedPassword({ value: redactPassword(value) }),
         type: "password",
-        placeholder: Mode.guards.SignIn(model.mode)
+        placeholder: Model.Mode.guards.SignIn(model.mode)
           ? "Enter your password"
           : `At least ${MINIMUM_PASSWORD_LENGTH} characters`,
         isDisabled: isSubmitting,
       });
 
-  const nameField = Mode.guards.SignUp(model.mode)
+  const nameField = Model.Mode.guards.SignUp(model.mode)
     ? FieldView(h, {
         id: "name",
-        ref: NameField,
+        ref: LoginCommand.NameField,
         labelText: "Name",
         field: model.name,
         value: model.name.value,
@@ -246,7 +251,7 @@ export const view = (h: H, model: LoginPageModel) => {
       })
     : null;
 
-  const magicLink = Mode.guards.SignIn(model.mode)
+  const magicLink = Model.Mode.guards.SignIn(model.mode)
     ? Button(h, { isDisabled: !canSendMagicLink, onClick: LoginPageMessage.ClickedSendMagicLink() })
         .class(
           clsx(
@@ -276,7 +281,7 @@ export const view = (h: H, model: LoginPageModel) => {
             .children(submitLabel(model)),
           magicLink,
         ),
-      ModeSwitch(h, model.mode, isSubmitting),
+      ModeSwitch(h, { mode: model.mode, isSubmitting }),
       h.div
         .class("mt-6 text-center")
         .children(

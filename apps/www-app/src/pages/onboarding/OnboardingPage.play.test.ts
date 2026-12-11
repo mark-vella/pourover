@@ -1,7 +1,9 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
@@ -19,81 +21,88 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import { expect, it } from "@effect/vitest";
 
-import { ApplicationRoute, LoggedInRoute, stopRemindersSearch } from "../../routes.ts";
+import * as Routes from "../../routes.ts";
 import { Onboarding } from "../../service/Onboarding.ts";
-import { clientOnInMemory, sam, signedInAsSam, signedInAt } from "../../testing/hostedOnboarding.ts";
+import * as HostedOnboarding from "../../testing/hostedOnboarding.ts";
 import { OnboardingPageModel, Workflow } from "./model.ts";
 import { OnboardingPage } from "./OnboardingPage.ts";
 
 const { label, role } = HtmlLocator;
 
-const atOnboarding = LoggedInRoute.Onboarding();
+const atOnboarding = Routes.LoggedInRoute.Onboarding();
 
-const atAccount = LoggedInRoute.Account();
+const atAccount = Routes.LoggedInRoute.Account();
 
-/** The real onboarding model on a platform of its own, built for each test. */
-const hosted = Layer.unwrap(
-  Effect.sync(() =>
-    Layer.effect(Onboarding, Onboarding.make).pipe(
-      Layer.provideMerge(clientOnInMemory(signedInAsSam, InMemory.make({ now: () => signedInAt + 60_000 }))),
+const hosted = Effect.sync(() =>
+  Layer.effect(Onboarding, Onboarding.make).pipe(
+    Layer.provideMerge(
+      HostedOnboarding.clientOnInMemory(
+        HostedOnboarding.signedInAsSam,
+        InMemory.make({ now: () => HostedOnboarding.signedInAt + 60_000 }),
+      ),
     ),
   ),
-);
+).pipe(Layer.unwrap);
 
-const atOnboardingRouter = Router.memory({ routes: ApplicationRoute, url: ApplicationRoute.print(atOnboarding) });
-
-const ShellMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: LoggedInRoute }, LeftOnboarding: {} });
+const atOnboardingRouter = Router.memory({
+  routes: Routes.ApplicationRoute,
+  url: Routes.ApplicationRoute.print(atOnboarding),
+});
 
 type ShellMessage = typeof ShellMessage.Type;
 
-const ShellModel = Schema.Struct({ route: LoggedInRoute, onboardingAt: Schema.NullOr(LoggedInRoute) });
+const ShellMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: Routes.LoggedInRoute }, LeftOnboarding: {} });
 
 type ShellModel = typeof ShellModel.Type;
 
-const opened = (route: LoggedInRoute, onboardingAt: LoggedInRoute | null): ShellModel => ({
-  route,
-  onboardingAt: onboardingAt ?? (ApplicationRoute.guards.Onboarding(route) ? route : null),
+const ShellModel = Schema.Struct({
+  route: Routes.LoggedInRoute,
+  maybeOnboardingAt: Schema.Option(Routes.LoggedInRoute),
 });
 
-/** The logged-in shell's part this test needs: the page bound when onboarding first opens, and placed only there. */
+const opened = (route: Routes.LoggedInRoute, maybeOnboardingAt: Option.Option<Routes.LoggedInRoute>): ShellModel => ({
+  route,
+  maybeOnboardingAt: Option.orElse(maybeOnboardingAt, () =>
+    Routes.ApplicationRoute.guards.Onboarding(route) ? Option.some(route) : Option.none(),
+  ),
+});
+
 const Shell = Html.component({
   name: "Shell",
-  props: Schema.Struct({ route: LoggedInRoute }),
+  props: Schema.Struct({ route: Routes.LoggedInRoute }),
   model: ShellModel,
   message: ShellMessage,
   restore: false,
   children: ($) => ({
     onboarding:
-      $.model.onboardingAt !== null &&
+      Option.isSome($.model.maybeOnboardingAt) &&
       Component.child(OnboardingPage, {
-        props: { initialRoute: $.model.onboardingAt, userId: sam },
+        props: { initialRoute: $.model.maybeOnboardingAt.value, userId: HostedOnboarding.sam },
         onEmit: {
-          LostSession: (): ShellMessage => ShellMessage.LeftOnboarding(),
-          DeletedAccount: (): ShellMessage => ShellMessage.LeftOnboarding(),
+          LostSession: () => ShellMessage.LeftOnboarding(),
+          DeletedAccount: () => ShellMessage.LeftOnboarding(),
         },
       }),
   }),
 }).make({
-  init: ($) => opened($.props.route, null),
+  init: ($) => opened($.props.route, Option.none()),
   update: ($, message) =>
     ShellMessage.match(message, {
-      ChangedRoute: ({ route }) => opened(route, $.model.onboardingAt),
+      ChangedRoute: (changed) => opened(changed.route, $.model.maybeOnboardingAt),
       LeftOnboarding: () => $.model,
     }),
-  view: (h, { route }) =>
-    h.div.children(ApplicationRoute.guards.Onboarding(route) ? h.children.onboarding() : h.p.children("Account page")),
-  subscriptions: ({ model }) => [
-    Router.subscription(LoggedInRoute, model.route, (route) => ShellMessage.ChangedRoute({ route })),
+  view: (h, model) =>
+    h.div.children(
+      Routes.ApplicationRoute.guards.Onboarding(model.route) ? h.children.onboarding() : h.p.children("Account page"),
+    ),
+  subscriptions: (ctx) => [
+    Router.subscription(Routes.LoggedInRoute, ctx.model.route, (route) => ShellMessage.ChangedRoute({ route })),
   ],
 });
 
-/**
- * Completes once the container shows `text`. From the start, every change the observer delivers records what the
- * container shows into `seen`, and the change that shows `text` is recorded before the wait completes.
- */
 const shows = (container: Element, text: string, seen: globalThis.Array<string> = []) =>
   Effect.callback<void>((resume) => {
-    const isShown = () => String.includes(text)(container.textContent);
+    const isShown = () => Function.pipe(container.textContent, String.includes(text));
 
     const observer = new MutationObserver(() => {
       seen.push(container.textContent);
@@ -114,18 +123,22 @@ const shows = (container: Element, text: string, seen: globalThis.Array<string> 
     return Effect.sync(() => observer.disconnect());
   });
 
-/** What the page showed after each of its updates: its screens, each run of one screen once. */
-const pageScreens = (entries: ReadonlyArray<MessageLog.Entry>) =>
+type LogEntries = ReadonlyArray<MessageLog.Entry>;
+
+const isOnboardingPageModel = Schema.is(OnboardingPageModel);
+
+const pageScreens = (entries: LogEntries) =>
   Array.dedupeAdjacent(
-    Array.flatMap(entries, (entry) =>
-      Predicate.isTagged(entry, "Update") && Schema.is(OnboardingPageModel)(entry.model)
-        ? [Workflow.guards.Loaded(entry.model.workflow) ? "loaded" : "loading"]
-        : [],
-    ),
+    Array.flatMap(entries, (entry) => {
+      if (Predicate.isTagged(entry, "Update") && isOnboardingPageModel(entry.model)) {
+        return [Workflow.guards.Loaded(entry.model.workflow) ? "loaded" : "loading"];
+      }
+
+      return [];
+    }),
   );
 
-/** Each start and stop of the page's watch, in order. */
-const watchRuns = (entries: ReadonlyArray<MessageLog.Entry>) =>
+const watchRuns = (entries: LogEntries) =>
   Array.flatMap(entries, (entry) =>
     (Predicate.isTagged(entry, "SubscriptionStarted") || Predicate.isTagged(entry, "SubscriptionStopped")) &&
     entry.name === "WatchClientProgress"
@@ -133,11 +146,11 @@ const watchRuns = (entries: ReadonlyArray<MessageLog.Entry>) =>
       : [],
   );
 
-/** How many times the page asked to stop reminder emails. */
-const stopsSent = (entries: ReadonlyArray<MessageLog.Entry>) =>
+const stopsSent = (entries: LogEntries) =>
   Array.filter(
     entries,
-    (entry) => Predicate.isTagged(entry, "CommandStarted") && String.endsWith("/StopReminders")(entry.name),
+    (entry) =>
+      Predicate.isTagged(entry, "CommandStarted") && Function.pipe(entry.name, String.endsWith("/StopReminders")),
   ).length;
 
 it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(TestHost.layer())), {
@@ -145,7 +158,7 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(Test
 })("onboarding page over the real onboarding model, in a Play", (test) => {
   test.effect("starts the workflow, saves a profile, and the watch moves the page to the terms", () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: HostedOnboarding.sam });
 
       yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
       yield* play.type(label("Display name"), "Sam");
@@ -158,7 +171,7 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(Test
 
   test.effect("a step that moves the page to another screen focuses that screen's heading", () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: HostedOnboarding.sam });
 
       yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
       yield* play.type(label("Display name"), "Sam");
@@ -172,14 +185,17 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(Test
     "a signed-in Back to the home or login address, then the landing's onboarding address, keeps the screen and the watch",
     () =>
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+        const play = yield* HtmlPlay.make(OnboardingPage, {
+          initialRoute: atOnboarding,
+          userId: HostedOnboarding.sam,
+        });
 
         yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
 
         const router = yield* Router.Router;
 
         yield* Effect.forEach(
-          [ApplicationRoute.Home(), atOnboarding, ApplicationRoute.Login(), atOnboarding],
+          [Routes.ApplicationRoute.Home(), atOnboarding, Routes.ApplicationRoute.Login(), atOnboarding],
           (route) => Effect.andThen(router.push(route), TestHost.settle),
           { concurrency: 1 },
         );
@@ -196,11 +212,11 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter).pipe(Layer.provideMerge(Test
   );
 
   test.effect.each([
-    ["/login?stop-reminders", ApplicationRoute.Login({ search: stopRemindersSearch(true) })],
-    ["/onboarding?stop-reminders", ApplicationRoute.Onboarding({ search: stopRemindersSearch(true) })],
+    ["/login?stop-reminders", Routes.ApplicationRoute.Login({ search: Routes.stopRemindersSearch(true) })],
+    ["/onboarding?stop-reminders", Routes.ApplicationRoute.Onboarding({ search: Routes.stopRemindersSearch(true) })],
   ] as const)("a signed-in visit to %s on the page stops reminder emails once", ([, route]) =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: sam });
+      const play = yield* HtmlPlay.make(OnboardingPage, { initialRoute: atOnboarding, userId: HostedOnboarding.sam });
 
       yield* play.expect(role("heading", { name: "Tell us about you" })).toExist();
 
@@ -249,13 +265,17 @@ it.layer(Layer.mergeAll(hosted, atOnboardingRouter), { buildPerTest: true, exclu
         yield* router.push(atOnboarding);
         yield* Fiber.join(returned);
 
-        const shownOnReturn = Array.map(seen, (text) =>
-          String.includes("Tell us about you")(text)
-            ? "profile"
-            : String.includes("Loading your onboarding...")(text)
-              ? "loading"
-              : "other",
-        );
+        const shownOnReturn = Array.map(seen, (text) => {
+          if (Function.pipe(text, String.includes("Tell us about you"))) {
+            return "profile";
+          }
+
+          if (Function.pipe(text, String.includes("Loading your onboarding..."))) {
+            return "loading";
+          }
+
+          return "other";
+        });
 
         expect(Array.dedupeAdjacent(shownOnReturn)).toStrictEqual(["loading", "profile"]);
       }).pipe(Effect.scoped),

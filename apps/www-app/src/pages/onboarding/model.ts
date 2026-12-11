@@ -1,4 +1,5 @@
 import * as Array from "effect/Array";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 
@@ -10,6 +11,10 @@ import { Field, NotValidated } from "@pourover/ui-www/Field";
 
 import { LoggedInRoute } from "../../routes.ts";
 
+/** Failure classification for onboarding commands and progress watches. */
+export type Problem = typeof Problem.Type;
+
+/** Schema for onboarding command and watch failure classifications. */
 export const Problem = UiSchema.TaggedEnum({
   StepNotAllowed: { step: Step },
   Forbidden: {},
@@ -17,24 +22,30 @@ export const Problem = UiSchema.TaggedEnum({
   Unavailable: {},
 });
 
-export type Problem = typeof Problem.Type;
+/** Loading and live-watched state of the client's onboarding workflow. */
+export type Workflow = typeof Workflow.Type;
 
+/** Schema for the client's onboarding workflow state. */
 export const Workflow = UiSchema.TaggedEnum({
   Loading: {},
   Loaded: { progress: Progress },
   Failed: { problem: Problem },
 });
 
-export type Workflow = typeof Workflow.Type;
+/** Client step action submitted during onboarding. */
+export type Intent = typeof Intent.Type;
 
+/** Schema for onboarding step intents. */
 export const Intent = UiSchema.TaggedEnum({
   SaveProfile: { profile: Profile },
   AcceptTerms: {},
   Submit: {},
 });
 
-export type Intent = typeof Intent.Type;
+/** Optimistic step-submission lifecycle state on the onboarding page. */
+export type Action = typeof Action.Type;
 
+/** Schema for the onboarding page's optimistic step-submission state machine. */
 export const Action = UiSchema.TaggedEnum({
   Idle: {},
   Predicting: { intent: Intent },
@@ -44,17 +55,22 @@ export const Action = UiSchema.TaggedEnum({
   Unconfirmed: { intent: Intent, commandId: ClientCommandId },
 });
 
-export type Action = typeof Action.Type;
-
 const isSending = (action: Action): boolean => Action.guards.Predicting(action) || Action.guards.Sending(action);
 
-export const stepOf = (intent: Intent): Step =>
-  Intent.match(intent, {
-    SaveProfile: (): Step => "profile",
-    AcceptTerms: (): Step => "terms",
-    Submit: (): Step => "submit",
-  });
+/** Maps an onboarding `Intent` to its corresponding workflow `Step`. */
+export const stepOf: (intent: Intent) => Step = Match.type<Intent>().pipe(
+  Match.withReturnType<Step>(),
+  Match.tagsExhaustive({
+    SaveProfile: () => "profile",
+    AcceptTerms: () => "terms",
+    Submit: () => "submit",
+  }),
+);
 
+/** Status of the reminder-email opt-out request triggered from a reminder link. */
+export type ReminderStop = typeof ReminderStop.Type;
+
+/** Schema for the reminder-email opt-out request status. */
 export const ReminderStop = UiSchema.TaggedEnum({
   NotAsked: {},
   Stopping: {},
@@ -63,9 +79,10 @@ export const ReminderStop = UiSchema.TaggedEnum({
   Failed: { problem: Problem },
 });
 
-export type ReminderStop = typeof ReminderStop.Type;
+/** Onboarding page model holding the watched workflow, route (controlling watch lifetime), draft form, and step action. */
+export type OnboardingPageModel = typeof OnboardingPageModel.Type;
 
-/** The page's state, with the route it holds at the last address it heard, which decides whether the watch runs. */
+/** Schema for the onboarding page model. */
 export const OnboardingPageModel = Schema.Struct({
   userId: UserId,
   route: LoggedInRoute,
@@ -77,8 +94,7 @@ export const OnboardingPageModel = Schema.Struct({
   reminderStop: ReminderStop,
 });
 
-export type OnboardingPageModel = typeof OnboardingPageModel.Type;
-
+/** Creates the initial loading onboarding page model for `userId` at `route`. */
 export const initModel = (userId: UserId, route: LoggedInRoute): OnboardingPageModel => ({
   userId,
   route,
@@ -90,6 +106,7 @@ export const initModel = (userId: UserId, route: LoggedInRoute): OnboardingPageM
   reminderStop: ReminderStop.NotAsked(),
 });
 
+/** Reports whether the client may currently take `step` given the watched progress and in-flight action. */
 export const canTake = (model: OnboardingPageModel, step: Step): boolean =>
   !isSending(model.action) &&
   Workflow.guards.Loaded(model.workflow) &&
