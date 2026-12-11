@@ -9,16 +9,11 @@ import { describe, expect, it } from "@effect/vitest";
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { AbandonAccountResolution, AccountWriteAbandoned } from "../src/Client/AbandonAccountResolution.command.ts";
 import { TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCase, AccountCaseSeq, ErasedThrough, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert, type AccountCaseAlertStage } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
-import {
-  AccountResolutionRequestId,
-  AccountWriteAttempt,
-  AccountWriteOutcome,
-  firstAttempt,
-} from "../src/Client/AccountWriteOutcome.ts";
-import { CaseErasureResult, CaseStore } from "../src/Client/CaseStore.external.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
+import * as CaseStore from "../src/Client/CaseStore.external.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { ClientOnboardingState } from "../src/Client/ClientOnboardingState.ts";
 import { OnboardingCompleted } from "../src/Client/CompleteOnboarding.command.ts";
@@ -32,11 +27,7 @@ import { ReminderOffsets } from "../src/Client/ReminderOffsets.ts";
 import { AccountResolutionRequired, RequireAccountResolution } from "../src/Client/RequireAccountResolution.command.ts";
 import { MaintenanceDecision, ResolveAccountResolution } from "../src/Client/ResolveAccountResolution.command.ts";
 import { AccountWriteRetried, RetryAccountResolution } from "../src/Client/RetryAccountResolution.command.ts";
-import {
-  AccountCaseReviewDue,
-  type AccountCaseReviewStage,
-  ReviewAccountCase,
-} from "../src/Client/ReviewAccountCase.command.ts";
+import * as ReviewAccountCase from "../src/Client/ReviewAccountCase.command.ts";
 import { ProfileSaved } from "../src/Client/SaveProfile.command.ts";
 import { OnboardingSubmitted } from "../src/Client/Submit.command.ts";
 import { Onboarding, onboardingHandlers } from "../src/Onboarding.model.ts";
@@ -44,8 +35,8 @@ import type { Profile } from "../src/Profile.ts";
 import { UserId } from "../src/UserId.ts";
 
 const story = Story.make(Onboarding, {
-  layer: onboardingHandlers("record", accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
-  stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore],
+  layer: onboardingHandlers("record", AccountCase.accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
+  stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore.CaseStore],
 });
 
 const sam = ClientOnboarding.ref("u-sam");
@@ -62,11 +53,11 @@ const openedAt = at("2026-10-27T10:00:05Z");
 
 const expiresAt = at("2026-11-26T10:00:05Z");
 
-const opened = AccountCaseSeq.make(4);
+const opened = AccountCase.AccountCaseSeq.make(4);
 
-const secondAttempt = AccountWriteAttempt.make(2);
+const secondAttempt = AccountWriteOutcome.AccountWriteAttempt.make(2);
 
-const retry = AccountResolutionRequestId.make("retry-1");
+const retry = AccountWriteOutcome.AccountResolutionRequestId.make("retry-1");
 
 const finishing = Story.given(
   sam,
@@ -81,42 +72,54 @@ const opensCase = [
   finishing,
   recording,
   Story.clock("2026-10-27T10:00:05Z"),
-  Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
-  Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
+  Story.when(
+    RequireAccountResolution.make({
+      userId: sam.id,
+      attempt: AccountWriteOutcome.firstAttempt,
+      reason: "missing-user",
+    }),
+  ),
+  Story.then(
+    sam,
+    AccountResolutionRequired.make({ at: openedAt, attempt: AccountWriteOutcome.firstAttempt, reason: "missing-user" }),
+  ),
 ];
 
-const reviewDue = (stage: AccountCaseReviewStage) => AccountCaseReviewDue.make({ stage, openedSeq: opened, openedAt });
+const reviewDue = (stage: ReviewAccountCase.AccountCaseReviewStage) =>
+  ReviewAccountCase.AccountCaseReviewDue.make({ stage, openedSeq: opened, openedAt });
 
 const alerted = (stage: AccountCaseAlertStage) => [
   Story.call(AccountCaseAlert.raise, { userId: UserId.make("u-sam"), stage, expiresAt }),
   Story.succeed(AccountCaseAlert.raise, undefined),
 ];
 
-const erasedAndConfirmed = (through: number, mode: "unresolved" | "resolved" = "unresolved") => {
+const erasedAndConfirmed = (through: number, mode: CaseStore.CaseErasureMode = "unresolved") => {
   const confirmation =
     mode === "unresolved"
       ? [
           ...alerted("expired"),
-          Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(through) })),
+          Story.then(sam, CaseErased.make({ at: expiresAt, through: AccountCase.ErasedThrough.make(through) })),
         ]
       : [];
 
   return [
-    Story.call(CaseStore.erase, {
+    Story.call(CaseStore.CaseStore.erase, {
       userId: UserId.make("u-sam"),
-      through: ErasedThrough.make(through),
+      through: AccountCase.ErasedThrough.make(through),
       openedSeq: opened,
       mode,
     }),
     Story.succeed(
-      CaseStore.erase,
-      CaseErasureResult.cases.Erased.make({ counts: { events: 0, receipts: 0, outbox: 0, scheduled: 0, inbox: 0 } }),
+      CaseStore.CaseStore.erase,
+      CaseStore.CaseErasureResult.cases.Erased.make({
+        counts: { events: 0, receipts: 0, outbox: 0, scheduled: 0, inbox: 0 },
+      }),
     ),
     ...confirmation,
   ];
 };
 
-const expired = (outcome: "unresolved" | "resolved", on: string) =>
+const expired = (outcome: CaseStore.CaseErasureMode, on: string) =>
   AccountCaseExpired.make({ at: at(on), openedSeq: opened, openedAt, outcome });
 
 describe("AccountCaseRetention timers", () => {
@@ -143,7 +146,7 @@ describe("AccountCaseRetention timers", () => {
             reminders: "active",
             expiredAt: expiresAt,
             caseOpenedAt: openedAt,
-            erasedThrough: ErasedThrough.make(7),
+            erasedThrough: AccountCase.ErasedThrough.make(7),
           }),
         ),
       ),
@@ -156,12 +159,15 @@ describe("AccountCaseRetention timers", () => {
       finishing,
       recording,
       Story.clock("2026-10-27T10:00:00Z"),
-      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "review", openedSeq: opened }), {
+      Story.when(ReviewAccountCase.ReviewAccountCase.make({ userId: sam.id, stage: "review", openedSeq: opened }), {
         commandId: "case-review:4",
       }),
-      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "final-notice", openedSeq: opened }), {
-        commandId: "case-final:4",
-      }),
+      Story.when(
+        ReviewAccountCase.ReviewAccountCase.make({ userId: sam.id, stage: "final-notice", openedSeq: opened }),
+        {
+          commandId: "case-final:4",
+        },
+      ),
       Story.when(ExpireAccountCase.make({ userId: sam.id, openedSeq: opened }), { commandId: "case-expire:4" }),
       Story.then(sam),
       ...opensCase.slice(2),
@@ -181,7 +187,9 @@ describe("AccountCaseRetention timers", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-10-28T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -224,7 +232,9 @@ describe("AccountCaseRetention timers", () => {
       Story.then(sam, reviewDue("review")),
       ...alerted("review"),
       Story.clock("2026-11-04T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-11-04T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -254,8 +264,14 @@ describe("AccountCaseRetention anchor", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T10:00:00Z"),
-      Story.when(ReviewAccountCase.make({ userId: sam.id, stage: "review", openedSeq: AccountCaseSeq.make(5) })),
-      Story.when(ExpireAccountCase.make({ userId: sam.id, openedSeq: AccountCaseSeq.make(3) })),
+      Story.when(
+        ReviewAccountCase.ReviewAccountCase.make({
+          userId: sam.id,
+          stage: "review",
+          openedSeq: AccountCase.AccountCaseSeq.make(5),
+        }),
+      ),
+      Story.when(ExpireAccountCase.make({ userId: sam.id, openedSeq: AccountCase.AccountCaseSeq.make(3) })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Finishing")),
     ),
@@ -267,10 +283,16 @@ describe("AccountCaseRetention expiry", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        AbandonAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
-        AccountWriteAbandoned.make({ at: at("2026-10-28T09:00:00Z"), attempt: firstAttempt, requestId: retry }),
+        AccountWriteAbandoned.make({
+          at: at("2026-10-28T09:00:00Z"),
+          attempt: AccountWriteOutcome.firstAttempt,
+          requestId: retry,
+        }),
       ),
       Story.clock("2026-11-03T10:00:05Z"),
       Story.then(sam, reviewDue("review")),
@@ -286,7 +308,7 @@ describe("AccountCaseRetention expiry", () => {
             reminders: "active",
             expiredAt: expiresAt,
             caseOpenedAt: openedAt,
-            erasedThrough: ErasedThrough.make(8),
+            erasedThrough: AccountCase.ErasedThrough.make(8),
           }),
         ),
       ),
@@ -304,7 +326,9 @@ describe("AccountCaseRetention expiry", () => {
       Story.then(sam, reviewDue("final-notice")),
       ...alerted("final-notice"),
       Story.clock("2026-11-25T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-11-25T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -323,7 +347,9 @@ describe("AccountCaseRetention expiry", () => {
     story(
       ...opensCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
         AccountWriteRetried.make({ at: at("2026-10-28T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
@@ -357,15 +383,23 @@ const unarmedCase = Story.given(
   ProfileSaved.make({ profile }),
   TermsAccepted.make({ at: termsAt }),
   OnboardingSubmitted.make({ at: submittedAt }),
-  AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
+  AccountResolutionRequired.make({ at: openedAt, attempt: AccountWriteOutcome.firstAttempt, reason: "missing-user" }),
 );
 
 const request = MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
 
 const resolve = (action: "retry" | "abandon") =>
-  Story.when(ResolveAccountResolution.make({ userId: sam.id, action, attempt: firstAttempt, requestId: request }), {
-    commandId: maintenanceCommandIdOf(request),
-  });
+  Story.when(
+    ResolveAccountResolution.make({
+      userId: sam.id,
+      action,
+      attempt: AccountWriteOutcome.firstAttempt,
+      requestId: request,
+    }),
+    {
+      commandId: maintenanceCommandIdOf(request),
+    },
+  );
 
 describe("AccountCaseRetention guards", () => {
   it.effect("refuses maintenance on a case at its deadline though its expiry has not fired, and records nothing", () =>
@@ -377,8 +411,12 @@ describe("AccountCaseRetention guards", () => {
       Story.rejected(MaintenanceNotApplicable.make({})),
       resolve("abandon"),
       Story.rejected(MaintenanceNotApplicable.make({})),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
-      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
+      Story.when(
+        AbandonAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(sam),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -387,12 +425,12 @@ describe("AccountCaseRetention guards", () => {
             profile,
             termsAcceptedAt: termsAt,
             submittedAt,
-            accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
+            accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+              attempt: AccountWriteOutcome.firstAttempt,
               reason: "missing-user",
               at: openedAt,
             }),
-            case: AccountCase.make({ openedAt, openedSeq: opened }),
+            case: AccountCase.AccountCase.make({ openedAt, openedSeq: opened }),
           }),
         ),
       ),

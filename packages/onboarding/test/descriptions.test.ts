@@ -1,8 +1,10 @@
 /// <reference types="vite/client" />
 import * as Array from "effect/Array";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
+import * as Result from "effect/Result";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import type * as Schema from "effect/Schema";
@@ -16,16 +18,18 @@ import { Onboarding } from "../src/Onboarding.model.ts";
 
 // Every Domain block keeps its `description` in `annotations` (@alchemy.run/domain/src/Annotations.ts:28-33); a
 // rejection or error keeps it on its schema, where the OpenAPI document reads it (effect src/http-api/OpenApi.ts:999-1001).
-type Block = { readonly name: string; readonly annotations: { readonly description?: string | undefined } };
+type Annotations = { readonly description?: string | undefined };
+
+type Block = { readonly name: string; readonly annotations: Annotations };
 
 type Api = {
   readonly apiName: string;
-  readonly annotations: Block["annotations"];
+  readonly annotations: Annotations;
   readonly serves: ReadonlyArray<{
     readonly kind: string;
-    readonly tag?: string;
-    readonly viewName?: string;
-    readonly annotations: Block["annotations"];
+    readonly tag?: string | undefined;
+    readonly viewName?: string | undefined;
+    readonly annotations: Annotations;
   }>;
   readonly group: { readonly requests: ReadonlyMap<string, Rpc.Any> };
 };
@@ -59,22 +63,26 @@ const isBlank = (description: string | undefined) =>
   description === undefined || String.isEmpty(String.trim(description));
 
 const undescribed = (blocks: ReadonlyArray<Block>) =>
-  Array.map(
-    Array.filter(blocks, ({ annotations }) => isBlank(annotations.description)),
-    ({ name }) => name,
+  Array.filterMap(blocks, (block) =>
+    isBlank(block.annotations.description) ? Result.succeed(block.name) : Result.failVoid,
   );
 
-const requestsOf = (api: Api) => Array.filter(Array.fromIterable(api.group.requests.values()), Rpc.isRpc);
+const requestsOf = (api: Api) =>
+  Function.pipe(api.group.requests.values(), Array.fromIterable, Array.filter(Rpc.isRpc));
 
 // A command serves one request under its tag, a view one per read as `<View>.<read>`
 // (`@alchemy.run/domain/src/ReadRpcs.ts:242-283`); the request is described by the entry it comes from.
 const entryDescription = (api: Api, rpc: Rpc.AnyWithProps) =>
-  Option.flatMap(
-    Array.findFirst(api.serves, (served) =>
-      served.kind === "View" ? String.startsWith(`${served.viewName}.`)(rpc._tag) : served.tag === rpc._tag,
+  Function.pipe(
+    api.serves,
+    Array.findFirst((served) =>
+      served.kind === "View"
+        ? Function.pipe(rpc._tag, String.startsWith(`${served.viewName}.`))
+        : served.tag === rpc._tag,
     ),
-    (served) => Option.fromUndefinedOr(served.annotations.description),
-  ).pipe(Option.getOrUndefined);
+    Option.flatMap((served) => Option.fromUndefinedOr(served.annotations.description)),
+    Option.getOrUndefined,
+  );
 
 const membersOf = (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.AST> => {
   if (SchemaAST.isUnion(ast)) {
@@ -91,18 +99,26 @@ const failuresOf = (rpc: Rpc.AnyWithProps) => {
     ? [rpc.successSchema.error]
     : [];
 
-  const middleware: ReadonlyArray<Schema.Top> = Array.map(Array.fromIterable(rpc.middlewares), ({ error }) => error);
+  const middleware: ReadonlyArray<Schema.Top> = Function.pipe(
+    rpc.middlewares,
+    Array.fromIterable,
+    Array.map((item) => item.error),
+  );
+
   const declared: ReadonlyArray<Schema.Top> = [rpc.errorSchema, ...streamed, ...middleware];
 
-  return Array.dedupe(Array.flatMap(declared, ({ ast }) => membersOf(ast)));
+  return Function.pipe(
+    declared,
+    Array.flatMap((schema) => membersOf(schema.ast)),
+    Array.dedupe,
+  );
 };
 
 const nameOfError = (ast: SchemaAST.AST) => SchemaAST.resolveIdentifier(ast) ?? "(an error without an identifier)";
 
 const undescribedErrors = (errors: ReadonlyArray<Schema.Top>) =>
-  Array.map(
-    Array.filter(errors, ({ ast }) => isBlank(SchemaAST.resolveDescription(ast))),
-    ({ ast }) => nameOfError(ast),
+  Array.filterMap(errors, (error) =>
+    isBlank(SchemaAST.resolveDescription(error.ast)) ? Result.succeed(nameOfError(error.ast)) : Result.failVoid,
   );
 
 describe("every Api, every request it serves and every error it can answer says what it does", () => {
@@ -115,7 +131,7 @@ describe("every Api, every request it serves and every error it can answer says 
     );
 
     expect({
-      apis: undescribed(Array.map(apis, ({ apiName, annotations }) => ({ name: apiName, annotations }))),
+      apis: undescribed(Array.map(apis, (api) => ({ name: api.apiName, annotations: api.annotations }))),
       requests: undescribed(requests),
       counted: { apis: Array.length(apis), requests: Array.length(requests) },
     }).toStrictEqual({ apis: [], requests: [], counted: { apis: 3, requests: 13 } });
@@ -128,9 +144,10 @@ describe("every Api, every request it serves and every error it can answer says 
       ),
     );
 
-    const withoutDescription = Array.map(
-      Array.filter(failures, ({ ast }) => !isDomainOwn(ast) && isBlank(SchemaAST.resolveDescription(ast))),
-      ({ request, ast }) => `${request}: ${nameOfError(ast)}`,
+    const withoutDescription = Array.filterMap(failures, (failure) =>
+      !isDomainOwn(failure.ast) && isBlank(SchemaAST.resolveDescription(failure.ast))
+        ? Result.succeed(`${failure.request}: ${nameOfError(failure.ast)}`)
+        : Result.failVoid,
     );
 
     expect(withoutDescription).toStrictEqual([]);
@@ -141,27 +158,36 @@ describe("every Api, every request it serves and every error it can answer says 
 describe("every block of the Onboarding model says what it does", () => {
   it("has a description on the model, its aggregate, commands, events, rejections, view, policies and External Systems", () => {
     const [aggregate] = Onboarding.aggregates;
-    const commands = Onboarding.commands;
-    const declaredRejections: ReadonlyArray<ReadonlyArray<Schema.Top>> = Array.map(commands, ({ rejects }) => rejects);
+    const { commands } = Onboarding;
+
+    const declaredRejections: ReadonlyArray<ReadonlyArray<Schema.Top>> = Array.map(
+      commands,
+      (command) => command.rejects,
+    );
+
     const rejections = Array.dedupe(Array.flatten(declaredRejections));
 
     expect({
       model: undescribed([{ name: Onboarding.modelName, annotations: Onboarding.annotations }]),
       aggregate: undescribed([{ name: aggregate.aggregateName, annotations: aggregate.annotations }]),
-      commands: undescribed(Array.map(commands, ({ tag, annotations }) => ({ name: tag, annotations }))),
+      commands: undescribed(
+        Array.map(commands, (command) => ({ name: command.tag, annotations: command.annotations })),
+      ),
       events: undescribed(
-        Array.map(aggregate.definition.events, ({ tag, annotations }) => ({ name: tag, annotations })),
+        Array.map(aggregate.definition.events, (event) => ({ name: event.tag, annotations: event.annotations })),
       ),
       rejections: undescribedErrors(rejections),
-      views: undescribed(Array.map(Onboarding.views, ({ viewName, annotations }) => ({ name: viewName, annotations }))),
+      views: undescribed(
+        Array.map(Onboarding.views, (view) => ({ name: view.viewName, annotations: view.annotations })),
+      ),
       policies: undescribed(
-        Array.map(Onboarding.definitions.policies, ({ policyName, annotations }) => ({
-          name: policyName,
-          annotations,
+        Array.map(Onboarding.definitions.policies, (policy) => ({
+          name: policy.policyName,
+          annotations: policy.annotations,
         })),
       ),
       externalSystems: undescribed(
-        Array.map(externalSystems, ({ systemName, annotations }) => ({ name: systemName, annotations })),
+        Array.map(externalSystems, (system) => ({ name: system.systemName, annotations: system.annotations })),
       ),
       counted: {
         commands: Array.length(commands),

@@ -5,6 +5,7 @@ import * as Domain from "@alchemy.run/domain";
 import { UserId } from "../UserId.ts";
 import { AccountCaseSeq } from "./AccountCase.ts";
 
+/** Event recording that an account case reached its expiry deadline, queueing history erasure next. */
 export class AccountCaseExpired extends Domain.Event(
   "AccountCaseExpired",
   {
@@ -19,6 +20,7 @@ export class AccountCaseExpired extends Domain.Event(
   },
 ) {}
 
+/** Command that expires the account case opened at `openedSeq` while the workflow still holds that case. */
 export class ExpireAccountCase extends Domain.Command(
   "ExpireAccountCase",
   {

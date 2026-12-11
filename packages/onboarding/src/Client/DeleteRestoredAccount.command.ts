@@ -7,10 +7,7 @@ import { CaseReapplyGate } from "./CaseReapplyGate.middleware.ts";
 import { CaseReapplyRefused } from "./CaseReapplyRefused.rejection.ts";
 import { AccountDeletionRequested } from "./DeleteAccount.command.ts";
 
-/**
- * Deletes again, under the request's own time, a workflow restored to before its deletion, so CaseErasure erases it
- * and deletes the auth user again. Only the owner's reapply sends it, from that deletion's ledger row; it is on no Api.
- */
+/** Command that replays a prior account deletion on a restored workflow from its ledger row; internal to owner reapply and on no Api. */
 export class DeleteRestoredAccount extends Domain.Command(
   "DeleteRestoredAccount",
   {

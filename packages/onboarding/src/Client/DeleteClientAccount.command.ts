@@ -9,8 +9,10 @@ import { MaintenanceDeletionGate } from "./MaintenanceDeletionGate.middleware.ts
 import { MaintenanceDeletionRefused } from "./MaintenanceDeletionRefused.rejection.ts";
 import { MaintenanceRequestId } from "./MaintenanceRequestId.ts";
 
+/** Schema for whether a maintenance account deletion recorded a new deletion or found the workflow already deleted. */
 export const DeletionOutcome = Schema.Literals(["deleted", "already-deleted"]);
 
+/** Command that lets the owner's maintenance surface request deletion of a client's account outside the web app. */
 export class DeleteClientAccount extends Domain.Command(
   "DeleteClientAccount",
   {

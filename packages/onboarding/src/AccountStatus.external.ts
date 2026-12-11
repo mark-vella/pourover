@@ -16,9 +16,11 @@ export class AccountWriteConfigurationFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("AccountWriteConfigurationFailed", {}) {}
 
-export const AccountUnwritableReason = Schema.Literals(["missing-user", "disallowed-status"]);
-
+/** Reason the auth Worker refuses to mark an account onboarded. */
 export type AccountUnwritableReason = typeof AccountUnwritableReason.Type;
+
+/** Schema for why the auth Worker refuses to mark an account onboarded. */
+export const AccountUnwritableReason = Schema.Literals(["missing-user", "disallowed-status"]);
 
 /** The auth Worker confirmed that this account cannot be marked onboarded, so writing it again cannot succeed. */
 export class AccountNotWritable extends Schema.TaggedError<AccountNotWritable, { readonly brand: unique symbol }>()(

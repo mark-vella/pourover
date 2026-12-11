@@ -11,6 +11,7 @@ type PolicyStore = Effect.Success<ReturnType<ModelHost["policy"]>>;
 
 type Delivery = Parameters<PolicyStore["receive"]>[0];
 
+/** Creates a Platform wrapper layer that records and allows replaying deliveries to the named policy. */
 export const holdDeliveries = (policyName: string) => {
   const held: globalThis.Array<{ readonly delivery: Delivery; readonly store: PolicyStore }> = [];
   const runs: globalThis.Array<number> = [];
@@ -46,11 +47,11 @@ export const holdDeliveries = (policyName: string) => {
 
   const redeliver = (seq: number) =>
     Effect.suspend(() => {
-      const found = Array.findFirst(held, ({ delivery }) => delivery.seq === seq);
+      const maybeEntry = Array.findFirst(held, (entry) => entry.delivery.seq === seq);
 
-      return Option.match(found, {
-        onNone: () => Effect.die(`${policyName} received no delivery of seq ${seq}`),
-        onSome: ({ store, delivery }) => store.receive(delivery),
+      return Option.match(maybeEntry, {
+        onNone: () => Effect.die(`Policy ${policyName} received no delivery of seq ${seq}`),
+        onSome: (entry) => entry.store.receive(entry.delivery),
       });
     });
 

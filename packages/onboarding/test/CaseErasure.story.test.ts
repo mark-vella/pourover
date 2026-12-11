@@ -6,10 +6,10 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCaseSeq, ErasedThrough, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
-import { AccountResolutionRequestId, AccountWriteAttempt, firstAttempt } from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { CaseErasureResult, CaseStore } from "../src/Client/CaseStore.external.ts";
 import { Churned } from "../src/Client/ChurnClient.command.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
@@ -33,7 +33,7 @@ import type { Profile } from "../src/Profile.ts";
 import { UserId } from "../src/UserId.ts";
 
 const story = Story.make(Onboarding, {
-  layer: onboardingHandlers("record", accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
+  layer: onboardingHandlers("record", AccountCase.accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
   stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore],
 });
 
@@ -73,11 +73,20 @@ const stoppedCase = [
   ),
   recording,
   Story.clock("2026-10-27T10:00:05Z"),
-  Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
-  Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
+  Story.when(
+    RequireAccountResolution.make({
+      userId: sam.id,
+      attempt: AccountWriteOutcome.firstAttempt,
+      reason: "missing-user",
+    }),
+  ),
+  Story.then(
+    sam,
+    AccountResolutionRequired.make({ at: openedAt, attempt: AccountWriteOutcome.firstAttempt, reason: "missing-user" }),
+  ),
 ];
 
-const opened = AccountCaseSeq.make(5);
+const opened = AccountCase.AccountCaseSeq.make(5);
 
 const toExpiry = [
   Story.clock("2026-11-03T10:00:05Z"),
@@ -105,21 +114,21 @@ describe("CaseErasure on an unresolved case", () => {
           ClientOnboardingState.cases.Expired.make({
             expiredAt: expiresAt,
             caseOpenedAt: openedAt,
-            erasedThrough: ErasedThrough.make(8),
+            erasedThrough: AccountCase.ErasedThrough.make(8),
             reminders: "stopped",
           }),
         ),
       ),
       Story.call(CaseStore.erase, {
         userId: samId,
-        through: ErasedThrough.make(8),
+        through: AccountCase.ErasedThrough.make(8),
         openedSeq: opened,
         mode: "unresolved",
       }),
       Story.succeed(CaseStore.erase, erased),
       Story.call(AccountCaseAlert.raise, { userId: samId, stage: "expired", expiresAt }),
       Story.succeed(AccountCaseAlert.raise, undefined),
-      Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(8) })),
+      Story.then(sam, CaseErased.make({ at: expiresAt, through: AccountCase.ErasedThrough.make(8) })),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" })),
       ),
@@ -144,7 +153,7 @@ describe("CaseErasure on an unresolved case", () => {
       ...stoppedCase,
       ...toExpiry,
       Story.then(sam, expired("unresolved")),
-      Story.call(CaseStore.erase, { through: ErasedThrough.make(8), mode: "unresolved" }),
+      Story.call(CaseStore.erase, { through: AccountCase.ErasedThrough.make(8), mode: "unresolved" }),
       Story.succeed(CaseStore.erase, CaseErasureResult.cases.Behind.make({ version: 0 })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Expired")),
@@ -162,16 +171,29 @@ describe("a stop sent while the case is open", () => {
   const openCase = [
     recording,
     Story.clock("2026-10-27T10:00:05Z"),
-    Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
-    Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
+    Story.when(
+      RequireAccountResolution.make({
+        userId: sam.id,
+        attempt: AccountWriteOutcome.firstAttempt,
+        reason: "missing-user",
+      }),
+    ),
+    Story.then(
+      sam,
+      AccountResolutionRequired.make({
+        at: openedAt,
+        attempt: AccountWriteOutcome.firstAttempt,
+        reason: "missing-user",
+      }),
+    ),
   ];
 
   const eraseAndRestart = (generation: number) => [
-    Story.call(CaseStore.erase, { through: ErasedThrough.make(8), mode: "unresolved" }),
+    Story.call(CaseStore.erase, { through: AccountCase.ErasedThrough.make(8), mode: "unresolved" }),
     Story.succeed(CaseStore.erase, erased),
     Story.call(AccountCaseAlert.raise, { stage: "expired" }),
     Story.succeed(AccountCaseAlert.raise, undefined),
-    Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(8) })),
+    Story.then(sam, CaseErased.make({ at: expiresAt, through: AccountCase.ErasedThrough.make(8) })),
     Story.clock("2026-11-27T09:00:00Z"),
     Story.when(StartOnboarding.make({ userId: sam.id })),
     Story.then(sam, OnboardingStarted.make({ at: at("2026-11-27T09:00:00Z") })),
@@ -220,7 +242,7 @@ describe("a stop sent while the case is open", () => {
           ClientOnboardingState.cases.Expired.make({
             expiredAt: expiresAt,
             caseOpenedAt: openedAt,
-            erasedThrough: ErasedThrough.make(8),
+            erasedThrough: AccountCase.ErasedThrough.make(8),
             reminders: "stopped",
           }),
         ),
@@ -236,18 +258,18 @@ describe("ConfirmCaseErased", () => {
   it.effect("records nothing for any erase but the one the expired workflow names", () =>
     story(
       ...stoppedCase,
-      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(5) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(5) })),
       Story.then(sam),
       ...toExpiry,
       Story.then(sam, expired("unresolved")),
-      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(7) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(7) })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Expired")),
-      Story.call(CaseStore.erase, { through: ErasedThrough.make(8) }),
+      Story.call(CaseStore.erase, { through: AccountCase.ErasedThrough.make(8) }),
       Story.succeed(CaseStore.erase, CaseErasureResult.cases.Behind.make({ version: 0 })),
-      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(8) })),
-      Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(8) })),
-      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(8) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(8) })),
+      Story.then(sam, CaseErased.make({ at: expiresAt, through: AccountCase.ErasedThrough.make(8) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: AccountCase.ErasedThrough.make(8) })),
       Story.then(sam),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" })),
@@ -257,18 +279,20 @@ describe("ConfirmCaseErased", () => {
 });
 
 describe("CaseErasure on a resolved case", () => {
-  const retry = AccountResolutionRequestId.make("retry-1");
+  const retry = AccountWriteOutcome.AccountResolutionRequestId.make("retry-1");
 
   it.effect("erases the history through the expiry event and keeps the completed profile, with no alert", () =>
     story(
       ...stoppedCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(
         sam,
         AccountWriteRetried.make({
           at: at("2026-10-28T09:00:00Z"),
-          attempt: AccountWriteAttempt.make(2),
+          attempt: AccountWriteOutcome.AccountWriteAttempt.make(2),
           requestId: retry,
         }),
       ),
@@ -279,7 +303,7 @@ describe("CaseErasure on a resolved case", () => {
       Story.then(sam, expired("resolved")),
       Story.call(CaseStore.erase, {
         userId: samId,
-        through: ErasedThrough.make(8),
+        through: AccountCase.ErasedThrough.make(8),
         openedSeq: opened,
         mode: "resolved",
       }),

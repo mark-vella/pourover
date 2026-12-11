@@ -13,7 +13,7 @@ import { AcceptTerms } from "../src/Client/AcceptTerms.command.ts";
 import { AccountCaseSeq, accountCaseTimings } from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert, type AccountCaseAlertStage } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
-import { AccountResolutionRequestId, AccountWriteAttempt, firstAttempt } from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { CompleteOnboarding } from "../src/Client/CompleteOnboarding.command.ts";
 import { ExpireAccountCase } from "../src/Client/ExpireAccountCase.command.ts";
@@ -75,7 +75,7 @@ const reviewAlertedAfter = Effect.fnUntraced(function* (later: ReadonlyArray<Lat
 
   const onboardings = Context.get(hosted, ClientOnboarding);
   const target = UserId.make("u-sam");
-  const retried = AccountWriteAttempt.make(2);
+  const retried = AccountWriteOutcome.AccountWriteAttempt.make(2);
 
   yield* onboardings
     .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
@@ -83,7 +83,13 @@ const reviewAlertedAfter = Effect.fnUntraced(function* (later: ReadonlyArray<Lat
   yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
   yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
   yield* onboardings
-    .send(RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }))
+    .send(
+      RequireAccountResolution.make({
+        userId: target,
+        attempt: AccountWriteOutcome.firstAttempt,
+        reason: "missing-user",
+      }),
+    )
     .pipe(recording);
   yield* onboardings.send(ReviewAccountCase.make({ userId: target, stage: "review", openedSeq: opened }));
   yield* Effect.forEach(
@@ -95,8 +101,8 @@ const reviewAlertedAfter = Effect.fnUntraced(function* (later: ReadonlyArray<Lat
             .send(
               RetryAccountResolution.make({
                 userId: target,
-                attempt: firstAttempt,
-                requestId: AccountResolutionRequestId.make("retry-1"),
+                attempt: AccountWriteOutcome.firstAttempt,
+                requestId: AccountWriteOutcome.AccountResolutionRequestId.make("retry-1"),
               }),
             )
             .pipe(recording),

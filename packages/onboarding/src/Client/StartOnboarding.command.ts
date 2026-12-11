@@ -8,12 +8,14 @@ import { Session } from "../Session.middleware.ts";
 import { UserId } from "../UserId.ts";
 import { OnboardingResumed } from "./OnboardingResumed.event.ts";
 
+/** Event recording that the client started their onboarding workflow. */
 export class OnboardingStarted extends Domain.Event(
   "OnboardingStarted",
   { at: Schema.DateTimeUtc },
   { description: "The client started onboarding." },
 ) {}
 
+/** Command that starts the signed-in client's onboarding workflow, or resumes it when churned. */
 export class StartOnboarding extends Domain.Command(
   "StartOnboarding",
   {

@@ -9,12 +9,14 @@ import { StepNotAllowed } from "../StepNotAllowed.rejection.ts";
 import { UserId } from "../UserId.ts";
 import { OnboardingResumed } from "./OnboardingResumed.event.ts";
 
+/** Event recording the profile saved by the client during onboarding. */
 export class ProfileSaved extends Domain.Event(
   "ProfileSaved",
   { profile: Profile },
   { description: "The client saved this profile." },
 ) {}
 
+/** Command that saves the signed-in client's onboarding profile, resuming a churned workflow first and skipping equal writes. */
 export class SaveProfile extends Domain.Command(
   "SaveProfile",
   {
