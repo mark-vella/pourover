@@ -18,7 +18,7 @@ export default {
   excludes: [".agents/skills/**", "docs/proof/**", "packages/onboarding/openapi/**", "pnpm-lock.yaml", "repos/**"],
   layerDecisionModel: OpenRouterDecisionModel.layer({
     config: { provider: { zdr: true } },
-    model: "nace-ai/drex-max",
+    model: "liquid/d1.3-ultra",
   }).pipe(Layer.provide(layerClient)),
   layerLanguageModel: OpenRouterLanguageModel.layer({
     config: {
