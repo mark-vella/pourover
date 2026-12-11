@@ -1,5 +1,6 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -12,20 +13,23 @@ import { makeClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { UserId } from "@pourover/onboarding/UserId";
 
 import { ScenarioDriver } from "../ScenarioDriver.ts";
-import { type UserRecords, type WorldName, users } from "./RetentionWorld.ts";
+import * as RetentionWorld from "./RetentionWorld.ts";
 
-/** One scenario, written once: its title, the world it runs in, and its body, which needs only the driver. */
+/** One retention scenario shared by fast and full runners: title, world name, and driver-only body. */
 export type Scenario = {
   readonly title: string;
-  readonly world: WorldName;
+  readonly world: RetentionWorld.WorldName;
   readonly run: Effect.Effect<void, never, ScenarioDriver>;
 };
 
-/** A scenario whose failures, a rejection or a transport error included, fail its case as defects. */
-const scenario = <E>(title: string, world: WorldName, body: Effect.Effect<void, E, ScenarioDriver>): Scenario => ({
-  title,
-  world,
-  run: Effect.orDie(body),
+const scenario = <E>(input: {
+  readonly title: string;
+  readonly world: RetentionWorld.WorldName;
+  readonly body: Effect.Effect<void, E, ScenarioDriver>;
+}): Scenario => ({
+  title: input.title,
+  world: input.world,
+  run: Effect.orDie(input.body),
 });
 
 const as = (userId: string) => ({ headers: { cookie: `session=${userId}` } });
@@ -38,80 +42,91 @@ const HostErased = Schema.TaggedStruct("Erased", {
 
 const HostBehind = Schema.TaggedStruct("Behind", { version: Schema.Int });
 
-const erased = (events: number, receipts: number, scheduled: number) => ({
+const erased = (counts: { readonly events: number; readonly receipts: number; readonly scheduled: number }) => ({
   call: "eraseHistory",
-  result: HostErased.make({ counts: { events, receipts, outbox: 0, scheduled } }),
+  result: HostErased.make({ counts: { ...counts, outbox: 0 } }),
 });
 
 const purgedPolicies = ["AccountWrite", "Reminders", "ReminderDelivery", "AccountCaseRetention", "AccountCaseAlerts"];
 
 const purges = (purged: ReadonlyArray<number>) =>
-  Array.map(Array.zip(purgedPolicies, purged), ([policy, count]) => ({
-    call: `purgeInbox ${policy}`,
-    result: { purged: count },
-  }));
+  Function.pipe(
+    Array.zip(purgedPolicies, purged),
+    Array.map(([policy, count]) => ({
+      call: `purgeInbox ${policy}`,
+      result: { purged: count },
+    })),
+  );
 
 const noResidue = Array.map([...purgedPolicies, "CaseErasure"], (policy) => ({ policy, purged: 0 }));
 
-const calls = (erasures: UserRecords["erasures"]) => Array.map(erasures, ({ call, result }) => ({ call, result }));
+const calls = (erasures: ReadonlyArray<RetentionWorld.Erasure>) =>
+  Array.map(erasures, (erasure) => ({ call: erasure.call, result: erasure.result }));
 
-const outcomes = (raised: UserRecords["alerts"]) => Array.map(raised, ({ stage, outcome }) => `${stage} ${outcome}`);
+const outcomes = (raised: ReadonlyArray<RetentionWorld.Raised>) =>
+  Array.map(raised, (alert) => `${alert.stage} ${alert.outcome}`);
 
-const handled = (stored: UserRecords["stored"], command: string) =>
-  Array.map(
-    Array.filter(stored, (entry) => entry.command === command),
-    ({ version, outbox, recorded }) => ({ version, outbox, recorded }),
+const handled = (stored: ReadonlyArray<RetentionWorld.Stored>, command: string) =>
+  Function.pipe(
+    stored,
+    Array.filter((entry) => entry.command === command),
+    Array.map((entry) => ({ version: entry.version, outbox: entry.outbox, recorded: entry.recorded })),
   );
 
-const erasureRuns = (runs: UserRecords["runs"]) =>
-  Array.map(
-    Array.filter(runs, (run) => run.policy === "CaseErasure"),
-    ({ seq, held, outcome }) => ({ seq, held, outcome }),
+const erasureRuns = (runs: ReadonlyArray<RetentionWorld.Run>) =>
+  Function.pipe(
+    runs,
+    Array.filter((run) => run.policy === "CaseErasure"),
+    Array.map((run) => ({ seq: run.seq, held: run.held, outcome: run.outcome })),
   );
 
 const caseOpened = (state: ClientOnboardingState) =>
   Predicate.isTagged(state, "Finishing") && Predicate.isTagged(state.accountWrite, "ResolutionRequired");
 
-const untilState = Effect.fnUntraced(function* (
-  userId: string,
-  reached: (state: ClientOnboardingState) => boolean,
-  within: `${number} seconds`,
-) {
-  const driver = yield* ScenarioDriver;
-
-  return yield* driver.until({ read: driver.state({ userId }), done: reached, within });
-});
-
-/** Waits until the client's progress View reads NotStarted, which it does once the erase is confirmed. */
-const untilStarted = Effect.fnUntraced(function* (userId: string, within: `${number} seconds`) {
+const untilState = Effect.fnUntraced(function* (input: {
+  readonly userId: string;
+  readonly reached: (state: ClientOnboardingState) => boolean;
+  readonly within: `${number} seconds`;
+}) {
   const driver = yield* ScenarioDriver;
 
   return yield* driver.until({
-    read: driver.api.ClientProgress.get(UserId.make(userId), as(userId)),
-    done: Predicate.isTagged("NotStarted"),
-    within,
+    read: driver.state({ userId: input.userId }),
+    done: input.reached,
+    within: input.within,
   });
 });
 
-/** Waits until `count` CaseErasure runs ended and every one that succeeded was acknowledged. */
-const settledErasure = Effect.fnUntraced(function* (userId: string, count: number) {
+const untilStarted = Effect.fnUntraced(function* (input: {
+  readonly userId: string;
+  readonly within: `${number} seconds`;
+}) {
   const driver = yield* ScenarioDriver;
 
   return yield* driver.until({
-    read: driver.records({ userId }),
-    done: ({ runs }) => {
-      const erasing = Array.filter(runs, (run) => run.policy === "CaseErasure");
+    read: driver.api.ClientProgress.get(UserId.make(input.userId), as(input.userId)),
+    done: Predicate.isTagged("NotStarted"),
+    within: input.within,
+  });
+});
+
+const settledErasure = Effect.fnUntraced(function* (input: { readonly userId: string; readonly count: number }) {
+  const driver = yield* ScenarioDriver;
+
+  return yield* driver.until({
+    read: driver.records({ userId: input.userId }),
+    done: (records) => {
+      const erasing = Array.filter(records.runs, (run) => run.policy === "CaseErasure");
 
       return (
-        erasing.length >= count &&
-        Array.every(erasing, ({ outcome, acknowledged }) => (outcome === "ok" ? acknowledged : outcome !== "running"))
+        erasing.length >= input.count &&
+        Array.every(erasing, (run) => (run.outcome === "ok" ? run.acknowledged : run.outcome !== "running"))
       );
     },
     within: "60 seconds",
   });
 });
 
-/** Sends each step as its client, letting the work each commit handed on run before the next. */
 const openCase = Effect.fnUntraced(function* (userId: string) {
   const { api, settle } = yield* ScenarioDriver;
   const target = UserId.make(userId);
@@ -125,19 +140,20 @@ const openCase = Effect.fnUntraced(function* (userId: string) {
   yield* api.Submit({ userId: target }, as(userId));
 });
 
-const erasesAnExpiredCase = scenario(
-  "erases an expired case through its expiry event, keeps the stopped reminders, and starts again at the next seq",
-  "retention",
-  Effect.gen(function* () {
-    const userId = users.sam;
+const erasesAnExpiredCase = scenario({
+  title:
+    "erases an expired case through its expiry event, keeps the stopped reminders, and starts again at the next seq",
+  world: "retention",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.sam;
     const target = UserId.make(userId);
     const driver = yield* ScenarioDriver;
     const { api } = driver;
 
     yield* openCase(userId);
-    const erasedState = yield* untilStarted(userId, "40 seconds");
+    const erasedState = yield* untilStarted({ userId, within: "40 seconds" });
 
-    const afterErase = yield* settledErasure(userId, 1);
+    const afterErase = yield* settledErasure({ userId, count: 1 });
     const retryAfterExpiry = yield* driver.retry({ userId });
 
     const restarted = yield* api.StartOnboarding({ userId: target }, as(userId));
@@ -150,10 +166,17 @@ const erasesAnExpiredCase = scenario(
 
     const afterRestart = yield* driver.records({ userId });
 
-    const entryOf = (stored: UserRecords["stored"], command: string) =>
-      Option.map(
-        Array.findLast(stored, (entry) => entry.command === command),
-        ({ version, events, receipts, scheduled }) => ({ command, version, events, receipts, scheduled }),
+    const entryOf = (stored: ReadonlyArray<RetentionWorld.Stored>, command: string) =>
+      Function.pipe(
+        stored,
+        Array.findLast((entry) => entry.command === command),
+        Option.map((entry) => ({
+          command,
+          version: entry.version,
+          events: entry.events,
+          receipts: entry.receipts,
+          scheduled: entry.scheduled,
+        })),
       );
 
     expect({
@@ -170,7 +193,7 @@ const erasesAnExpiredCase = scenario(
     }).toStrictEqual({
       erased: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
       alerted: ["review raised", "final-notice raised", "expired raised"],
-      erasures: [erased(8, 8, 9), ...purges([0, 0, 0, 0, 0])],
+      erasures: [erased({ events: 8, receipts: 8, scheduled: 9 }), ...purges([0, 0, 0, 0, 0])],
       confirmed: Option.some({ command: "ConfirmCaseErased", version: 8, events: [], receipts: [], scheduled: [] }),
       retryAfterExpiry: "MaintenanceTargetMissing",
       restarted: ["in-progress", ["profile"]],
@@ -184,25 +207,25 @@ const erasesAnExpiredCase = scenario(
       }),
     });
   }),
-);
+});
 
-const purgesAStuckAlert = scenario(
-  "purges the undelivered rows a stuck review alert holds through the expiry, and still raises the expiry alert",
-  "retention",
-  Effect.gen(function* () {
-    const userId = users.stuck;
+const purgesAStuckAlert = scenario({
+  title: "purges the undelivered rows a stuck review alert holds through the expiry, and still raises the expiry alert",
+  world: "retention",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.stuck;
 
     yield* openCase(userId);
-    yield* untilStarted(userId, "40 seconds");
-    const { erasures, alerts } = yield* settledErasure(userId, 1);
+    yield* untilStarted({ userId, within: "40 seconds" });
+    const { erasures, alerts } = yield* settledErasure({ userId, count: 1 });
     const erasedAt = erasures[0]?.step ?? Infinity;
 
     const raised = (when: (step: number) => boolean) =>
-      Array.dedupe(
-        Array.map(
-          Array.filter(alerts, ({ step }) => when(step)),
-          ({ stage, outcome }) => `${stage} ${outcome}`,
-        ),
+      Function.pipe(
+        alerts,
+        Array.filter((alert) => when(alert.step)),
+        Array.map((alert) => `${alert.stage} ${alert.outcome}`),
+        Array.dedupe,
       );
 
     expect({
@@ -215,24 +238,26 @@ const purgesAStuckAlert = scenario(
       afterErase: ["expired raised"],
     });
   }),
-);
+});
 
-const retriesAFailedExpiryAlert = scenario(
-  "retries an expiry alert whose first raise fails after the erase, raising it at least once before the erase is confirmed",
-  "retention",
-  Effect.gen(function* () {
-    const userId = users.flaky;
+const retriesAFailedExpiryAlert = scenario({
+  title:
+    "retries an expiry alert whose first raise fails after the erase, raising it at least once before the erase is confirmed",
+  world: "retention",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.flaky;
 
     yield* openCase(userId);
-    const erasedState = yield* untilStarted(userId, "90 seconds");
-    const records = yield* settledErasure(userId, 2);
+    const erasedState = yield* untilStarted({ userId, within: "90 seconds" });
+    const records = yield* settledErasure({ userId, count: 2 });
 
     expect({
       erased: erasedState?._tag ?? null,
       alerted: outcomes(records.alerts),
-      erases: Array.map(
-        Array.filter(records.erasures, ({ call }) => call === "eraseHistory"),
-        ({ result }) => result,
+      erases: Function.pipe(
+        records.erasures,
+        Array.filter((erasure) => erasure.call === "eraseHistory"),
+        Array.map((erasure) => erasure.result),
       ),
     }).toStrictEqual({
       erased: "NotStarted",
@@ -243,38 +268,42 @@ const retriesAFailedExpiryAlert = scenario(
       ],
     });
   }),
-);
+});
 
-const letsALateWriteLand = scenario(
-  "lets an account write that lands after expiry mark the account, records nothing from it, and still erases the case",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.heldWrite;
+const letsALateWriteLand = scenario({
+  title:
+    "lets an account write that lands after expiry mark the account, records nothing from it, and still erases the case",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.heldWrite;
     const driver = yield* ScenarioDriver;
 
     yield* openCase(userId);
-    yield* untilState(userId, caseOpened, "20 seconds");
+    yield* untilState({ userId, reached: caseOpened, within: "20 seconds" });
     const retried = yield* driver.retry({ userId });
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "40 seconds");
-    const records = yield* settledErasure(userId, 1);
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "40 seconds" });
+    const records = yield* settledErasure({ userId, count: 1 });
     const left = yield* driver.residue({ userId, through: 9 });
 
     const [, late] = records.writes;
     const erasedAt = records.erasures[0]?.step ?? 0;
 
-    const erasingAt = Array.findFirst(records.runs, ({ policy }) => policy === "CaseErasure").pipe(
-      Option.map(({ startedAt }) => startedAt),
+    const erasingAt = Function.pipe(
+      records.runs,
+      Array.findFirst((run) => run.policy === "CaseErasure"),
+      Option.map((run) => run.startedAt),
       Option.getOrElse(() => Infinity),
     );
 
     expect({
       retried,
-      written: Array.map(records.writes, ({ outcome }) => outcome),
+      written: Array.map(records.writes, (write) => write.outcome),
       landedAfterTheExpiryCommitted: (late?.endedAt ?? 0) > erasingAt,
       landedBeforeTheErase: (late?.endedAt ?? Infinity) < erasedAt,
-      decided: Array.filter(
-        Array.map(records.stored, ({ command }) => command),
-        (command) => ["ExpireAccountCase", "CompleteOnboarding", "ConfirmCaseErased"].includes(command),
+      decided: Function.pipe(
+        records.stored,
+        Array.map((entry) => entry.command),
+        Array.filter((command) => ["ExpireAccountCase", "CompleteOnboarding", "ConfirmCaseErased"].includes(command)),
       ),
       completed: handled(records.stored, "CompleteOnboarding"),
       confirmed: handled(records.stored, "ConfirmCaseErased"),
@@ -290,19 +319,19 @@ const letsALateWriteLand = scenario(
       decided: ["ExpireAccountCase", "CompleteOnboarding", "ConfirmCaseErased"],
       completed: [{ version: 9, outbox: [], recorded: [] }],
       confirmed: [{ version: 9, outbox: [], recorded: ["CaseErased"] }],
-      erasures: [erased(9, 12, 8), ...purges([0, 0, 0, 0, 0])],
+      erasures: [erased({ events: 9, receipts: 12, scheduled: 8 }), ...purges([0, 0, 0, 0, 0])],
       alerted: ["review raised", "final-notice raised", "expired raised"],
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
       residue: noResidue,
     });
   }),
-);
+});
 
-const sendsNoLateReminder = scenario(
-  "sends no mail for a reminder a drain already listed when the erase deleted its row",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.lateMail;
+const sendsNoLateReminder = scenario({
+  title: "sends no mail for a reminder a drain already listed when the erase deleted its row",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.lateMail;
     const target = UserId.make(userId);
     const driver = yield* ScenarioDriver;
     const { api } = driver;
@@ -311,58 +340,61 @@ const sendsNoLateReminder = scenario(
     yield* api.AcceptTerms({ userId: target }, as(userId));
     yield* driver.until({
       read: driver.records({ userId }),
-      done: ({ runs }) => Array.some(runs, (run) => run.policy === "ReminderDelivery" && run.held),
+      done: (records) => Array.some(records.runs, (run) => run.policy === "ReminderDelivery" && run.held),
       within: "20 seconds",
     });
     yield* api.Submit({ userId: target }, as(userId));
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "40 seconds");
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "40 seconds" });
 
     const records = yield* driver.until({
       read: driver.records({ userId }),
-      done: ({ runs }) => Array.some(runs, (run) => run.policy === "ReminderDelivery" && run.outcome === "ok"),
+      done: (current) => Array.some(current.runs, (run) => run.policy === "ReminderDelivery" && run.outcome === "ok"),
       within: "20 seconds",
     });
 
-    const purgedAt = Array.findFirst(records.erasures, ({ call }) => call === "purgeInbox ReminderDelivery").pipe(
-      Option.map(({ step }) => step),
+    const purgedAt = Function.pipe(
+      records.erasures,
+      Array.findFirst((erasure) => erasure.call === "purgeInbox ReminderDelivery"),
+      Option.map((erasure) => erasure.step),
       Option.getOrElse(() => Infinity),
     );
 
     expect({
-      reminders: Array.map(
-        Array.filter(records.runs, (run) => run.policy === "ReminderDelivery"),
-        ({ seq, tag, held, outcome, ranAt }) => ({
-          seq,
-          tag,
-          held,
-          outcome,
-          ranAfterThePurge: (ranAt ?? 0) > purgedAt,
-        }),
+      reminders: Function.pipe(
+        records.runs,
+        Array.filter((run) => run.policy === "ReminderDelivery"),
+        Array.map((run) => ({
+          seq: run.seq,
+          tag: run.tag,
+          held: run.held,
+          outcome: run.outcome,
+          ranAfterThePurge: (run.ranAt ?? 0) > purgedAt,
+        })),
       ),
       erasures: calls(records.erasures),
       sent: records.mail,
       state,
     }).toStrictEqual({
       reminders: [{ seq: 3, tag: "ReminderDue", held: true, outcome: "ok", ranAfterThePurge: true }],
-      erasures: [erased(8, 9, 7), ...purges([0, 0, 1, 0, 0])],
+      erasures: [erased({ events: 8, receipts: 9, scheduled: 7 }), ...purges([0, 0, 1, 0, 0])],
       sent: [],
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
     });
   }),
-);
+});
 
-const refusesARetryAtExpiry = scenario(
-  "refuses a maintenance retry while the case is expired and after it is erased",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.retryAtExpiry;
+const refusesARetryAtExpiry = scenario({
+  title: "refuses a maintenance retry while the case is expired and after it is erased",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.retryAtExpiry;
     const driver = yield* ScenarioDriver;
 
     yield* openCase(userId);
-    const expired = yield* untilState(userId, Predicate.isTagged("Expired"), "40 seconds");
+    const expired = yield* untilState({ userId, reached: Predicate.isTagged("Expired"), within: "40 seconds" });
     const whileExpired = yield* driver.retry({ userId });
     yield* driver.release({ userId });
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "20 seconds");
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "20 seconds" });
     const afterErase = yield* driver.retry({ userId });
     const records = yield* driver.records({ userId });
 
@@ -381,22 +413,22 @@ const refusesARetryAtExpiry = scenario(
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
     });
   }),
-);
+});
 
-const erasesNothingOfANewerCase = scenario(
-  "erases nothing of a newer case when the old case's erasure is redelivered after the user started again",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.restart;
+const erasesNothingOfANewerCase = scenario({
+  title: "erases nothing of a newer case when the old case's erasure is redelivered after the user started again",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.restart;
     const target = UserId.make(userId);
     const driver = yield* ScenarioDriver;
     const { api } = driver;
 
     yield* openCase(userId);
-    yield* untilState(userId, Predicate.isTagged("NotStarted"), "40 seconds");
+    yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "40 seconds" });
     yield* driver.until({
       read: driver.records({ userId }),
-      done: ({ runs }) => Array.some(erasureRuns(runs), ({ held }) => held),
+      done: (records) => Array.some(erasureRuns(records.runs), (run) => run.held),
       within: "30 seconds",
     });
 
@@ -405,18 +437,18 @@ const erasesNothingOfANewerCase = scenario(
     yield* api.AcceptTerms({ userId: target }, as(userId));
     yield* api.Submit({ userId: target }, as(userId));
 
-    const state = yield* untilState(
+    const state = yield* untilState({
       userId,
-      (current) => Predicate.isTagged(current, "NotStarted") && current.reminders === "stopped",
-      "60 seconds",
-    );
+      reached: (current) => Predicate.isTagged(current, "NotStarted") && current.reminders === "stopped",
+      within: "60 seconds",
+    });
 
-    const records = yield* settledErasure(userId, 3);
-    const [, redelivery] = Array.filter(records.runs, ({ policy }) => policy === "CaseErasure");
+    const records = yield* settledErasure({ userId, count: 3 });
+    const [, redelivery] = Array.filter(records.runs, (run) => run.policy === "CaseErasure");
     const [, newerCaseArmed] = records.armedExpiries;
 
     expect({
-      armed: Array.map(records.armedExpiries, ({ commandId }) => commandId),
+      armed: Array.map(records.armedExpiries, (armed) => armed.commandId),
       redeliveryRanAfterTheNewerCaseArmed: (redelivery?.ranAt ?? 0) > (newerCaseArmed?.step ?? Infinity),
       erasing: erasureRuns(records.runs),
       erasures: calls(records.erasures),
@@ -430,7 +462,12 @@ const erasesNothingOfANewerCase = scenario(
         { seq: 8, held: true, outcome: "ok" },
         { seq: 17, held: false, outcome: "ok" },
       ],
-      erasures: [erased(8, 10, 7), ...purges([0, 0, 0, 0, 0]), erased(9, 12, 10), ...purges([0, 0, 0, 0, 0])],
+      erasures: [
+        erased({ events: 8, receipts: 10, scheduled: 7 }),
+        ...purges([0, 0, 0, 0, 0]),
+        erased({ events: 9, receipts: 12, scheduled: 10 }),
+        ...purges([0, 0, 0, 0, 0]),
+      ],
       alerted: [
         "review raised",
         "final-notice raised",
@@ -442,17 +479,17 @@ const erasesNothingOfANewerCase = scenario(
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
     });
   }),
-);
+});
 
-const acknowledgesAVersionZeroErasure = scenario(
-  "acknowledges an erasure delivered to an object that never wrote, and the store answers Behind there",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.versionZero;
+const acknowledgesAVersionZeroErasure = scenario({
+  title: "acknowledges an erasure delivered to an object that never wrote, and the store answers Behind there",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.versionZero;
     const driver = yield* ScenarioDriver;
 
     yield* driver.deliverToVersionZero({ userId });
-    const delivered = yield* settledErasure(userId, 1);
+    const delivered = yield* settledErasure({ userId, count: 1 });
     const left = yield* driver.residue({ userId, through: 8 });
     const behind = yield* driver.eraseVersionZero({ userId });
     const state = yield* driver.state({ userId });
@@ -478,28 +515,29 @@ const acknowledgesAVersionZeroErasure = scenario(
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
     });
   }),
-);
+});
 
-const convergesAfterACrashedErase = scenario(
-  "converges after a crash between the history erase and the inbox purges, raising the expiry alert once",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.crashAfterErase;
+const convergesAfterACrashedErase = scenario({
+  title: "converges after a crash between the history erase and the inbox purges, raising the expiry alert once",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.crashAfterErase;
     const driver = yield* ScenarioDriver;
 
     yield* openCase(userId);
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "60 seconds");
-    const records = yield* settledErasure(userId, 2);
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "60 seconds" });
+    const records = yield* settledErasure({ userId, count: 2 });
     const left = yield* driver.residue({ userId, through: 8 });
     const erasedAt = records.erasures[0]?.step ?? Infinity;
 
     expect({
       erasing: erasureRuns(records.runs),
       erasures: calls(records.erasures),
-      alertedAfterTheErase: outcomes(Array.filter(records.alerts, ({ step }) => step > erasedAt)),
-      alertRunsAfterTheErase: Array.map(
-        Array.filter(records.runs, (run) => run.policy === "AccountCaseAlerts" && run.startedAt > erasedAt),
-        ({ seq, outcome }) => ({ seq, outcome }),
+      alertedAfterTheErase: outcomes(Array.filter(records.alerts, (alert) => alert.step > erasedAt)),
+      alertRunsAfterTheErase: Function.pipe(
+        records.runs,
+        Array.filter((run) => run.policy === "AccountCaseAlerts" && run.startedAt > erasedAt),
+        Array.map((run) => ({ seq: run.seq, outcome: run.outcome })),
       ),
       state,
       residue: left,
@@ -508,7 +546,11 @@ const convergesAfterACrashedErase = scenario(
         { seq: 8, held: false, outcome: "failed" },
         { seq: 8, held: false, outcome: "ok" },
       ],
-      erasures: [erased(8, 10, 7), erased(0, 0, 0), ...purges([0, 0, 0, 0, 0])],
+      erasures: [
+        erased({ events: 8, receipts: 10, scheduled: 7 }),
+        erased({ events: 0, receipts: 0, scheduled: 0 }),
+        ...purges([0, 0, 0, 0, 0]),
+      ],
       alertedAfterTheErase: ["expired raised"],
       alertRunsAfterTheErase: [
         { seq: 6, outcome: "ok" },
@@ -518,17 +560,17 @@ const convergesAfterACrashedErase = scenario(
       residue: noResidue,
     });
   }),
-);
+});
 
-const raisesALostAlertAgain = scenario(
-  "raises the expiry alert again when its first raise landed but its answer was lost",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.crashAfterAlert;
+const raisesALostAlertAgain = scenario({
+  title: "raises the expiry alert again when its first raise landed but its answer was lost",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.crashAfterAlert;
 
     yield* openCase(userId);
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "60 seconds");
-    const records = yield* settledErasure(userId, 2);
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "60 seconds" });
+    const records = yield* settledErasure({ userId, count: 2 });
 
     expect({
       erasing: erasureRuns(records.runs),
@@ -540,23 +582,28 @@ const raisesALostAlertAgain = scenario(
         { seq: 8, held: false, outcome: "failed" },
         { seq: 8, held: false, outcome: "ok" },
       ],
-      erasures: [erased(8, 10, 7), ...purges([0, 0, 0, 0, 0]), erased(0, 0, 0), ...purges([0, 0, 0, 0, 0])],
+      erasures: [
+        erased({ events: 8, receipts: 10, scheduled: 7 }),
+        ...purges([0, 0, 0, 0, 0]),
+        erased({ events: 0, receipts: 0, scheduled: 0 }),
+        ...purges([0, 0, 0, 0, 0]),
+      ],
       alerted: ["review raised", "final-notice raised", "expired raised", "expired raised"],
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
     });
   }),
-);
+});
 
-const acknowledgesAConfirmedRedelivery = scenario(
-  "acknowledges a redelivered erasure whose confirmation committed before the crash, erasing nothing more",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.crashAfterConfirm;
+const acknowledgesAConfirmedRedelivery = scenario({
+  title: "acknowledges a redelivered erasure whose confirmation committed before the crash, erasing nothing more",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.crashAfterConfirm;
     const driver = yield* ScenarioDriver;
 
     yield* openCase(userId);
-    const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "40 seconds");
-    const records = yield* settledErasure(userId, 2);
+    const state = yield* untilState({ userId, reached: Predicate.isTagged("NotStarted"), within: "40 seconds" });
+    const records = yield* settledErasure({ userId, count: 2 });
     const left = yield* driver.residue({ userId, through: 8 });
 
     expect({
@@ -571,35 +618,34 @@ const acknowledgesAConfirmedRedelivery = scenario(
         { seq: 8, held: false, outcome: "crashed" },
         { seq: 8, held: false, outcome: "ok" },
       ],
-      erasures: [erased(8, 10, 7), ...purges([0, 0, 0, 0, 0])],
+      erasures: [erased({ events: 8, receipts: 10, scheduled: 7 }), ...purges([0, 0, 0, 0, 0])],
       alerted: ["review raised", "final-notice raised", "expired raised"],
       confirmed: [{ version: 8, outbox: [], recorded: ["CaseErased"] }],
       state: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
       residue: noResidue,
     });
   }),
-);
+});
 
-/**
- * The case that raced on workerd. Its order rests on two holds in the world, not on time: the case's timers arm only
- * after CompleteOnboarding committed, and the crashed erase's redelivery waits for `release`.
- */
-const repeatsAResolvedErase = scenario(
-  "repeats a resolved erase after a crash, deleting the receipts later no-op commands stored, and a resend records nothing",
-  "faults",
-  Effect.gen(function* () {
-    const userId = users.resolved;
+// The case that raced on workerd: its order rests on two holds in the world, not on time (case timers arm only after
+// CompleteOnboarding commits, and the crashed erase's redelivery waits for `release`).
+const repeatsAResolvedErase = scenario({
+  title:
+    "repeats a resolved erase after a crash, deleting the receipts later no-op commands stored, and a resend records nothing",
+  world: "faults",
+  body: Effect.gen(function* () {
+    const userId = RetentionWorld.users.resolved;
     const target = UserId.make(userId);
     const driver = yield* ScenarioDriver;
     const { api } = driver;
 
     yield* openCase(userId);
-    yield* untilState(userId, caseOpened, "20 seconds");
+    yield* untilState({ userId, reached: caseOpened, within: "20 seconds" });
     const retried = yield* driver.retry({ userId });
-    yield* untilState(userId, Predicate.isTagged("Completed"), "20 seconds");
+    yield* untilState({ userId, reached: Predicate.isTagged("Completed"), within: "20 seconds" });
     yield* driver.until({
       read: driver.records({ userId }),
-      done: ({ runs }) => Array.some(erasureRuns(runs), ({ outcome }) => outcome === "crashed"),
+      done: (records) => Array.some(erasureRuns(records.runs), (run) => run.outcome === "crashed"),
       within: "40 seconds",
     });
 
@@ -611,7 +657,7 @@ const repeatsAResolvedErase = scenario(
     yield* api.StopReminders({ userId: target }, { commandId: stopId, ...as(userId) });
 
     yield* driver.release({ userId });
-    yield* settledErasure(userId, 2);
+    yield* settledErasure({ userId, count: 2 });
     const resent = yield* api.Submit({ userId: target }, { commandId: submitId, ...as(userId) });
     const retriedAfterErase = yield* driver.retry({ userId });
     const state = yield* driver.state({ userId });
@@ -633,7 +679,12 @@ const repeatsAResolvedErase = scenario(
         { seq: 8, held: false, outcome: "crashed" },
         { seq: 8, held: true, outcome: "ok" },
       ],
-      erasures: [erased(8, 12, 0), ...purges([0, 0, 0, 0, 0]), erased(0, 3, 0), ...purges([0, 0, 0, 0, 0])],
+      erasures: [
+        erased({ events: 8, receipts: 12, scheduled: 0 }),
+        ...purges([0, 0, 0, 0, 0]),
+        erased({ events: 0, receipts: 3, scheduled: 0 }),
+        ...purges([0, 0, 0, 0, 0]),
+      ],
       alerted: [],
       noOps: [8, 8, "completed"],
       submits: [
@@ -646,9 +697,9 @@ const repeatsAResolvedErase = scenario(
       state: ["Completed", profile, false],
     });
   }),
-);
+});
 
-/** Every retention scenario, in the order both modes register them. */
+/** Every retention scenario in the order both fast and full runners register them. */
 export const scenarios: ReadonlyArray<Scenario> = [
   erasesAnExpiredCase,
   purgesAStuckAlert,

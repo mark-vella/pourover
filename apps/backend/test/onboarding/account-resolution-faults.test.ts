@@ -10,7 +10,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { type AggregateKit, Platform, type SendResult } from "@alchemy.run/domain/Platform";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { AccountNotWritable, AccountStatus } from "@pourover/onboarding/AccountStatus.external";
 import { accountCaseTimings } from "@pourover/onboarding/Client/AccountCase";
@@ -25,18 +25,15 @@ import { AccountCaseAlertLive } from "../../src/onboarding/AccountCaseAlert.ts";
 import { HostedCaseStore } from "../../src/onboarding/CaseStore.ts";
 import { composeOnboarding } from "../../src/onboarding/composeOnboarding.ts";
 import { CookieActorLookup } from "../support/CookieActorLookup.ts";
-import { HostClock, HostProcess, HostQueues, layerHost, layerPlatform } from "../support/InProcessCloudflare.ts";
+import * as InProcessCloudflare from "../support/InProcessCloudflare.ts";
 
-/** Where a resolution send fails: before the aggregate commits it, or after, losing only its answer. */
+/** Fault injection point for a resolution send: before the aggregate commits, or after committing when the answer is lost. */
 type Fault = "before-commit" | "after-commit";
 
-/** One recorded event of a process, at its virtual time. */
+/** Recorded event of a release process with its virtual timestamp and outcome. */
 type Entry = { readonly at: number; readonly result: string };
 
-/**
- * What one release's process recorded, by user id: its account writes, its RequireAccountResolution sends, and each
- * command its aggregates decided.
- */
+/** Recorded per-user account writes, resolution sends, and decided commands for one release process. */
 interface Records {
   readonly writes: Record<string, globalThis.Array<number>>;
   readonly sends: Record<string, globalThis.Array<Entry>>;
@@ -45,22 +42,19 @@ interface Records {
 
 const makeRecords = (): Records => ({ writes: {}, sends: {}, decided: {} });
 
-/**
- * Past a delivery's first retry, 2 s after its failure, short of the second, 4 s after that (defaultRetryPolicy in alchemy
- * src/Workers/Workerd/AlarmCallback.ts).
- */
+/** Duration past a delivery's first retry (2 s) and short of its second (4 s later; `defaultRetryPolicy` in alchemy `src/Workers/Workerd/AlarmCallback.ts`). */
 const pastFirstRetry = Duration.seconds(5);
 
-/** Past the 2-minute recheck that AccountWrite schedules (recheckAfter in packages/onboarding/src/Client/AccountWrite.policy.ts). */
+/** Duration past the 2-minute recheck that `AccountWrite` schedules (`recheckAfter` in `packages/onboarding/src/Client/AccountWrite.policy.ts`). */
 const pastRecheck = Duration.seconds(150);
 
 const unwritableAccountStatus = (records: Records) =>
   AccountStatus.toLayer(
     Effect.succeed({
       deleteAuthUser: () => Effect.die("this world deletes no account"),
-      markOnboarded: Effect.fnUntraced(function* ({ userId }) {
+      markOnboarded: Effect.fnUntraced(function* (input) {
         const at = yield* Clock.currentTimeMillis;
-        (records.writes[userId] ??= []).push(at);
+        (records.writes[input.userId] ??= []).push(at);
 
         return yield* AccountNotWritable.make({ reason: "missing-user" });
       }),
@@ -69,12 +63,17 @@ const unwritableAccountStatus = (records: Records) =>
 
 const isRequireAccountResolution = Schema.is(Schema.TaggedStruct("RequireAccountResolution", {}));
 
-const resultOf = (result: SendResult) =>
-  Predicate.isTagged(result, "Rejected")
-    ? `rejected ${Predicate.isTagged(result.rejection, "AccountResolutionDisabled") ? "AccountResolutionDisabled" : "other"}`
-    : "accepted";
+const resultOf = (result: SendResult) => {
+  if (!Predicate.isTagged(result, "Rejected")) {
+    return "accepted";
+  }
 
-/** The kit with each command its decide runs recorded in this process, with the events it decided. */
+  return Predicate.isTagged(result.rejection, "AccountResolutionDisabled")
+    ? "rejected AccountResolutionDisabled"
+    : "rejected other";
+};
+
+/** Wraps an aggregate kit to record each decided command and its outcome in `records`. */
 const decidedBy = (records: Records, kit: AggregateKit): AggregateKit => ({
   ...kit,
   handle: (input) =>
@@ -92,7 +91,7 @@ const decidedBy = (records: Records, kit: AggregateKit): AggregateKit => ({
     ),
 });
 
-/** The platform with every RequireAccountResolution send recorded, and failed once per user as `faults` names. */
+/** Builds a `Platform` layer that records every `RequireAccountResolution` send and injects one fault per user in `faults`. */
 const failingResolutionSends = (records: Records, faults: Map<string, Fault>) =>
   Layer.effect(
     Platform,
@@ -117,10 +116,10 @@ const failingResolutionSends = (records: Records, faults: Map<string, Fault>) =>
                       Effect.sync(() => void (records.sends[id] ??= []).push({ at, result })),
                     );
 
-                  const fault = Option.fromNullishOr(faults.get(id));
+                  const maybeFault = Option.fromNullishOr(faults.get(id));
                   faults.delete(id);
 
-                  if (Option.contains(fault, "before-commit")) {
+                  if (Option.contains(maybeFault, "before-commit")) {
                     yield* record("lost before commit");
 
                     return yield* Effect.die("injected: resolution send lost before its commit");
@@ -128,7 +127,7 @@ const failingResolutionSends = (records: Records, faults: Map<string, Fault>) =>
 
                   const result = yield* store.send(id, command, meta);
 
-                  if (Option.contains(fault, "after-commit")) {
+                  if (Option.contains(maybeFault, "after-commit")) {
                     yield* record(`${resultOf(result)}, answer lost`);
 
                     return yield* Effect.die("injected: resolution answer lost after its commit");
@@ -144,36 +143,27 @@ const failingResolutionSends = (records: Records, faults: Map<string, Fault>) =>
     }),
   );
 
-/**
- * One release's process on `host`: the onboarding model with `accountResolution` as its parsed ACCOUNT_RESOLUTION, as
- * the Onboarding Worker reads it at init, over an account that is never writable.
- */
+/** Builds one release process on `host` with the given `ACCOUNT_RESOLUTION` mode over an unwritable account status. */
 const release = (
-  host: Context.Context<Layer.Success<typeof layerHost>>,
-  {
-    accountResolution,
-    records,
-    faults,
-  }: {
+  host: Context.Context<Layer.Success<typeof InProcessCloudflare.layerHost>>,
+  options: {
     readonly accountResolution: AccountResolution;
     readonly records: Records;
     readonly faults: Map<string, Fault>;
   },
 ) =>
   Layer.build(
-    composeOnboarding(accountResolution, accountCaseTimings).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          CookieActorLookup,
-          unwritableAccountStatus(records),
-          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-          ReminderOffsets.layer,
-          HostedCaseStore,
-          AccountCaseAlertLive,
-        ),
-      ),
-      Layer.provide(failingResolutionSends(records, faults)),
-      Layer.provide(layerPlatform),
+    composeOnboarding(options.accountResolution, accountCaseTimings).pipe(
+      Layer.provide([
+        CookieActorLookup,
+        unwritableAccountStatus(options.records),
+        ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+        ReminderOffsets.layer,
+        HostedCaseStore,
+        AccountCaseAlertLive,
+      ]),
+      Layer.provide(failingResolutionSends(options.records, options.faults)),
+      Layer.provide(InProcessCloudflare.layerPlatform),
       Layer.provideMerge(Layer.succeedContext(host)),
     ),
   );
@@ -202,108 +192,133 @@ const accountWriteOf = Effect.fnUntraced(function* (userId: string) {
 
 const accountWritesOf = (userIds: ReadonlyArray<string>) => Effect.forEach(userIds, accountWriteOf, { concurrency: 1 });
 
-/** A user's writes, sends and decided commands, each counted from `from`. */
-const recordedFrom = (records: Records, userId: string, from: number) => ({
-  writes: Array.map(records.writes[userId] ?? [], (at) => at - from),
-  sends: Array.map(records.sends[userId] ?? [], ({ at, result }) => `${at - from}: ${result}`),
-  decided: Array.map(records.decided[userId] ?? [], ({ at, result }) => `${at - from}: ${result}`),
+/** Returns a user's recorded writes, sends, and decided commands with timestamps relative to `from`. */
+const recordedFrom = (records: Records, input: { readonly userId: string; readonly from: number }) => ({
+  writes: Array.map(records.writes[input.userId] ?? [], (at) => at - input.from),
+  sends: Array.map(records.sends[input.userId] ?? [], (entry) => `${entry.at - input.from}: ${entry.result}`),
+  decided: Array.map(records.decided[input.userId] ?? [], (entry) => `${entry.at - input.from}: ${entry.result}`),
 });
 
-describe("account resolution faults", () => {
-  it.effect(
-    "saves a resolution whose send failed before or after its commit without a resubmit, and keeps it across a restart that rolls the writer back",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* Layer.build(layerHost);
-        const clock = Context.get(host, HostClock);
-        const queues = Context.get(host, HostQueues);
-        const recording = makeRecords();
-        const rolledBack = makeRecords();
+it.effect(
+  "saves a resolution whose send failed before or after its commit without a resubmit, and keeps it across a restart that rolls the writer back",
+  () =>
+    Effect.gen(function* () {
+      const host = yield* Layer.build(InProcessCloudflare.layerHost);
+      const clock = Context.get(host, InProcessCloudflare.HostClock);
+      const queues = Context.get(host, InProcessCloudflare.HostQueues);
+      const recording = makeRecords();
+      const rolledBack = makeRecords();
 
-        const writer = yield* release(host, {
-          accountResolution: "record",
-          records: recording,
-          faults: new Map([
-            ["u-precommit", "before-commit"],
-            ["u-lost", "after-commit"],
-          ]),
-        });
+      const writer = yield* release(host, {
+        accountResolution: "record",
+        records: recording,
+        faults: new Map([
+          ["u-precommit", "before-commit"],
+          ["u-lost", "after-commit"],
+        ]),
+      });
 
-        const { submittedAt, saved } = yield* Effect.gen(function* () {
-          const at = yield* Clock.currentTimeMillis;
-          yield* submitted("u-precommit");
-          yield* submitted("u-lost");
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
+      const { submittedAt, saved } = yield* Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        yield* submitted("u-precommit");
+        yield* submitted("u-lost");
+        yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
 
-          const savedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
+        const savedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
 
-          return { submittedAt: at, saved: savedStates };
-        }).pipe(Effect.provideContext(writer));
+        return { submittedAt: at, saved: savedStates };
+      }).pipe(Effect.provideContext(writer));
 
-        const beforeRestart = {
-          precommit: recordedFrom(recording, "u-precommit", submittedAt),
-          lost: recordedFrom(recording, "u-lost", submittedAt),
+      const beforeRestart = {
+        precommit: recordedFrom(recording, { userId: "u-precommit", from: submittedAt }),
+        lost: recordedFrom(recording, { userId: "u-lost", from: submittedAt }),
+      };
+
+      // The rolled-back release: no ACCOUNT_RESOLUTION binding, which readAccountResolution reads as retry.
+      const reader = yield* release(host, { accountResolution: "retry", records: rolledBack, faults: new Map() });
+      yield* Context.get(host, InProcessCloudflare.HostProcess).restart;
+
+      const { retained, afterSubmittedAt, after, kept, nextAlarms } = yield* Effect.gen(function* () {
+        const retainedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
+        const at = yield* Clock.currentTimeMillis;
+        yield* submitted("u-after");
+        yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
+        const afterState = yield* accountWriteOf("u-after");
+        const afterRecords = recordedFrom(rolledBack, { userId: "u-after", from: at });
+
+        yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(submittedAt), pastRecheck) });
+        const keptStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
+
+        const alarms = yield* Effect.forEach(
+          ["u-precommit", "u-lost"],
+          (userId) =>
+            Effect.map(
+              queues.queueOf({
+                object: `Onboarding.Domain/Onboarding.ClientOnboardingAggregate/${userId}`,
+                queue: "outbox",
+              }),
+              (queue) => (queue.alarm === null ? null : queue.alarm - submittedAt),
+            ),
+          { concurrency: 1 },
+        );
+
+        return {
+          retained: retainedStates,
+          afterSubmittedAt: at - submittedAt,
+          after: { state: afterState, ...afterRecords },
+          kept: keptStates,
+          nextAlarms: alarms,
         };
+      }).pipe(Effect.provideContext(reader));
 
-        // The rolled-back release: no ACCOUNT_RESOLUTION binding, which readAccountResolution reads as retry.
-        const reader = yield* release(host, { accountResolution: "retry", records: rolledBack, faults: new Map() });
-        yield* Context.get(host, HostProcess).restart;
-
-        const { retained, afterSubmittedAt, after, kept, nextAlarms } = yield* Effect.gen(function* () {
-          const retainedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
-          const at = yield* Clock.currentTimeMillis;
-          yield* submitted("u-after");
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
-          const afterState = yield* accountWriteOf("u-after");
-          const afterRecords = recordedFrom(rolledBack, "u-after", at);
-
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(submittedAt), pastRecheck) });
-          const keptStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
-
-          const alarms = yield* Effect.forEach(
-            ["u-precommit", "u-lost"],
-            (userId) =>
-              Effect.map(
-                queues.queueOf({
-                  object: `Onboarding.Domain/Onboarding.ClientOnboardingAggregate/${userId}`,
-                  queue: "outbox",
-                }),
-                ({ alarm }) => (alarm === null ? null : alarm - submittedAt),
-              ),
-            { concurrency: 1 },
-          );
-
-          return {
-            retained: retainedStates,
-            afterSubmittedAt: at - submittedAt,
-            after: { state: afterState, ...afterRecords },
-            kept: keptStates,
-            nextAlarms: alarms,
-          };
-        }).pipe(Effect.provideContext(reader));
-
-        expect({
-          saved,
-          beforeRestart,
-          afterRestart: {
-            writer: {
-              precommit: recordedFrom(recording, "u-precommit", submittedAt),
-              lost: recordedFrom(recording, "u-lost", submittedAt),
-            },
-            reader: {
-              precommit: recordedFrom(rolledBack, "u-precommit", submittedAt),
-              lost: recordedFrom(rolledBack, "u-lost", submittedAt),
-            },
+      expect({
+        saved,
+        beforeRestart,
+        afterRestart: {
+          writer: {
+            precommit: recordedFrom(recording, { userId: "u-precommit", from: submittedAt }),
+            lost: recordedFrom(recording, { userId: "u-lost", from: submittedAt }),
           },
-          retained,
-          afterSubmittedAt,
-          after,
-          kept,
-          nextAlarms,
-        }).toStrictEqual({
-          saved: ["ResolutionRequired 1", "ResolutionRequired 1"],
-          // The send lost before its commit never reached decide; the one whose answer was lost committed once.
-          beforeRestart: {
+          reader: {
+            precommit: recordedFrom(rolledBack, { userId: "u-precommit", from: submittedAt }),
+            lost: recordedFrom(rolledBack, { userId: "u-lost", from: submittedAt }),
+          },
+        },
+        retained,
+        afterSubmittedAt,
+        after,
+        kept,
+        nextAlarms,
+      }).toStrictEqual({
+        saved: ["ResolutionRequired 1", "ResolutionRequired 1"],
+        // The send lost before its commit never reached decide; the one whose answer was lost committed once.
+        beforeRestart: {
+          precommit: {
+            writes: [2, 2_002],
+            sends: ["2: lost before commit", "2002: accepted"],
+            decided: [
+              "0: SaveProfile 1 events",
+              "0: AcceptTerms 1 events",
+              "0: Submit 1 events",
+              "2002: RequireAccountResolution 1 events",
+            ],
+          },
+          lost: {
+            writes: [2],
+            sends: ["2: accepted, answer lost"],
+            decided: [
+              "0: SaveProfile 1 events",
+              "0: AcceptTerms 1 events",
+              "0: Submit 1 events",
+              "2: RequireAccountResolution 1 events",
+            ],
+          },
+        },
+        // The writer's process records nothing after the restart. The reader's runs each recheck at 120 s, which decides
+        // nothing for a resolved attempt, and writes neither account. These reader entries are the only proof the restart
+        // happened: `after` below passes with the restart removed, so keep them.
+        afterRestart: {
+          writer: {
             precommit: {
               writes: [2, 2_002],
               sends: ["2: lost before commit", "2002: accepted"],
@@ -325,57 +340,30 @@ describe("account resolution faults", () => {
               ],
             },
           },
-          // The writer's process records nothing after the restart. The reader's runs each recheck at 120 s, which decides
-          // nothing for a resolved attempt, and writes neither account. These reader entries are the only proof the restart
-          // happened: `after` below passes with the restart removed, so keep them.
-          afterRestart: {
-            writer: {
-              precommit: {
-                writes: [2, 2_002],
-                sends: ["2: lost before commit", "2002: accepted"],
-                decided: [
-                  "0: SaveProfile 1 events",
-                  "0: AcceptTerms 1 events",
-                  "0: Submit 1 events",
-                  "2002: RequireAccountResolution 1 events",
-                ],
-              },
-              lost: {
-                writes: [2],
-                sends: ["2: accepted, answer lost"],
-                decided: [
-                  "0: SaveProfile 1 events",
-                  "0: AcceptTerms 1 events",
-                  "0: Submit 1 events",
-                  "2: RequireAccountResolution 1 events",
-                ],
-              },
-            },
-            reader: {
-              precommit: { writes: [], sends: [], decided: ["120000: RecheckAccountWrite 0 events"] },
-              lost: { writes: [], sends: [], decided: ["120000: RecheckAccountWrite 0 events"] },
-            },
+          reader: {
+            precommit: { writes: [], sends: [], decided: ["120000: RecheckAccountWrite 0 events"] },
+            lost: { writes: [], sends: [], decided: ["120000: RecheckAccountWrite 0 events"] },
           },
-          retained: ["ResolutionRequired 1", "ResolutionRequired 1"],
-          afterSubmittedAt: 5_000,
-          // Without record, decide refuses the resolution, so the policy dies and its callback redelivers it 2 s later.
-          after: {
-            state: "Pending 1",
-            writes: [2, 2_002],
-            sends: ["2: rejected AccountResolutionDisabled", "2002: rejected AccountResolutionDisabled"],
-            decided: [
-              "0: SaveProfile 1 events",
-              "0: AcceptTerms 1 events",
-              "0: Submit 1 events",
-              "2: RequireAccountResolution rejected",
-              "2002: RequireAccountResolution rejected",
-            ],
-          },
-          kept: ["ResolutionRequired 1", "ResolutionRequired 1"],
-          // The recheck at 120 s has fired on the reader's process; the next alarm is the first reminder, 12 hours
-          // after the terms (ReminderOffsets.defaults).
-          nextAlarms: [43_200_000, 43_200_000],
-        });
-      }).pipe(Effect.scoped),
-  );
-});
+        },
+        retained: ["ResolutionRequired 1", "ResolutionRequired 1"],
+        afterSubmittedAt: 5_000,
+        // Without record, decide refuses the resolution, so the policy dies and its callback redelivers it 2 s later.
+        after: {
+          state: "Pending 1",
+          writes: [2, 2_002],
+          sends: ["2: rejected AccountResolutionDisabled", "2002: rejected AccountResolutionDisabled"],
+          decided: [
+            "0: SaveProfile 1 events",
+            "0: AcceptTerms 1 events",
+            "0: Submit 1 events",
+            "2: RequireAccountResolution rejected",
+            "2002: RequireAccountResolution rejected",
+          ],
+        },
+        kept: ["ResolutionRequired 1", "ResolutionRequired 1"],
+        // The recheck at 120 s has fired on the reader's process; the next alarm is the first reminder, 12 hours
+        // after the terms (ReminderOffsets.defaults).
+        nextAlarms: [43_200_000, 43_200_000],
+      });
+    }).pipe(Effect.scoped),
+);

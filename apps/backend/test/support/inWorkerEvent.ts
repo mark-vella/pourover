@@ -10,8 +10,11 @@ const runtime: Alchemy.BaseRuntimeContext = {
 };
 
 /**
- * Runs `effect` as the Onboarding Worker's event does, with the RuntimeContext every External System operation asks
- * for since Alchemy beta.88 (`Shape` in @alchemy.run/domain src/ExternalSystem.ts). Its `get` dies, so a read of a
- * runtime value fails the test.
+ * Combinator that provides a stub Onboarding Worker `RuntimeContext` whose `get` dies if read.
+ *
+ * **Details**
+ *
+ * Every External System operation requires `Alchemy.RuntimeContext` since Alchemy beta.88 (`Shape` in
+ * `@alchemy.run/domain src/ExternalSystem.ts`). Providing a failing `get` ensures tests detect unexpected runtime reads.
  */
 export const inWorkerEvent = Effect.provideService(Alchemy.RuntimeContext, runtime);

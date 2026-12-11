@@ -12,7 +12,9 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
+import * as Function from "effect/Function";
 import * as Headers from "effect/http/Headers";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as Layer from "effect/Layer";
@@ -31,15 +33,10 @@ import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 
-import { onboardingPlatform } from "../../src/onboarding/onboardingPlatform.ts";
-import {
-  type PersistedObject,
-  type PlantedFault,
-  fakeDurableObjectState,
-  isPlantedFailure,
-  persistedObject,
-} from "./fakeDurableObjectState.ts";
+import * as OnboardingPlatform from "../../src/onboarding/onboardingPlatform.ts";
+import * as FakeDurableObjectState from "./fakeDurableObjectState.ts";
 
+/** Virtual clock operations for advancing and settling the in-process Cloudflare host. */
 export interface HostClockService {
   /** Wait until the host has no task left to run: every fiber is done or parked on a virtual sleep. */
   readonly settle: Effect.Effect<void>;
@@ -50,13 +47,17 @@ export interface HostClockService {
 }
 
 /**
- * Virtual time for the in-process host, which starts at {@link hostEpoch}. `settle` and every advance die if a gated
- * section, a fake storage call or an alarm handler died meanwhile. `layer` builds it with the `Clock` and `Scheduler`
- * it shares state with, so it has no `make` or `layer` of its own.
+ * Virtual time service for the in-process host, starting at {@link hostEpoch}.
+ *
+ * `settle` and every advance die if a gated section, a fake storage call or an alarm handler died meanwhile. `layer`
+ * builds it with the `Clock` and `Scheduler` it shares state with, so it has no `make` or `layer` of its own.
  */
 export class HostClock extends Context.Service<HostClock, HostClockService>()(
   "@pourover/backend/test/support/InProcessCloudflare/HostClock",
 ) {}
+
+/** A lease as a queue stores it, or any other value, which Domain reads as corrupt. */
+type StoredLease = typeof StoredLease.Type;
 
 /** A drain's stored lease: an expiry, an owner with one, or any other text, which Domain reads as corrupt. */
 const StoredLease = Schema.Union([
@@ -65,40 +66,49 @@ const StoredLease = Schema.Union([
   Schema.String,
 ]);
 
+/** A queue drain's durable callback row in Alchemy's alarm scheduler. */
+type DrainRow = typeof DrainRow.Type;
+
 const DrainRow = Schema.Struct({
   version: Schema.String,
   runAt: Schema.Finite,
-  retryAt: Schema.NullOr(Schema.Finite),
+  retryAt: Schema.Finite.pipe(Schema.NullOr),
   attempts: Schema.Finite,
 });
+
+/** A delivery accepted by a policy's inbox, identified by source stream and sequence number. */
+export interface SeenDelivery {
+  readonly source: string;
+  readonly seq: number;
+}
 
 /** A hosted object's Domain queue, as a test reads it: times in epoch milliseconds, rows and markers by seq. */
 export interface QueueState {
   readonly lease: StoredLease | null;
   readonly alarm: number | null;
   /** The queue drain's durable callback rows in Alchemy's alarm scheduler. */
-  readonly drains: ReadonlyArray<typeof DrainRow.Type>;
+  readonly drains: ReadonlyArray<DrainRow>;
   /** The seqs of the rows staged and not yet acknowledged. */
   readonly rows: ReadonlyArray<number>;
   /** The deliveries a policy's inbox has accepted, by source stream and seq; none for an outbox. */
-  readonly seen: ReadonlyArray<{ readonly source: string; readonly seq: number }>;
+  readonly seen: ReadonlyArray<SeenDelivery>;
 }
 
 /** Domain's two queues: an aggregate's or View's outbox, and a policy's inbox. */
 type QueueName = "outbox" | "inbox";
 
 /**
- * The storage call a queue's drain makes at each step (`queue` in `@alchemy.run/domain/src/DurableObjects.ts`, as
- * patched): listing a page of its rows once it holds the lease, not its first look for any row, deleting a row it
- * acknowledges, deleting its lease as it releases it, and upserting its durable callback's row (`schedule` in
- * `alchemy/src/Workers/Workerd/AlarmCallback.ts`). `rescheduleDrain` matches every such upsert, each staging of rows
- * included, so plant it once the rows are staged to reach a busy drain's reschedule.
+ * Storage call that a queue drain makes at each lifecycle step.
+ *
+ * Maps to `queue` in `@alchemy.run/domain/src/DurableObjects.ts` (as patched): listing a page of its rows once it
+ * holds the lease (not its first look for any row), deleting a row it acknowledges, deleting its lease as it releases
+ * it, and upserting its durable callback's row (`schedule` in `alchemy/src/Workers/Workerd/AlarmCallback.ts`).
+ * `rescheduleDrain` matches every such upsert, each staging of rows included, so plant it once the rows are staged to
+ * reach a busy drain's reschedule.
  */
 type QueueStep = "listRows" | "acknowledgeRow" | "releaseLease" | "rescheduleDrain";
 
-/** A lease as a queue stores it, or any other value, which Domain reads as corrupt. */
-type StoredLease = typeof StoredLease.Type;
-
+/** Operations for inspecting and faulting hosted objects' Domain queues in tests. */
 export interface HostQueuesService {
   /** Reads one hosted object's queue without passing its gate or any planted fault. Dies if no such object exists. */
   readonly queueOf: (input: { readonly object: string; readonly queue: QueueName }) => Effect.Effect<QueueState>;
@@ -151,13 +161,15 @@ export class HostQueues extends Context.Service<HostQueues, HostQueuesService>()
   "@pourover/backend/test/support/InProcessCloudflare/HostQueues",
 ) {}
 
+/** Lifecycle control for restarting the hosted in-process worker over existing storage. */
 export interface HostProcessService {
   /**
-   * Replaces the hosted process once it is at rest, as a deploy replaces workerd's. Every object keeps its storage and
-   * native alarm and loses everything in memory, and its next event or alarm runs a new instance of the class the
-   * latest composition built on this host exported. Build that composition first. Dies if anything but the native
-   * alarms is still running once the host settles: a gated section, an alarm handler, a sleep, a pending task, work in
-   * `waitUntil`, or a defect no settle has reported.
+   * Replaces the hosted process once it is at rest, as a deploy replaces workerd's.
+   *
+   * Every object keeps its storage and native alarm and loses everything in memory, and its next event or alarm runs a
+   * new instance of the class the latest composition built on this host exported. Build that composition first. Dies
+   * if anything but the native alarms is still running once the host settles: a gated section, an alarm handler, a
+   * sleep, a pending task, work in `waitUntil`, or a defect no settle has reported.
    *
    * Unlike a deploy, it deletes no class: one that only an earlier composition exported still runs. And the earlier
    * composition's services stay callable, on the new instances. No test relies on either.
@@ -186,43 +198,41 @@ const queueSteps: globalThis.Record<
   QueueStep,
   (input: { readonly queue: QueueName; readonly call: StorageCall }) => boolean
 > = {
-  listRows: ({
-    queue,
-    call: {
-      method,
-      args: [options],
-    },
-  }) =>
-    method === "list" &&
-    Predicate.hasProperty(options, "prefix") &&
-    options.prefix === `${queue}:` &&
-    !(Predicate.hasProperty(options, "limit") && options.limit === 1),
-  acknowledgeRow: ({
-    queue,
-    call: {
-      method,
-      args: [key],
-    },
-  }) => method === "delete" && Predicate.isString(key) && String.startsWith(`${queue}:`)(key),
-  releaseLease: ({
-    queue,
-    call: {
-      method,
-      args: [key],
-    },
-  }) => method === "delete" && key === `${queue}-lease`,
-  rescheduleDrain: ({
-    queue,
-    call: {
-      method,
-      args: [query, callback, id],
-    },
-  }) =>
-    method === "sql.exec" &&
-    Predicate.isString(query) &&
-    String.includes("INSERT INTO alchemy_alarm_callbacks")(query) &&
-    callback === `domain:${queue}` &&
-    id === "drain",
+  listRows: (input) => {
+    const [options] = input.call.args;
+
+    return (
+      input.call.method === "list" &&
+      Predicate.hasProperty(options, "prefix") &&
+      options.prefix === `${input.queue}:` &&
+      !(Predicate.hasProperty(options, "limit") && options.limit === 1)
+    );
+  },
+  acknowledgeRow: (input) => {
+    const [key] = input.call.args;
+
+    return (
+      input.call.method === "delete" &&
+      Predicate.isString(key) &&
+      Function.pipe(key, String.startsWith(`${input.queue}:`))
+    );
+  },
+  releaseLease: (input) => {
+    const [key] = input.call.args;
+
+    return input.call.method === "delete" && key === `${input.queue}-lease`;
+  },
+  rescheduleDrain: (input) => {
+    const [query, callback, id] = input.call.args;
+
+    return (
+      input.call.method === "sql.exec" &&
+      Predicate.isString(query) &&
+      Function.pipe(query, String.includes("INSERT INTO alchemy_alarm_callbacks")) &&
+      callback === `domain:${input.queue}` &&
+      id === "drain"
+    );
+  },
 };
 
 const MAX_SETTLE_TURNS = 10_000;
@@ -256,7 +266,9 @@ const takeTraceContext = (args: ReadonlyArray<unknown>) => {
     : ([args, Option.none()] as const);
 };
 
-type NativeState = ReturnType<typeof fakeDurableObjectState>["native"];
+type FakeState = ReturnType<typeof FakeDurableObjectState.fakeDurableObjectState>;
+
+type NativeState = FakeState["native"];
 
 /** What a test may touch of a hosted object's native state: its input gate and its `waitUntil`. */
 export interface HostedObject {
@@ -268,14 +280,41 @@ export interface HostedObject {
 /** Test-only reach into the hosted objects. */
 export interface HostOptions {
   /** Called with each object's input gate and `waitUntil` as the object is made. */
-  readonly onObject?: (object: HostedObject) => void;
+  readonly onObject?: ((object: HostedObject) => void) | undefined;
   /** Suppress `gateDied` reporting for cases that deliberately raise defects inside a gated Durable Object call. */
-  readonly allowGateDefects?: boolean;
+  readonly allowGateDefects?: boolean | undefined;
 }
 
 interface NativeNamespace {
   readonly getByName: (name: string) => object;
   readonly jurisdiction: () => NativeNamespace;
+}
+
+interface ExtendedWork {
+  readonly object: string;
+  readonly since: number;
+}
+
+interface LiveObject {
+  readonly stub: object;
+  readonly gateHeld: () => boolean;
+  readonly fire: () => Promise<void>;
+}
+
+interface PersistedEntry {
+  readonly className: string;
+  readonly name: string;
+  readonly storage: FakeDurableObjectState.PersistedObject;
+  readonly peek: FakeState["peek"];
+  readonly poke: FakeState["poke"];
+}
+
+type WorkerBinding = { readonly kind: "durableObject"; readonly className: string } | { readonly kind: "workflow" };
+
+interface WorkerBindingSpec {
+  readonly type: string;
+  readonly name: string;
+  readonly className?: string | undefined;
 }
 
 /** workerd's `DurableObject` base class, as far as the bridge's `super(state, env)` reaches. */
@@ -293,7 +332,7 @@ const makeHost = Effect.gen(function* () {
   const deadlines: globalThis.Array<number> = [];
   const defects: globalThis.Array<Defect> = [];
   /** Each tracked `waitUntil` promise's object, and the teardown turn it was handed over at. */
-  const extended = new Map<Promise<void>, { readonly object: string; readonly since: number }>();
+  const extended = new Map<Promise<void>, ExtendedWork>();
   let restTurns = 0;
 
   /** Records a defect for the next `settle` or teardown, unless all it holds is a failure a test planted. */
@@ -302,7 +341,10 @@ const makeHost = Effect.gen(function* () {
       Array.isReadonlyArrayNonEmpty(defect.cause.reasons) &&
       Array.every(
         defect.cause.reasons,
-        (reason) => Cause.isDieReason(reason) && Predicate.isError(reason.defect) && isPlantedFailure(reason.defect),
+        (reason) =>
+          Cause.isDieReason(reason) &&
+          Predicate.isError(reason.defect) &&
+          FakeDurableObjectState.isPlantedFailure(reason.defect),
       );
 
     if (!planted) {
@@ -310,16 +352,16 @@ const makeHost = Effect.gen(function* () {
     }
   };
 
-  const waitUntil = ({ object, promise }: { readonly object: string; readonly promise: Promise<unknown> }) => {
-    const settled = promise.then(
+  const waitUntil = (input: { readonly object: string; readonly promise: Promise<unknown> }) => {
+    const settled = input.promise.then(
       () => void extended.delete(settled),
       (cause: unknown) => {
         extended.delete(settled);
-        report({ source: `Work handed to waitUntil by ${object} failed`, cause: Cause.die(cause) });
+        report({ source: `Work handed to waitUntil by ${input.object} failed`, cause: Cause.die(cause) });
       },
     );
 
-    extended.set(settled, { object, since: restTurns });
+    extended.set(settled, { object: input.object, since: restTurns });
   };
 
   /** The host's one macrotask source: the scheduler's batches and the gate's hand-overs, counted. */
@@ -397,10 +439,15 @@ const makeHost = Effect.gen(function* () {
   });
 
   const described = (reported: ReadonlyArray<Defect>) =>
-    Array.map(reported, ({ source, cause }) => `${source}:\n${Cause.pretty(cause)}`);
+    Array.map(reported, (defect) => `${defect.source}:\n${Cause.pretty(defect.cause)}`);
 
   const objectsOf = (work: Iterable<{ readonly object: string }>) =>
-    Array.join(Array.dedupe(Array.map(Array.fromIterable(work), ({ object }) => object)), ", ");
+    Function.pipe(
+      Array.fromIterable(work),
+      Array.map((entry) => entry.object),
+      Array.dedupe,
+      Array.join(", "),
+    );
 
   const settle = Effect.gen(function* () {
     yield* drain;
@@ -413,8 +460,8 @@ const makeHost = Effect.gen(function* () {
     return yield* Effect.void;
   });
 
-  const advanceTo = Effect.fnUntraced(function* ({ at }: { readonly at: DateTime.Utc }) {
-    const target = DateTime.toEpochMillis(at);
+  const advanceTo = Effect.fnUntraced(function* (input: { readonly at: DateTime.Utc }) {
+    const target = DateTime.toEpochMillis(input.at);
     yield* settle;
 
     for (;;) {
@@ -447,9 +494,11 @@ const makeHost = Effect.gen(function* () {
   const hostClock: HostClockService = {
     settle,
     advanceTo,
-    advanceBy: ({ duration }) =>
+    advanceBy: (input) =>
       Effect.suspend(() =>
-        advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(testClock.currentTimeMillisUnsafe()), duration) }),
+        advanceTo({
+          at: DateTime.addDuration(DateTime.makeUnsafe(testClock.currentTimeMillisUnsafe()), input.duration),
+        }),
       ),
   };
 
@@ -458,7 +507,10 @@ const makeHost = Effect.gen(function* () {
     yield* drain;
 
     const stuck = () =>
-      Array.filter(Array.fromIterable(extended.values()), ({ since }) => restTurns - since >= MAX_SETTLE_TURNS);
+      Function.pipe(
+        Array.fromIterable(extended.values()),
+        Array.filter((entry) => restTurns - entry.since >= MAX_SETTLE_TURNS),
+      );
 
     while (extended.size > 0 && !Array.isReadonlyArrayNonEmpty(stuck())) {
       yield* drain;
@@ -481,36 +533,40 @@ const makeHost = Effect.gen(function* () {
     );
 
   /**
-   * Runs the host to rest when its test ends, letting the work objects handed to `waitUntil` settle, such as each bridge
-   * call's scope close (`alchemy/lib/Workers/DurableObjectBridge.js`). Dies if any sleep, unreported defect, held gate,
-   * running alarm handler or planted fault in `unfired` is left, or if a piece of that work stays unsettled for `MAX_SETTLE_TURNS`
-   * macrotasks, however much other work settles meanwhile. Each message names every one of them it found.
+   * Runs the host to rest when its test ends, letting `waitUntil` work settle before checking for leaks.
+   *
+   * Lets work handed to `waitUntil` finish (such as each bridge call's scope close in
+   * `alchemy/lib/Workers/DurableObjectBridge.js`), then dies if any sleep, unreported defect, held gate, running alarm
+   * handler or planted fault in `unfired` is left, or if a piece of that work stays unsettled for `MAX_SETTLE_TURNS`
+   * macrotasks. Each message names every one of them it found.
    */
-  const ensureAtRest = Effect.fnUntraced(function* ({
-    heldGates,
-    handlers,
-    unfired,
-  }: {
+  const ensureAtRest = Effect.fnUntraced(function* (input: {
     readonly heldGates: () => ReadonlyArray<string>;
     readonly handlers: () => ReadonlyArray<string>;
     readonly unfired: () => ReadonlyArray<string>;
   }) {
     const unsettled = yield* toRest;
-    const gates = heldGates();
-    const running = handlers();
+    const gates = input.heldGates();
+    const running = input.handlers();
     // Read after the settle above: work still in waitUntil when the case ended can fire a plant during it.
-    const stillPlanted = unfired();
+    const stillPlanted = input.unfired();
 
     const planted = Array.isReadonlyArrayNonEmpty(stillPlanted)
       ? [`Planted faults that never fired: ${Array.join(stillPlanted, ", ")}`]
       : [];
 
     if (deadlines.length > 0 || defects.length > 0 || gates.length > 0 || running.length > 0) {
+      const gatesSuffix = Array.isReadonlyArrayNonEmpty(gates) ? ` (${Array.join(gates, ", ")})` : "";
+
+      const runningSuffix = Array.isReadonlyArrayNonEmpty(running)
+        ? `, ${running.length} running alarm handlers (${Array.join(running, ", ")})`
+        : "";
+
       const named = Array.isReadonlyArrayNonEmpty(unsettled)
         ? `, ${unsettled.length} waitUntil promises unsettled after ${MAX_SETTLE_TURNS} macrotasks (${objectsOf(unsettled)})`
         : "";
 
-      const inFlight = `The test ended with work in flight: ${deadlines.length} pending sleeps, ${pendingTasks} pending tasks, ${defects.length} unreported defects, ${gates.length} held gates${Array.isReadonlyArrayNonEmpty(gates) ? ` (${Array.join(gates, ", ")})` : ""}${Array.isReadonlyArrayNonEmpty(running) ? `, ${running.length} running alarm handlers (${Array.join(running, ", ")})` : ""}${named}`;
+      const inFlight = `The test ended with work in flight: ${deadlines.length} pending sleeps, ${pendingTasks} pending tasks, ${defects.length} unreported defects, ${gates.length} held gates${gatesSuffix}${runningSuffix}${named}`;
 
       return yield* Effect.die(new Error(Array.join([inFlight, ...described(defects), ...planted], "\n\n")));
     }
@@ -527,7 +583,10 @@ const makeHost = Effect.gen(function* () {
   return { scheduler, clock, hostClock, later, waitUntil, report, ensureAtRest, toRest, stillRunning };
 });
 
-const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof makeHost>, options: HostOptions) {
+type HostRuntime = Effect.Success<typeof makeHost>;
+
+const makeObjects = Effect.fnUntraced(function* (input: { readonly host: HostRuntime; readonly options: HostOptions }) {
+  const { host, options } = input;
   const context = yield* Effect.context<SecureRandom.SecureRandom>();
   // The Worker's telemetry, which the bridge builds into each event (alchemy src/TelemetryRuntime.ts): the loggers of
   // the case that built the host, so a hosted object's logs reach them as an event's reach its exporters.
@@ -537,10 +596,7 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   const exported = new Map<string, DurableObjectExport>();
 
   /** What the Worker binds, by binding name: a Durable Object namespace's class, or a Workflow. */
-  const bound = new Map<
-    string,
-    { readonly kind: "durableObject"; readonly className: string } | { readonly kind: "workflow" }
-  >();
+  const bound = new Map<string, WorkerBinding>();
 
   // A Workflow binding the in-process host runs nothing on: any use of it fails the call that made it.
   const noWorkflow = new Proxy(
@@ -561,11 +617,11 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
       get: (_target, key) => {
         const binding = Predicate.isString(key) ? bound.get(key) : undefined;
 
-        return binding === undefined
-          ? undefined
-          : binding.kind === "workflow"
-            ? noWorkflow
-            : namespace(binding.className);
+        if (binding === undefined) {
+          return undefined;
+        }
+
+        return binding.kind === "workflow" ? noWorkflow : namespace(binding.className);
       },
     },
   );
@@ -607,26 +663,10 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
     rpcArgs: takeTraceContext,
   });
 
-  const objects = new Map<
-    string,
-    {
-      readonly stub: object;
-      readonly gateHeld: () => boolean;
-      readonly fire: () => Promise<void>;
-    }
-  >();
+  const objects = new Map<string, LiveObject>();
 
   /** Every object's storage and alarm by id, which a restart keeps, with the class and name that address it. */
-  const persisted = new Map<
-    string,
-    {
-      readonly className: string;
-      readonly name: string;
-      readonly storage: PersistedObject;
-      readonly peek: ReturnType<typeof fakeDurableObjectState>["peek"];
-      readonly poke: ReturnType<typeof fakeDurableObjectState>["poke"];
-    }
-  >();
+  const persisted = new Map<string, PersistedEntry>();
 
   /** Each object's alarm handlers started and not yet returned, which a restart or the case's end would leave running. */
   const firing = new Map<string, number>();
@@ -634,34 +674,38 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   const runningHandlers = () =>
     Array.filterMap([...firing], ([id, count]) => (count > 0 ? Result.succeed(id) : Result.failVoid));
 
-  const alarms = new Map<string, ReturnType<typeof run>>();
+  const alarms = new Map<string, Fiber.Fiber<void>>();
 
   const plants = new Map<string, ReadonlyArray<Plant>>();
 
-  /** Takes the first fault planted on `object` that matches `call`, so each fires once. */
-  const plantedOn = ({
-    object: id,
-    call,
-    write,
-  }: {
-    readonly object: string;
+  /** Takes the first fault planted on `id` that matches `call`, so each fires once. */
+  const plantedOn = (request: {
+    readonly id: string;
     readonly call: StorageCall;
     readonly write: (key: string, value: StoredLease) => void;
-  }): PlantedFault | undefined => {
-    const planted = plants.get(id) ?? [];
+  }): FakeDurableObjectState.PlantedFault | undefined => {
+    const planted = plants.get(request.id) ?? [];
 
-    return Option.match(
-      Array.findFirstWithIndex(planted, ({ queue, step }) => queueSteps[step]({ queue, call })),
-      {
+    return Function.pipe(
+      planted,
+      Array.findFirstWithIndex((plant) => queueSteps[plant.step]({ queue: plant.queue, call: request.call })),
+      Option.match({
         onNone: () => undefined,
-        onSome: ([{ queue, fault }, index]) => {
-          plants.set(id, Array.remove(planted, index));
+        onSome: ([plant, index]) => {
+          plants.set(request.id, Array.remove(planted, index));
 
-          return fault === "fail"
+          return plant.fault === "fail"
             ? { kind: "fail" }
-            : { kind: fault.when, write: () => write(`${queue}-lease`, fault.lease) };
+            : {
+                kind: plant.fault.when,
+                write: () => {
+                  if (plant.fault !== "fail") {
+                    request.write(`${plant.queue}-lease`, plant.fault.lease);
+                  }
+                },
+              };
         },
-      },
+      }),
     );
   };
 
@@ -669,19 +713,20 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   const corruptLeases = new Set<string>();
 
   /** Whether all `cause` holds is Domain refusing a lease the test stored on `id` corrupt. */
-  const diesOfPlantedLease = (id: string, cause: Cause.Cause<unknown>) =>
-    corruptLeases.has(id) &&
-    Array.isReadonlyArrayNonEmpty(cause.reasons) &&
+  const diesOfPlantedLease = (request: { readonly id: string; readonly cause: Cause.Cause<unknown> }) =>
+    corruptLeases.has(request.id) &&
+    Array.isReadonlyArrayNonEmpty(request.cause.reasons) &&
     Array.every(
-      cause.reasons,
+      request.cause.reasons,
       (reason) => Cause.isDieReason(reason) && Predicate.isTagged(reason.defect, "QueueLeaseCorrupt"),
     );
 
-  const plantOnce = (id: string, plant: Plant) =>
-    Effect.sync(() => void plants.set(id, Array.append(plants.get(id) ?? [], plant)));
+  const plantOnce = (request: { readonly id: string; readonly plant: Plant }) =>
+    Effect.sync(() => void plants.set(request.id, Array.append(plants.get(request.id) ?? [], request.plant)));
 
   /** Runs the object's alarm at `at` on the virtual clock, in whatever instance holds the object when it fires. */
-  const arm = (id: string, at: number | undefined) => {
+  const arm = (request: { readonly id: string; readonly at: number | undefined }) => {
+    const { id, at } = request;
     alarms.get(id)?.interruptUnsafe();
     alarms.delete(id);
 
@@ -701,7 +746,8 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
     }
   };
 
-  const object = (className: string, name: string) => {
+  const object = (request: { readonly className: string; readonly name: string }) => {
+    const { className, name } = request;
     const id = `${className}/${name}`;
     const existing = objects.get(id);
 
@@ -709,23 +755,23 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
       return existing.stub;
     }
 
-    const storage = persisted.get(id)?.storage ?? persistedObject();
+    const storage = persisted.get(id)?.storage ?? FakeDurableObjectState.persistedObject();
     let events = Promise.resolve();
 
-    const state = fakeDurableObjectState(
+    const state = FakeDurableObjectState.fakeDurableObjectState(
       id,
       {
         gateDied: (cause) =>
-          options.allowGateDefects === true || diesOfPlantedLease(id, cause)
+          options.allowGateDefects === true || diesOfPlantedLease({ id, cause })
             ? undefined
             : host.report({ source: "A gated section died", cause }),
         storageFailed: (method, cause) =>
           host.report({ source: `The fake's native storage ${method} failed`, cause: Cause.die(cause) }),
         later: (task) => void host.later(task),
         waitUntil: (promise) => host.waitUntil({ object: id, promise }),
-        alarmSet: (at) => arm(id, at),
+        alarmSet: (at) => arm({ id, at }),
       },
-      (call) => plantedOn({ object: id, call, write: (key, value) => state.poke(key, value) }),
+      (call) => plantedOn({ id, call, write: state.poke }),
       storage,
       name,
     );
@@ -791,7 +837,7 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
       throw new Error(`No hosted object ${id}`);
     }
 
-    object(stored.className, stored.name);
+    object({ className: stored.className, name: stored.name });
     const made = objects.get(id);
 
     if (made === undefined) {
@@ -802,7 +848,7 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   };
 
   const namespace = (className: string): NativeNamespace => {
-    const native = { getByName: (name: string) => object(className, name), jurisdiction: () => native };
+    const native = { getByName: (name: string) => object({ className, name }), jurisdiction: () => native };
 
     return native;
   };
@@ -816,15 +862,15 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
             handlers: runningHandlers,
             unfired: () =>
               Array.flatMap([...plants], ([id, planted]) =>
-                Array.map(planted, ({ queue, step }) => `${id} ${queue} ${step}`),
+                Array.map(planted, (plant) => `${id} ${plant.queue} ${plant.step}`),
               ),
           }),
         ),
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          for (const { storage } of persisted.values()) {
-            storage.db.close();
+          for (const entry of persisted.values()) {
+            entry.storage.db.close();
           }
         }),
       ),
@@ -840,23 +886,31 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   const seqOf = (key: string) => {
     const unnamed = Effect.die(new Error(`The stored key ${key} names no seq`));
 
-    return Option.match(String.lastIndexOf(":")(key), {
-      onNone: () => unnamed,
-      onSome: (colon) =>
-        decodeSeq(String.slice(colon + 1)(key)).pipe(
-          Effect.map((seq) => ({ head: String.slice(0, colon)(key), seq })),
-          Effect.catch(() => unnamed),
+    return Function.pipe(
+      key,
+      String.lastIndexOf(":"),
+      Effect.fromOption,
+      Effect.flatMap((colon) =>
+        Function.pipe(
+          key,
+          String.slice(colon + 1),
+          decodeSeq,
+          Effect.map((seq) => ({ head: Function.pipe(key, String.slice(0, colon)), seq })),
         ),
-    });
+      ),
+      Effect.catch(() => unnamed),
+    );
   };
 
   const seenOf = (key: string) =>
-    Effect.map(seqOf(key), ({ head, seq }) => ({ source: String.slice("seen:".length)(head), seq }));
+    seqOf(key).pipe(
+      Effect.map((parsed) => ({ source: Function.pipe(parsed.head, String.slice("seen:".length)), seq: parsed.seq })),
+    );
 
-  const rowOf = (key: string) => Effect.map(seqOf(key), ({ seq }) => seq);
+  const rowOf = (key: string) => seqOf(key).pipe(Effect.map((parsed) => parsed.seq));
 
-  const keysAfter = (peek: ReturnType<typeof fakeDurableObjectState>["peek"], prefix: string) =>
-    Array.fromIterable(peek.entries(prefix).keys());
+  const keysAfter = (request: { readonly peek: FakeState["peek"]; readonly prefix: string }) =>
+    Array.fromIterable(request.peek.entries(request.prefix).keys());
 
   const hostedObject = (id: string) =>
     Effect.suspend(() => {
@@ -866,7 +920,7 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
     });
 
   const heldGates = () =>
-    Array.filterMap([...objects], ([id, { gateHeld }]) => (gateHeld() ? Result.succeed(id) : Result.failVoid));
+    Array.filterMap([...objects], ([id, entry]) => (entry.gateHeld() ? Result.succeed(id) : Result.failVoid));
 
   const hostProcess: HostProcessService = {
     restart: Effect.gen(function* () {
@@ -889,8 +943,8 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
       alarms.clear();
       objects.clear();
 
-      for (const [id, { storage }] of persisted) {
-        arm(id, storage.alarm);
+      for (const [id, entry] of persisted) {
+        arm({ id, at: entry.storage.alarm });
       }
 
       return yield* Effect.void;
@@ -898,10 +952,10 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
   };
 
   const queues: HostQueuesService = {
-    queueOf: Effect.fnUntraced(function* ({ object: id, queue }) {
-      const hosted = yield* hostedObject(id);
+    queueOf: Effect.fnUntraced(function* (request) {
+      const hosted = yield* hostedObject(request.object);
       const { peek } = hosted;
-      const stored = peek.read(`${queue}-lease`);
+      const stored = peek.read(`${request.queue}-lease`);
       const lease = yield* stored === undefined ? Effect.succeed(null) : decodeLease(stored).pipe(Effect.orDie);
 
       const scheduled = Array.isReadonlyArrayNonEmpty(
@@ -912,13 +966,18 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
         scheduled
           ? peek.rows(
               "SELECT version, run_at AS runAt, retry_at AS retryAt, attempts FROM alchemy_alarm_callbacks WHERE callback = ?",
-              `domain:${queue}`,
+              `domain:${request.queue}`,
             )
           : [],
       ).pipe(Effect.orDie);
 
-      const seen = yield* Effect.forEach(queue === "inbox" ? keysAfter(peek, "seen:") : [], seenOf, { concurrency: 1 });
-      const rows = yield* Effect.forEach(keysAfter(peek, `${queue}:`), rowOf, { concurrency: 1 });
+      const seen = yield* Effect.forEach(
+        request.queue === "inbox" ? keysAfter({ peek, prefix: "seen:" }) : [],
+        seenOf,
+        { concurrency: 1 },
+      );
+
+      const rows = yield* Effect.forEach(keysAfter({ peek, prefix: `${request.queue}:` }), rowOf, { concurrency: 1 });
 
       return {
         lease,
@@ -928,23 +987,36 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
         seen,
       };
     }),
-    writeLease: ({ object: id, queue, lease }) =>
-      Effect.map(hostedObject(id), ({ poke }) => {
-        if (Predicate.isString(lease)) {
-          corruptLeases.add(id);
-        }
+    writeLease: (request) =>
+      hostedObject(request.object).pipe(
+        Effect.map((hosted) => {
+          if (Predicate.isString(request.lease)) {
+            corruptLeases.add(request.object);
+          }
 
-        poke(`${queue}-lease`, lease);
-      }),
-    writeKey: ({ object: id, key, value }) =>
-      Effect.map(hostedObject(id), ({ poke }) => {
-        poke(key, value);
-      }),
-    failOnce: ({ object: id, queue, step }) => plantOnce(id, { queue, step, fault: "fail" }),
-    writeLeaseOnce: ({ object: id, queue, step, when, lease }) =>
-      Effect.andThen(
-        Effect.sync(() => (Predicate.isString(lease) ? void corruptLeases.add(id) : undefined)),
-        plantOnce(id, { queue, step, fault: { when, lease } }),
+          hosted.poke(`${request.queue}-lease`, request.lease);
+        }),
+      ),
+    writeKey: (request) =>
+      hostedObject(request.object).pipe(
+        Effect.map((hosted) => {
+          hosted.poke(request.key, request.value);
+        }),
+      ),
+    failOnce: (request) =>
+      plantOnce({ id: request.object, plant: { queue: request.queue, step: request.step, fault: "fail" } }),
+    writeLeaseOnce: (request) =>
+      Effect.sync(() => (Predicate.isString(request.lease) ? void corruptLeases.add(request.object) : undefined)).pipe(
+        Effect.andThen(
+          plantOnce({
+            id: request.object,
+            plant: {
+              queue: request.queue,
+              step: request.step,
+              fault: { when: request.when, lease: request.lease },
+            },
+          }),
+        ),
       ),
   };
 
@@ -953,22 +1025,16 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
     Type: "Cloudflare.Worker",
     LogicalId: "InProcessWorker",
     workerName: "in-process",
-    bind:
-      () =>
-      ({
-        bindings,
-      }: {
-        readonly bindings: ReadonlyArray<{ readonly type: string; readonly name: string; readonly className?: string }>;
-      }) =>
-        Effect.sync(() => {
-          for (const binding of bindings) {
-            if (binding.type === "durable_object_namespace") {
-              bound.set(binding.name, { kind: "durableObject", className: binding.className ?? binding.name });
-            } else if (binding.type === "workflow") {
-              bound.set(binding.name, { kind: "workflow" });
-            }
+    bind: () => (request: { readonly bindings: ReadonlyArray<WorkerBindingSpec> }) =>
+      Effect.sync(() => {
+        for (const binding of request.bindings) {
+          if (binding.type === "durable_object_namespace") {
+            bound.set(binding.name, { kind: "durableObject", className: binding.className ?? binding.name });
+          } else if (binding.type === "workflow") {
+            bound.set(binding.name, { kind: "workflow" });
           }
-        }),
+        }
+      }),
     export: (className: string, value: DurableObjectExport) => Effect.sync(() => void exported.set(className, value)),
     durableObjectNamespaces: { pipe: () => undefined },
   };
@@ -985,15 +1051,11 @@ const makeObjects = Effect.fnUntraced(function* (host: Effect.Success<typeof mak
 });
 
 /**
- * The in-process host without a Domain platform: the objects, their storage and alarms, `HostClock`, `HostQueues`
- * and `HostProcess`, with the `Clock` and `Scheduler` they share. Build it once and provide {@link layerPlatform} to
- * each composition that runs on it, to run two compositions over one storage across a {@link HostProcess} restart.
- */
-/**
- * Alchemy's runtime flag, which every bundle folds to `true` (`alchemy/src/Bundle/Bundle.ts`), set for the host's
- * lifetime and restored after it. Domain's Cloudflare host reads it to declare only the old per-block classes the
- * Worker still binds (`@alchemy.run/domain/src/Cloudflare/DomainClass.ts`); unset, it declares them all and dies on
- * the first, which a fresh Worker does not bind.
+ * Sets Alchemy's runtime flag for the host's lifetime and restores it on release.
+ *
+ * Every bundle folds `__ALCHEMY_RUNTIME__` to `true` (`alchemy/src/Bundle/Bundle.ts`). Domain's Cloudflare host reads
+ * it to declare only the old per-block classes the Worker still binds (`@alchemy.run/domain/src/Cloudflare/DomainClass.ts`);
+ * unset, it declares them all and dies on the first, which a fresh Worker does not bind.
  */
 const runtimePhase = Effect.acquireRelease(
   Effect.sync(() => {
@@ -1009,37 +1071,45 @@ const runtimePhase = Effect.acquireRelease(
 );
 
 const layerHostWith = (options: HostOptions) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      yield* runtimePhase;
-      const host = yield* makeHost;
+  Effect.gen(function* () {
+    yield* runtimePhase;
+    const host = yield* makeHost;
 
-      const base = Layer.mergeAll(
-        Layer.succeed(Clock.Clock, host.clock),
-        Layer.succeed(Scheduler.Scheduler, host.scheduler),
-        Layer.succeed(HostClock, host.hostClock),
-        SecureRandom.layerWebCrypto,
-        ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" })),
-      );
+    const base = Layer.mergeAll(
+      Layer.succeed(Clock.Clock, host.clock),
+      Layer.succeed(Scheduler.Scheduler, host.scheduler),
+      Layer.succeed(HostClock, host.hostClock),
+      SecureRandom.layerWebCrypto,
+      ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" })),
+    );
 
-      return Layer.effectContext(makeObjects(host, options)).pipe(Layer.provideMerge(base));
-    }),
-  );
+    return Layer.effectContext(makeObjects({ host, options })).pipe(Layer.provideMerge(base));
+  }).pipe(Layer.unwrap);
 
+/**
+ * In-process Cloudflare host layer without a Domain platform.
+ *
+ * Provides hosted objects, storage and alarms, `HostClock`, `HostQueues`, `HostProcess`, `Clock`, and `Scheduler`.
+ * Build it once and provide {@link layerPlatform} to each composition that runs on it, to run two compositions over
+ * one storage across a {@link HostProcess} restart.
+ */
 export const layerHost = layerHostWith({});
 
 /**
- * The Domain platform both Onboarding entries ship with, `onboardingPlatform`. Each build of it on one host is one
- * process's platform; a composition built with it exports its classes to the host.
+ * Domain platform layer shipped by both Onboarding entries (`onboardingPlatform`).
+ *
+ * Each build of it on one host is one process's platform; a composition built with it exports its classes to the host.
  */
-export const layerPlatform = onboardingPlatform;
+export const layerPlatform = OnboardingPlatform.onboardingPlatform;
 
 /**
- * The Domain platform both Onboarding entries ship with, `onboardingPlatform`, hosted in this process: each object is
- * Alchemy's workerd Durable Object bridge with Cloudflare's state wrapper and its production alarm scheduler, over a
- * fake native state on SQLite. Virtual time drives every alarm and sleep; `HostClock` moves it. Provides `Clock` and
- * `Scheduler`, so build the composition and run the test inside it.
+ * Hosted in-process Domain platform layer configured with test host options.
+ *
+ * Runs `onboardingPlatform` in this process using Alchemy's workerd Durable Object bridge, Cloudflare's state wrapper,
+ * and its production alarm scheduler over a fake native state on SQLite. Virtual time drives every alarm and sleep via
+ * `HostClock`, and `Clock` and `Scheduler` are provided so compositions and tests run inside it.
  */
 export const layerWith = (options: HostOptions) => layerPlatform.pipe(Layer.provideMerge(layerHostWith(options)));
 
+/** Default in-process Domain platform layer with no host options. */
 export const layer = layerWith({});

@@ -5,8 +5,10 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
@@ -33,12 +35,10 @@ import { ActorLookup } from "../../src/auth/ActorLookup.ts";
 import { compatibility } from "../../src/compatibility.ts";
 import { AccountCaseAlertLive } from "../../src/onboarding/AccountCaseAlert.ts";
 import { composeOnboarding } from "../../src/onboarding/composeOnboarding.ts";
-import {
-  OnboardingEventTracer,
-  OnboardingLogCauses,
-  OnboardingTelemetry,
-} from "../../src/onboarding/OnboardingTelemetry.ts";
-import { HostClock, HostQueues, layerWith as inProcessCloudflareWith } from "../support/InProcessCloudflare.ts";
+import * as OnboardingTelemetry from "../../src/onboarding/OnboardingTelemetry.ts";
+import * as InProcessCloudflare from "../support/InProcessCloudflare.ts";
+
+type ReasonPair = readonly [string, string];
 
 const canary = "TELEMETRYCANARY";
 
@@ -56,7 +56,7 @@ const collecting = (tracer: Tracer.Tracer, spans: globalThis.Array<Tracer.Span>)
 const tracerOf = (tracerLayer: Layer.Layer<never>) =>
   Effect.map(Layer.build(tracerLayer), (context) => Context.get(context, Tracer.Tracer));
 
-const eventTracer = tracerOf(OnboardingEventTracer);
+const eventTracer = tracerOf(OnboardingTelemetry.OnboardingEventTracer);
 
 const downstreamEnds = Effect.gen(function* () {
   const cloudflareTracer = yield* tracerOf(cloudflareTracerLayer);
@@ -96,8 +96,8 @@ const downstreamEnds = Effect.gen(function* () {
 
 const plainTracer = Tracer.make({ span: (options) => new Tracer.NativeSpan(options) });
 
-const exitOf = ({ status }: Tracer.Span) =>
-  Predicate.isTagged(status, "Ended") ? Option.some(status.exit) : Option.none();
+const exitOf = (span: Tracer.Span) =>
+  Predicate.isTagged(span.status, "Ended") ? Option.some(span.status.exit) : Option.none();
 
 const markerError = () => {
   const error = { profile: { displayName: canary } };
@@ -108,15 +108,23 @@ const markerError = () => {
   return error;
 };
 
+const reasonTextOf = (reason: Cause.Reason<unknown>): string =>
+  Match.valueTags(reason, {
+    Fail: (fail) => globalThis.String(fail.error),
+    Die: (die) => globalThis.String(die.defect),
+    Interrupt: () => "Interrupt",
+  });
+
 const payloadsOf = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isSuccess(exit)
     ? [exit.value]
-    : Array.map(exit.cause.reasons, (reason) =>
-        Predicate.isTagged(reason, "Fail")
-          ? reason.error
-          : Predicate.isTagged(reason, "Die")
-            ? reason.defect
-            : reason.fiberId,
+    : Array.map(
+        exit.cause.reasons,
+        Match.typeTags<Cause.Reason<unknown>>()({
+          Fail: (fail) => fail.error,
+          Die: (die) => die.defect,
+          Interrupt: (interrupt) => interrupt.fiberId,
+        }),
       );
 
 const fixedFailure = Cause.makeFailReason("Failure");
@@ -211,12 +219,13 @@ it.effect("projects only the Exit: a span outside it keeps its own, and attribut
     const [outsideCloudflareSpan] = outsideCloudflare;
 
     expect({
-      insideExit: Option.flatMap(Option.fromNullishOr(insideSpan), exitOf),
+      insideExit: Function.pipe(Option.fromNullishOr(insideSpan), Option.flatMap(exitOf)),
       insideAttribute: insideSpan?.attributes.get("control"),
-      outsideExit: Option.map(Option.flatMap(Option.fromNullishOr(outsideSpan), exitOf), payloadsOf),
-      outsideCloudflareExit: Option.map(
-        Option.flatMap(Option.fromNullishOr(outsideCloudflareSpan), exitOf),
-        payloadsOf,
+      outsideExit: Function.pipe(Option.fromNullishOr(outsideSpan), Option.flatMap(exitOf), Option.map(payloadsOf)),
+      outsideCloudflareExit: Function.pipe(
+        Option.fromNullishOr(outsideCloudflareSpan),
+        Option.flatMap(exitOf),
+        Option.map(payloadsOf),
       ),
     }).toStrictEqual({
       insideExit: Option.some(Cause.fromReasons([fixedFailure]).pipe(Exit.failCause)),
@@ -243,10 +252,10 @@ it.effect("keeps a logged cause out of every span event, and the event and its o
     );
 
     expect(
-      Array.map(events, ({ name, attributes }) => ({
-        name,
-        keys: Array.sort(Record.keys(attributes), String.Order),
-        rpc: attributes["domain.rpc"],
+      Array.map(events, (event) => ({
+        name: event.name,
+        keys: Array.sort(Record.keys(event.attributes), String.Order),
+        rpc: event.attributes["domain.rpc"],
       })),
     ).toStrictEqual([
       {
@@ -274,8 +283,8 @@ it.effect("returns the Cloudflare tracer's own spans, with their parents, and ke
     );
 
     const CloudflareSpan = spans[0]?.constructor;
-    const child = Array.findFirst(spans, ({ name }) => name === "child");
-    const parent = Array.findFirst(spans, ({ name }) => name === "parent");
+    const maybeChild = Array.findFirst(spans, (span) => span.name === "child");
+    const maybeParent = Array.findFirst(spans, (span) => span.name === "parent");
 
     expect({
       storeInside,
@@ -294,12 +303,12 @@ it.effect("returns the Cloudflare tracer's own spans, with their parents, and ke
           Predicate.hasProperty(span.asyncContext, "run") &&
           Predicate.isFunction(span.asyncContext.run),
       ),
-      childOfParent: Option.exists(child, (found) =>
-        Option.exists(parent, (span) => Option.contains(found.parent, span)),
+      childOfParent: Option.exists(maybeChild, (found) =>
+        Option.exists(maybeParent, (span) => Option.contains(found.parent, span)),
       ),
       completions: ends.completionsOf(spans),
       prototypesUnchanged: ends.prototypesUnchanged(),
-      ended: Array.map(spans, ({ status }) => status._tag),
+      ended: Array.map(spans, (span) => span.status._tag),
     }).toStrictEqual({
       storeInside: "elsewhere",
       storeAfter: "elsewhere",
@@ -326,7 +335,9 @@ it.effect("the Onboarding registration gives every event a tracer that ends span
       set: (id) => Effect.succeed(id),
     };
 
-    yield* Layer.build(OnboardingTelemetry.pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtime))));
+    yield* Layer.build(
+      OnboardingTelemetry.OnboardingTelemetry.pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtime))),
+    );
     const scope = yield* Effect.scope;
     const event = yield* Alchemy.Telemetry.buildEventTelemetry(Context.empty(), scope, runtime.telemetry, Layer.empty);
     const spans: globalThis.Array<Tracer.Span> = [];
@@ -378,19 +389,25 @@ it.effect("hands every logger of an Onboarding event each logged reason's tag or
       readonly annotations: unknown;
     }> = [];
 
-    const console = Logger.make(({ logLevel, message, cause, fiber }) => {
+    const console = Logger.make((options) => {
       lines.push({
-        level: logLevel,
-        message,
-        reasons: Array.map(cause.reasons, (reason) => [
+        level: options.logLevel,
+        message: options.message,
+        reasons: Array.map(options.cause.reasons, (reason) => [
           reason._tag,
-          Predicate.isTagged(reason, "Fail") ? reason.error : Predicate.isTagged(reason, "Die") ? reason.defect : null,
+          Match.valueTags(reason, {
+            Fail: (fail) => fail.error,
+            Die: (die) => die.defect,
+            Interrupt: () => null,
+          }),
         ]),
-        annotations: fiber.getRef(References.CurrentLogAnnotations),
+        annotations: options.fiber.getRef(References.CurrentLogAnnotations),
       });
     });
 
-    yield* Layer.build(OnboardingTelemetry.pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtime))));
+    yield* Layer.build(
+      OnboardingTelemetry.OnboardingTelemetry.pipe(Layer.provide(Layer.succeed(Alchemy.RuntimeContext, runtime))),
+    );
     const scope = yield* Effect.scope;
 
     const event = yield* Alchemy.Telemetry.buildEventTelemetry(
@@ -418,7 +435,7 @@ it.effect("hands every logger of an Onboarding event each logged reason's tag or
       { concurrency: 1 },
     ).pipe(Effect.provide(event), Effect.provideService(Logger.CurrentLoggers, new Set([console])));
 
-    const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(lines);
+    const written = yield* Function.pipe(lines, Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)));
 
     expect({
       lines: Array.map(lines, (line) => ({
@@ -426,10 +443,10 @@ it.effect("hands every logger of an Onboarding event each logged reason's tag or
         reasons: Array.map(line.reasons, ([tag, value]) => [
           tag,
           Predicate.isString(value) ? Option.getOrUndefined(Array.head(String.split(value, "\n"))) : value,
-          Predicate.isString(value) && String.includes("\n    at ")(value),
+          Predicate.isString(value) && Function.pipe(value, String.includes("\n    at ")),
         ]),
       })),
-      carriesCanary: String.includes(canary)(written),
+      carriesCanary: Function.pipe(written, String.includes(canary)),
     }).toStrictEqual({
       lines: [
         {
@@ -456,10 +473,10 @@ it.effect(
   "keeps only validated stack frames after the exact Error header, and drops non-V8, mutated or data-bearing stacks",
   () =>
     Effect.gen(function* () {
-      const reasons: globalThis.Array<readonly [string, string]> = [];
+      const reasons: globalThis.Array<ReasonPair> = [];
 
-      const capture = Logger.make(({ cause }) => {
-        for (const reason of cause.reasons) {
+      const capture = Logger.make((options) => {
+        for (const reason of options.cause.reasons) {
           if (Predicate.isTagged(reason, "Fail") && Predicate.isString(reason.error)) {
             reasons.push(["Fail", reason.error]);
           } else if (Predicate.isTagged(reason, "Die") && Predicate.isString(reason.defect)) {
@@ -489,17 +506,20 @@ it.effect(
       const spaceFrame = new Error("space");
       spaceFrame.stack = `Error: space\n    at Object.${canary} Name (file.ts:1:1)`;
 
-      const Profile = Schema.Struct({ displayName: Schema.String, countryCode: Schema.String });
-
-      const schemaDecodeExit = yield* Schema.decodeUnknownEffect(Profile)({
-        displayName: canary,
-        countryCode: 123,
-      }).pipe(Effect.orDie, Effect.withSpan("telemetry.schemaDecode"), Effect.exit);
+      const schemaDecodeExit = yield* Function.pipe(
+        { displayName: canary, countryCode: 123 },
+        Schema.decodeUnknownEffect(Schema.Struct({ displayName: Schema.String, countryCode: Schema.String })),
+        Effect.orDie,
+        Effect.withSpan("telemetry.schemaDecode"),
+        Effect.exit,
+      );
 
       const schemaCause = Exit.isFailure(schemaDecodeExit) ? schemaDecodeExit.cause : Cause.empty;
 
       const redactedContext = yield* Layer.build(
-        OnboardingLogCauses.pipe(Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture])))),
+        OnboardingTelemetry.OnboardingLogCauses.pipe(
+          Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture]))),
+        ),
       );
 
       yield* Effect.all(
@@ -517,22 +537,23 @@ it.effect(
 
       const [multiLineOut, nonV8Out, definedOut, mutatedOut, urlOut, spaceOut, schemaOut] = reasons;
 
-      const allText = Array.join(
-        Array.map(reasons, ([, text]) => text),
-        "\n---\n",
+      const allText = Function.pipe(
+        reasons,
+        Array.map(([, text]) => text),
+        Array.join("\n---\n"),
       );
 
       expect({
         multiLineHeader: Option.getOrUndefined(Array.head(String.split(multiLineOut?.[1] ?? "", "\n"))),
-        multiLineHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(multiLineOut?.[1] ?? ""),
+        multiLineHasTestFrame: Function.pipe(multiLineOut?.[1] ?? "", String.includes("OnboardingTelemetry.test.ts")),
         nonV8: nonV8Out,
         defined: definedOut,
         mutated: mutatedOut,
         url: urlOut,
         space: spaceOut,
         schemaHeader: Option.getOrUndefined(Array.head(String.split(schemaOut?.[1] ?? "", "\n"))),
-        schemaHasSpanFrame: String.includes("    at telemetry.schemaDecode (")(schemaOut?.[1] ?? ""),
-        carriesCanary: String.includes(canary)(allText),
+        schemaHasSpanFrame: Function.pipe(schemaOut?.[1] ?? "", String.includes("    at telemetry.schemaDecode (")),
+        carriesCanary: Function.pipe(allText, String.includes(canary)),
       }).toStrictEqual({
         multiLineHeader: "Error (defect, value redacted)",
         multiLineHasTestFrame: true,
@@ -555,23 +576,16 @@ it.effect(
       const captured: globalThis.Array<{
         readonly level: string;
         readonly message: ReadonlyArray<string>;
-        readonly reasons: ReadonlyArray<readonly [string, string]>;
+        readonly reasons: ReadonlyArray<ReasonPair>;
         readonly annotations: Readonly<globalThis.Record<string, unknown>>;
       }> = [];
 
-      const capture = Logger.make(({ logLevel, message, cause, fiber }) => {
+      const capture = Logger.make((options) => {
         captured.push({
-          level: logLevel,
-          message: Array.map(Array.ensure(message), globalThis.String),
-          reasons: Array.map(cause.reasons, (reason) => [
-            reason._tag,
-            Predicate.isTagged(reason, "Fail")
-              ? globalThis.String(reason.error)
-              : Predicate.isTagged(reason, "Die")
-                ? globalThis.String(reason.defect)
-                : "Interrupt",
-          ]),
-          annotations: fiber.getRef(References.CurrentLogAnnotations),
+          level: options.logLevel,
+          message: Array.map(Array.ensure(options.message), globalThis.String),
+          reasons: Array.map(options.cause.reasons, (reason) => [reason._tag, reasonTextOf(reason)]),
+          annotations: options.fiber.getRef(References.CurrentLogAnnotations),
         });
       });
 
@@ -632,9 +646,9 @@ it.effect(
 
       const adapters = Layer.mergeAll(
         Layer.succeed(ActorLookup, {
-          getActor: ({ cookie }) =>
+          getActor: (input) =>
             Effect.succeed(
-              cookie === `session=${sam}` ? ({ userId: sam, role: "client", status: "created" } as const) : null,
+              input.cookie === `session=${sam}` ? ({ userId: sam, role: "client", status: "created" } as const) : null,
             ),
         }),
         ReminderOffsets.layer,
@@ -644,7 +658,7 @@ it.effect(
         Layer.mock(CaseStore, {}),
       );
 
-      const redactedLoggers = OnboardingLogCauses.pipe(
+      const redactedLoggers = OnboardingTelemetry.OnboardingLogCauses.pipe(
         Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture]))),
       );
 
@@ -653,21 +667,22 @@ it.effect(
       const world = composeOnboarding("retry", accountCaseTimings).pipe(
         Layer.provide(adapters),
         Layer.provide(FaultingBlocks),
-        Layer.provideMerge(inProcessCloudflareWith({ allowGateDefects: true })),
+        Layer.provideMerge(InProcessCloudflare.layerWith({ allowGateDefects: true })),
         Layer.provideMerge(redactedLoggers),
         Layer.provideMerge(traced),
       );
 
       const worldContext = yield* Layer.build(world);
 
-      const corruptMeta = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+      const corruptMeta = yield* Function.pipe(
         `{"state":{"_tag":"ReadyToSubmit","profile":{"displayName":"${canary}","countryCode":123}},"version":1}`,
+        Schema.decodeEffect(Schema.fromJsonString(Schema.Json)),
       );
 
       yield* Effect.gen(function* () {
         const api = yield* ClientOnboardingApi.clientInProcess;
-        const clock = yield* HostClock;
-        const queues = yield* HostQueues;
+        const clock = yield* InProcessCloudflare.HostClock;
+        const queues = yield* InProcessCloudflare.HostQueues;
 
         // 1. Tagged error inside aggregate.handle
         yield* Effect.exit(api.StartOnboarding({ userId: sam }, asSam));
@@ -697,11 +712,11 @@ it.effect(
         );
       }).pipe(Effect.provideContext(worldContext));
 
-      const objectLines = Array.filter(captured, ({ message }) => message[0] === "Domain object call failed");
-      const alarmLines = Array.filter(captured, ({ message }) => message[0] === "Durable Object alarm callback failed");
+      const objectLines = Array.filter(captured, (entry) => entry.message[0] === "Domain object call failed");
+      const alarmLines = Array.filter(captured, (entry) => entry.message[0] === "Durable Object alarm callback failed");
 
       const firstLineOf = (text: string) => Option.getOrUndefined(Array.head(String.split(text, "\n")));
-      const hasFrame = (text: string) => String.includes("\n    at ")(text);
+      const hasFrame = (text: string) => Function.pipe(text, String.includes("\n    at "));
 
       const spanEvents = Array.flatMap(spans, (span) =>
         span instanceof Tracer.NativeSpan
@@ -709,28 +724,28 @@ it.effect(
           : [],
       );
 
-      const logsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(captured);
-      const eventsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(spanEvents);
+      const logsJson = yield* Function.pipe(captured, Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)));
+      const eventsJson = yield* Function.pipe(spanEvents, Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)));
 
       expect({
-        objectFailures: Array.map(objectLines, ({ annotations, reasons }) => ({
-          block: annotations["domain.block"],
-          name: annotations["domain.name"],
-          operation: annotations["domain.operation"],
-          reason: firstLineOf(reasons[0]?.[1] ?? ""),
-          hasFrame: hasFrame(reasons[0]?.[1] ?? ""),
+        objectFailures: Array.map(objectLines, (entry) => ({
+          block: entry.annotations["domain.block"],
+          name: entry.annotations["domain.name"],
+          operation: entry.annotations["domain.operation"],
+          reason: firstLineOf(entry.reasons[0]?.[1] ?? ""),
+          hasFrame: hasFrame(entry.reasons[0]?.[1] ?? ""),
         })),
-        corruptLeaseAlarm: Array.some(alarmLines, ({ reasons }) =>
+        corruptLeaseAlarm: Array.some(alarmLines, (entry) =>
           Array.some(
-            reasons,
+            entry.reasons,
             ([, text]) =>
-              String.startsWith("QueueLeaseCorrupt (")(text) &&
-              String.includes("policy Onboarding.RemindersPolicy")(text) &&
+              Function.pipe(text, String.startsWith("QueueLeaseCorrupt (")) &&
+              Function.pipe(text, String.includes("policy Onboarding.RemindersPolicy")) &&
               hasFrame(text),
           ),
         ),
-        carriesCanaryInLogs: String.includes(canary)(logsJson),
-        carriesCanaryInSpanEvents: String.includes(canary)(eventsJson),
+        carriesCanaryInLogs: Function.pipe(logsJson, String.includes(canary)),
+        carriesCanaryInSpanEvents: Function.pipe(eventsJson, String.includes(canary)),
       }).toStrictEqual({
         objectFailures: [
           {
@@ -773,18 +788,11 @@ it.effect(
   "keeps V8 frames across Effect combinators and Promise.all, and handles Errors with non-string name or message",
   () =>
     Effect.gen(function* () {
-      const reasons: globalThis.Array<readonly [string, string]> = [];
+      const reasons: globalThis.Array<ReasonPair> = [];
 
-      const capture = Logger.make(({ cause }) => {
-        for (const reason of cause.reasons) {
-          reasons.push([
-            reason._tag,
-            Predicate.isTagged(reason, "Fail")
-              ? globalThis.String(reason.error)
-              : Predicate.isTagged(reason, "Die")
-                ? globalThis.String(reason.defect)
-                : "Interrupt",
-          ]);
+      const capture = Logger.make((options) => {
+        for (const reason of options.cause.reasons) {
+          reasons.push([reason._tag, reasonTextOf(reason)]);
         }
       });
 
@@ -809,7 +817,9 @@ it.effect(
       Object.defineProperty(badHeader, "message", { value: undefined, configurable: true });
 
       const redactedContext = yield* Layer.build(
-        OnboardingLogCauses.pipe(Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture])))),
+        OnboardingTelemetry.OnboardingLogCauses.pipe(
+          Layer.provide(Layer.succeed(Logger.CurrentLoggers, new Set([capture]))),
+        ),
       );
 
       yield* Effect.all(
@@ -824,18 +834,19 @@ it.effect(
 
       const [flatMapOut, catchOut, promiseAllOut, badHeaderOut] = reasons;
 
-      const allText = Array.join(
-        Array.map(reasons, ([, text]) => text),
-        "\n---\n",
+      const allText = Function.pipe(
+        reasons,
+        Array.map(([, text]) => text),
+        Array.join("\n---\n"),
       );
 
       expect({
-        flatMapHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(flatMapOut?.[1] ?? ""),
-        catchHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(catchOut?.[1] ?? ""),
-        promiseAllHasTestFrame: String.includes("OnboardingTelemetry.test.ts")(promiseAllOut?.[1] ?? ""),
-        promiseAllHasIndexFrame: String.includes("Promise.all (index 0)")(promiseAllOut?.[1] ?? ""),
+        flatMapHasTestFrame: Function.pipe(flatMapOut?.[1] ?? "", String.includes("OnboardingTelemetry.test.ts")),
+        catchHasTestFrame: Function.pipe(catchOut?.[1] ?? "", String.includes("OnboardingTelemetry.test.ts")),
+        promiseAllHasTestFrame: Function.pipe(promiseAllOut?.[1] ?? "", String.includes("OnboardingTelemetry.test.ts")),
+        promiseAllHasIndexFrame: Function.pipe(promiseAllOut?.[1] ?? "", String.includes("Promise.all (index 0)")),
         badHeader: badHeaderOut,
-        carriesCanary: String.includes(canary)(allText),
+        carriesCanary: Function.pipe(allText, String.includes(canary)),
       }).toStrictEqual({
         flatMapHasTestFrame: true,
         catchHasTestFrame: true,

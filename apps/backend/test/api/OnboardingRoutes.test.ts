@@ -24,25 +24,23 @@ const gateway = Effect.gen(function* () {
     call: () => {
       actorLookups += 1;
 
-      return Effect.fail(new Cloudflare.Workers.RpcCallError({ method: "call", cause: "unexpected" }));
+      return new Cloudflare.Workers.RpcCallError({ method: "call", cause: "unexpected" });
     },
   });
 
   const fetch = yield* GatewayRoutes.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ForwardsTest,
-        AuthRateLimit.layer,
-        AuthenticationLive.pipe(Layer.provide(ActorLookup.layerWith(bindAuthWorker))),
-      ),
-    ),
+    Layer.provide([
+      ForwardsTest,
+      AuthRateLimit.layer,
+      AuthenticationLive.pipe(Layer.provide(ActorLookup.layerWith(bindAuthWorker))),
+    ]),
     HttpRouter.toHttpEffect,
   );
 
   const send = (request: Request, env: Record<string, ServiceBinding>) =>
     fetch.pipe(
       Effect.catchCause((cause) => Effect.map(HttpServerError.causeResponse(cause), ([response]) => response)),
-      Effect.map((response) => HttpServerResponse.toWeb(response)),
+      Effect.map(HttpServerResponse.toWeb),
       Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
       Effect.provideService(Cloudflare.Workers.WorkerEnvironment, env),
       Effect.scoped,
