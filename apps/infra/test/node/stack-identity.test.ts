@@ -48,17 +48,24 @@ const everySetting = {
   MAIL_ZONE_ID: "0123456789abcdef0123456789abcdef",
 };
 
+type BindingData = typeof BindingData.Type;
+
 const BindingData = Schema.Struct({
-  bindings: Schema.Struct({ name: Schema.optional(Schema.String) }).pipe(Schema.Array, Schema.optional),
-  env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  bindings: Schema.Struct({ name: Schema.String.pipe(Schema.optional) }).pipe(Schema.Array, Schema.optional),
+  env: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.optional),
 });
 
 const decodeBindingData = Schema.decodeUnknownEffect(BindingData);
 
-const describeBinding = (worker: string, sid: string, { bindings, env }: typeof BindingData.Type) => {
-  const names = [...Array.flatMap(bindings ?? [], ({ name }) => Array.fromNullishOr(name)), ...Record.keys(env ?? {})];
+const describeBinding = (input: { readonly worker: string; readonly sid: string; readonly data: BindingData }) => {
+  const names = [
+    ...Array.flatMap(input.data.bindings ?? [], (binding) => Array.fromNullishOr(binding.name)),
+    ...Record.keys(input.data.env ?? {}),
+  ];
 
-  return Array.isArrayNonEmpty(names) ? `${worker} ${sid} (${Array.join(names, ", ")})` : `${worker} ${sid}`;
+  return Array.isArrayNonEmpty(names)
+    ? `${input.worker} ${input.sid} (${Array.join(names, ", ")})`
+    : `${input.worker} ${input.sid}`;
 };
 
 const identityOf = Effect.fnUntraced(function* (declared: CompiledStack<unknown>) {
@@ -66,23 +73,26 @@ const identityOf = Effect.fnUntraced(function* (declared: CompiledStack<unknown>
 
   const bindings = yield* Effect.forEach(
     Array.flatMap(Record.toEntries(declared.bindings), ([worker, bound]) =>
-      Array.map(bound, ({ sid, data }) => ({ worker, sid, data })),
+      Array.map(bound, (entry) => ({ worker, sid: entry.sid, data: entry.data })),
     ),
-    ({ worker, sid, data }) => Effect.map(decodeBindingData(data), (decoded) => describeBinding(worker, sid, decoded)),
+    (entry) =>
+      Effect.map(decodeBindingData(entry.data), (decoded) =>
+        describeBinding({ worker: entry.worker, sid: entry.sid, data: decoded }),
+      ),
     { concurrency: 1 },
   );
 
-  const edges = Array.flatMap(resources, ({ FQN, Props }) =>
+  const edges = Array.flatMap(resources, (resource) =>
     Array.map(
-      Record.keys(Output.upstreamAny([Props, declared.bindings[FQN] ?? []])),
-      (upstream) => `${FQN} after ${upstream}`,
+      Record.keys(Output.upstreamAny([resource.Props, declared.bindings[resource.FQN] ?? []])),
+      (upstream) => `${resource.FQN} after ${upstream}`,
     ),
   );
 
   return {
     resources: Function.pipe(
       resources,
-      Array.map(({ FQN, Type }) => `${FQN} ${Type}`),
+      Array.map((resource) => `${resource.FQN} ${resource.Type}`),
       Array.sort(Order.String),
     ),
     bindings: Array.sort(bindings, Order.String),
@@ -90,7 +100,8 @@ const identityOf = Effect.fnUntraced(function* (declared: CompiledStack<unknown>
   };
 });
 
-const sorted = (...lists: ReadonlyArray<ReadonlyArray<string>>) => Array.sort(Array.flatten(lists), Order.String);
+const sorted = (...lists: ReadonlyArray<ReadonlyArray<string>>) =>
+  Function.pipe(lists, Array.flatten, Array.sort(Order.String));
 
 const everyStackResources = [
   "AccountWriteKey Alchemy.Random",
@@ -204,13 +215,21 @@ const optionalEdges = [
   "WwwBackoffice after BackofficeGateway",
 ];
 
-const stacks: ReadonlyArray<{
+type StackIdentity = {
+  readonly resources: ReadonlyArray<string>;
+  readonly bindings: ReadonlyArray<string>;
+  readonly edges: ReadonlyArray<string>;
+};
+
+type StackCase = {
   readonly name: string;
   readonly stack: AnyStack;
   readonly stage: string;
-  readonly env?: globalThis.Record<string, string>;
-  readonly expected: { readonly resources: unknown; readonly bindings: unknown; readonly edges: unknown };
-}> = [
+  readonly env?: globalThis.Record<string, string> | undefined;
+  readonly expected: StackIdentity;
+};
+
+const stacks: ReadonlyArray<StackCase> = [
   {
     name: "Pourover on prod",
     stack: Pourover,
@@ -248,12 +267,10 @@ const stacks: ReadonlyArray<{
   },
 ];
 
-it.effect.each(stacks)(
-  "$name declares the same resources, bindings and deploy order as before",
-  ({ stack, stage, env, expected }) =>
-    Effect.gen(function* () {
-      const identity = yield* evaluated(stack, stage, identityOf, env);
+it.effect.each(stacks)("$name declares the same resources, bindings and deploy order as before", (testCase) =>
+  Effect.gen(function* () {
+    const identity = yield* evaluated(testCase.stack, testCase.stage, identityOf, testCase.env);
 
-      expect(identity).toStrictEqual(expected);
-    }),
+    expect(identity).toStrictEqual(testCase.expected);
+  }),
 );

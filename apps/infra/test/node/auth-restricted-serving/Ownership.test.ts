@@ -18,19 +18,12 @@ import { Credentials } from "@distilled.cloud/planetscale/Credentials";
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import type { BranchTarget } from "../../auth-grants-probe/Roles.ts";
-import { ProbeTeardownFailed, Unclassified } from "../../auth-grants-probe/Teardown.ts";
-import { InventoryFailed } from "../../auth-hyperdrive-rotation/Inventory.ts";
-import { FixtureCollision, FixtureRemains } from "../../auth-hyperdrive-rotation/Lifecycle.ts";
-import { StageOccupied, physicalPrefix, servingOwnership } from "../../auth-restricted-serving/Ownership.ts";
-import { fixtureDatabases } from "../../fixtureDatabases.ts";
-import {
-  type Account,
-  type Fault,
-  bodyCanary,
-  tokenCanary,
-  unrelated,
-  withSyntheticCloudflare,
-} from "../auth-hyperdrive-rotation/SyntheticCloudflare.ts";
+import * as Teardown from "../../auth-grants-probe/Teardown.ts";
+import * as Inventory from "../../auth-hyperdrive-rotation/Inventory.ts";
+import * as Lifecycle from "../../auth-hyperdrive-rotation/Lifecycle.ts";
+import * as Ownership from "../../auth-restricted-serving/Ownership.ts";
+import * as FixtureDatabases from "../../fixtureDatabases.ts";
+import * as SyntheticCloudflare from "../auth-hyperdrive-rotation/SyntheticCloudflare.ts";
 
 class DeployFailed extends Schema.TaggedError<DeployFailed, { readonly brand: unique symbol }>()(
   "Synthetic.DeployFailed",
@@ -58,37 +51,42 @@ const workers = {
   probe: "pvserving-servingprobe-g2serve",
 };
 
-const fixtureResources: Account = {
+const fixtureResources: SyntheticCloudflare.Account = {
   scripts: Record.values(workers),
   hyperdrives: [{ id: "hd-serving", name: "pvserving-authhyperdrive-g2serve", user: "pscale_api_r" }],
   namespaces: [{ id: "kv-serving", title: "pvserving-mailrecords-g2serve" }],
 };
 
-const rotationFixture: Account = {
+const rotationFixture: SyntheticCloudflare.Account = {
   scripts: ["pvrotation-auth-g2rot"],
   hyperdrives: [{ id: "hd-rotation", name: "pvrotation-authhyperdrive-g2rot", user: "pscale_api_a" }],
   namespaces: [{ id: "kv-rotation", title: "pvrotation-mailrecords-g2rot" }],
 };
 
-const merge = (left: Account, right: Account): Account => ({
+const merge = (left: SyntheticCloudflare.Account, right: SyntheticCloudflare.Account): SyntheticCloudflare.Account => ({
   scripts: [...left.scripts, ...right.scripts],
   hyperdrives: [...left.hyperdrives, ...right.hyperdrives],
   namespaces: [...left.namespaces, ...right.namespaces],
 });
 
-const without = (account: Account, gone: Account, misses: ReadonlySet<string>): Account => ({
-  scripts: Array.filter(account.scripts, (name) => !gone.scripts.includes(name) || misses.has(name)),
+const without = (input: {
+  readonly account: SyntheticCloudflare.Account;
+  readonly gone: SyntheticCloudflare.Account;
+  readonly misses: ReadonlySet<string>;
+}): SyntheticCloudflare.Account => ({
+  scripts: Array.filter(input.account.scripts, (name) => !input.gone.scripts.includes(name) || input.misses.has(name)),
   hyperdrives: Array.filter(
-    account.hyperdrives,
-    ({ id }) => !Array.some(gone.hyperdrives, (h) => h.id === id) || misses.has(id),
+    input.account.hyperdrives,
+    (hyperdrive) =>
+      !Array.some(input.gone.hyperdrives, (h) => h.id === hyperdrive.id) || input.misses.has(hyperdrive.id),
   ),
   namespaces: Array.filter(
-    account.namespaces,
-    ({ id }) => !Array.some(gone.namespaces, (n) => n.id === id) || misses.has(id),
+    input.account.namespaces,
+    (namespace) => !Array.some(input.gone.namespaces, (n) => n.id === namespace.id) || input.misses.has(namespace.id),
   ),
 });
 
-const others = merge(unrelated, rotationFixture);
+const others = merge(SyntheticCloudflare.unrelated, rotationFixture);
 
 const planetscaleBase = "https://planetscale.example/v1";
 
@@ -125,7 +123,7 @@ const listing = (names: ReadonlyArray<string>, url: URL) => {
   const query = url.searchParams.get("q") ?? "";
   const page = Number(url.searchParams.get("page") ?? "1");
   const perPage = Number(url.searchParams.get("per_page") ?? "25");
-  const matching = Array.filter(names, (name) => String.includes(query)(name));
+  const matching = Array.filter(names, (name) => Function.pipe(name, String.includes(query)));
   const totalPages = Math.ceil(matching.length / perPage);
   const next = page < totalPages ? page + 1 : null;
   const previous = page > 1 ? page - 1 : null;
@@ -149,18 +147,18 @@ type Listing = ReturnType<typeof listing>;
 type Distort = (honest: Listing) => Listing;
 
 const withSyntheticPlanetscale =
-  (
-    databases: Ref.Ref<ReadonlyArray<string>>,
-    distort: Ref.Ref<Option.Option<Distort>>,
-    requests: Ref.Ref<ReadonlyArray<string>>,
-  ) =>
+  (input: {
+    readonly databases: Ref.Ref<ReadonlyArray<string>>;
+    readonly distort: Ref.Ref<Option.Option<Distort>>;
+    readonly requests: Ref.Ref<ReadonlyArray<string>>;
+  }) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(
         Credentials,
         Effect.succeed({
           type: "oauth" as const,
-          accessToken: Redacted.make(tokenCanary),
+          accessToken: Redacted.make(SyntheticCloudflare.tokenCanary),
           organization: target.organization,
           apiBaseUrl: planetscaleBase,
         }),
@@ -169,12 +167,12 @@ const withSyntheticPlanetscale =
         HttpClient.HttpClient,
         HttpClient.make((request, url) =>
           Effect.gen(function* () {
-            const names = yield* Ref.get(databases);
-            const fault = yield* Ref.get(distort);
+            const names = yield* Ref.get(input.databases);
+            const maybeFault = yield* Ref.get(input.distort);
             const honest = listing(names, url);
-            const served = Option.match(fault, { onNone: () => honest, onSome: (apply) => apply(honest) });
+            const served = Option.match(maybeFault, { onNone: () => honest, onSome: (apply) => apply(honest) });
 
-            yield* Ref.update(requests, (all) => [...all, `${url.pathname}${url.search}`]);
+            yield* Ref.update(input.requests, (all) => [...all, `${url.pathname}${url.search}`]);
 
             // The fake encodes only listings it builds itself, so a failed encode is a defect of the fake.
             const body = yield* encodeJson(served).pipe(Effect.orDie);
@@ -196,27 +194,27 @@ type Options = {
 const outputs = { target, workers, hyperdrive: { id: "hd-serving" } };
 
 const syntheticAccount = Effect.fnUntraced(function* (
-  persisted: { readonly account: Account; readonly databases: ReadonlyArray<string> },
+  persisted: { readonly account: SyntheticCloudflare.Account; readonly databases: ReadonlyArray<string> },
   options: Options,
   stageState: ReadonlyArray<string> = [],
 ) {
   const state = yield* Ref.make(persisted.account);
   const databases = yield* Ref.make(persisted.databases);
-  const faults = yield* Ref.make<ReadonlyMap<string, Fault>>(new Map());
+  const faults = yield* Ref.make<ReadonlyMap<string, SyntheticCloudflare.Fault>>(new Map());
   const listingFault = yield* Ref.make(Option.none<Distort>());
   const requests = yield* Ref.make<ReadonlyArray<string>>([]);
   const calls = yield* Ref.make<ReadonlyArray<string>>([]);
   const call = (name: string) => Ref.update(calls, (all) => [...all, name]);
 
-  const ownership = servingOwnership({
+  const ownership = Ownership.servingOwnership({
     stageResources: call("stage state").pipe(Effect.as(stageState)),
     organization: call("organization").pipe(Effect.as(target.organization)),
     fixtureDatabases: (organization) =>
       call(`list ${organization}`).pipe(
-        Effect.andThen(fixtureDatabases(organization, physicalPrefix)),
-        withSyntheticPlanetscale(databases, listingFault, requests),
+        Effect.andThen(FixtureDatabases.fixtureDatabases(organization, Ownership.physicalPrefix)),
+        withSyntheticPlanetscale({ databases, distort: listingFault, requests }),
       ),
-    cloudflare: (effect) => withSyntheticCloudflare(state, faults)(effect),
+    cloudflare: (effect) => Function.pipe(effect, SyntheticCloudflare.withSyntheticCloudflare(state, faults)),
     deploy: Effect.gen(function* () {
       yield* call("deploy");
 
@@ -227,9 +225,11 @@ const syntheticAccount = Effect.fnUntraced(function* (
       yield* Ref.update(databases, (names) => [...names, target.database]);
       yield* Ref.update(state, (account) => merge(account, fixtureResources));
 
-      return yield* options.deploy === "fails before outputs"
-        ? Effect.fail(DeployFailed.make({ step: "website" }))
-        : Effect.succeed(outputs);
+      if (options.deploy === "fails before outputs") {
+        return yield* DeployFailed.make({ step: "website" });
+      }
+
+      return outputs;
     }),
     destroy: Effect.gen(function* () {
       yield* call("destroy");
@@ -242,7 +242,9 @@ const syntheticAccount = Effect.fnUntraced(function* (
         Array.filter(names, (name) => name !== target.database || options.destroyMisses.has(name)),
       );
 
-      return yield* Ref.update(state, (account) => without(account, fixtureResources, options.destroyMisses));
+      return yield* Ref.update(state, (account) =>
+        without({ account, gone: fixtureResources, misses: options.destroyMisses }),
+      );
     }),
     awaitDatabaseAbsence: (seen) => call(`await absence ${seen.database}`).pipe(Effect.as("NotFound" as const)),
   });
@@ -295,12 +297,17 @@ describe("restricted serving fixture ownership", () => {
       [
         "a persisted Worker",
         { account: merge(others, { scripts: [workers.auth], hyperdrives: [], namespaces: [] }), databases: [] },
-        FixtureCollision.make({ databases: [], scripts: [workers.auth], hyperdrives: [], namespaces: [] }),
+        Lifecycle.FixtureCollision.make({ databases: [], scripts: [workers.auth], hyperdrives: [], namespaces: [] }),
       ],
       [
         "a persisted database",
         { account: others, databases: [target.database] },
-        FixtureCollision.make({ databases: [target.database], scripts: [], hyperdrives: [], namespaces: [] }),
+        Lifecycle.FixtureCollision.make({
+          databases: [target.database],
+          scripts: [],
+          hyperdrives: [],
+          namespaces: [],
+        }),
       ],
     ] as const) {
       withPath.effect(`refuses ${name} and neither deploys nor destroys`, () =>
@@ -331,7 +338,7 @@ describe("restricted serving fixture ownership", () => {
         const left = yield* Ref.get(account.state);
         const calls = yield* account.calls;
 
-        expect(refused).toStrictEqual(StageOccupied.make({ resources: ["ServingDatabase"] }));
+        expect(refused).toStrictEqual(Ownership.StageOccupied.make({ resources: ["ServingDatabase"] }));
         expect(settled).toBe("not started");
         expect(left).toStrictEqual(others);
         expect(calls).toStrictEqual(["stage state"]);
@@ -341,7 +348,7 @@ describe("restricted serving fixture ownership", () => {
     withPath.effect("refuses after an unreadable baseline and neither deploys nor destroys", () =>
       Effect.gen(function* () {
         const account = yield* syntheticAccount({ account: others, databases: [] }, succeeding);
-        const body = yield* encodeJson({ secret: bodyCanary });
+        const body = yield* encodeJson({ secret: SyntheticCloudflare.bodyCanary });
 
         yield* Ref.set(account.faults, new Map([["/workers/scripts", { status: 502, body }]]));
 
@@ -351,10 +358,10 @@ describe("restricted serving fixture ownership", () => {
         const serialized = yield* encodeJson(refused);
 
         expect(refused).toStrictEqual(
-          InventoryFailed.make({ operation: "list Workers scripts", status: 502, phase: "status" }),
+          Inventory.InventoryFailed.make({ operation: "list Workers scripts", status: 502, phase: "status" }),
         );
-        expect(serialized).not.toContain(bodyCanary);
-        expect(serialized).not.toContain(tokenCanary);
+        expect(serialized).not.toContain(SyntheticCloudflare.bodyCanary);
+        expect(serialized).not.toContain(SyntheticCloudflare.tokenCanary);
         expect(settled).toBe("not started");
         expect(calls).toStrictEqual(["stage state", "organization", "list synthetic-org"]);
       }),
@@ -396,12 +403,14 @@ describe("restricted serving fixture ownership", () => {
         expect(started).toStrictEqual(DeployFailed.make({ step: "database" }));
         assert(Exit.isFailure(settled));
         expect(Cause.squash(settled.cause)).toStrictEqual(
-          ProbeTeardownFailed.make({
-            failures: [{ step: "setup", failure: Unclassified.make({ kind: "Fail", tag: "Synthetic.DeployFailed" }) }],
+          Teardown.ProbeTeardownFailed.make({
+            failures: [
+              { step: "setup", failure: Teardown.Unclassified.make({ kind: "Fail", tag: "Synthetic.DeployFailed" }) },
+            ],
           }),
         );
         expect(calls).toContain("destroy");
-        expect(Array.some(calls, (name) => String.startsWith("await absence")(name))).toBe(false);
+        expect(Array.some(calls, (name) => Function.pipe(name, String.startsWith("await absence")))).toBe(false);
       }),
     );
 
@@ -421,16 +430,19 @@ describe("restricted serving fixture ownership", () => {
         const errors = Function.pipe(
           settled.cause.reasons,
           Array.filter(Cause.isFailReason),
-          Array.map(({ error }) => error),
+          Array.map((reason) => reason.error),
         );
 
         expect(errors).toStrictEqual([
-          ProbeTeardownFailed.make({
+          Teardown.ProbeTeardownFailed.make({
             failures: [
-              { step: "destroy fixture", failure: Unclassified.make({ kind: "Fail", tag: "Synthetic.DestroyFailed" }) },
+              {
+                step: "destroy fixture",
+                failure: Teardown.Unclassified.make({ kind: "Fail", tag: "Synthetic.DestroyFailed" }),
+              },
             ],
           }),
-          FixtureRemains.make({
+          Lifecycle.FixtureRemains.make({
             resources: [
               `database ${target.database}`,
               ...Array.map(fixtureResources.scripts, (name) => `cloudflare ${name}`),
@@ -449,16 +461,18 @@ describe("restricted serving fixture ownership", () => {
         yield* account.start;
         yield* Ref.set(
           account.faults,
-          new Map([[`/workers/scripts/${workers.probe}/settings`, { status: 500, body: bodyCanary }]]),
+          new Map([
+            [`/workers/scripts/${workers.probe}/settings`, { status: 500, body: SyntheticCloudflare.bodyCanary }],
+          ]),
         );
 
         const settled = yield* Effect.flip(account.settle);
         const serialized = yield* encodeJson(settled);
 
         expect(settled).toStrictEqual(
-          InventoryFailed.make({ operation: "get Worker script", status: 500, phase: "status" }),
+          Inventory.InventoryFailed.make({ operation: "get Worker script", status: 500, phase: "status" }),
         );
-        expect(serialized).not.toContain(bodyCanary);
+        expect(serialized).not.toContain(SyntheticCloudflare.bodyCanary);
       }),
     );
 
@@ -473,7 +487,7 @@ describe("restricted serving fixture ownership", () => {
 
         const settled = yield* Effect.flip(account.settle);
 
-        expect(settled).toStrictEqual(FixtureRemains.make({ resources: [`cloudflare ${workers.auth}`] }));
+        expect(settled).toStrictEqual(Lifecycle.FixtureRemains.make({ resources: [`cloudflare ${workers.auth}`] }));
       }),
     );
   });
@@ -481,7 +495,11 @@ describe("restricted serving fixture ownership", () => {
 
 const legacy = "legacy-pvserving-archive";
 
-const incomplete = InventoryFailed.make({ operation: "list PlanetScale databases", status: 200, phase: "pagination" });
+const incomplete = Inventory.InventoryFailed.make({
+  operation: "list PlanetScale databases",
+  status: 200,
+  phase: "pagination",
+});
 
 const hidden = { account: others, databases: [target.database, legacy, "pvrotation-db"] };
 
@@ -540,7 +558,12 @@ describe("restricted serving fixture ownership over the PlanetScale listing", ()
             expect(refused).toStrictEqual(incomplete);
             expect(settled).toBe("not started");
             expect(collided).toStrictEqual(
-              FixtureCollision.make({ databases: [target.database], scripts: [], hyperdrives: [], namespaces: [] }),
+              Lifecycle.FixtureCollision.make({
+                databases: [target.database],
+                scripts: [],
+                hyperdrives: [],
+                namespaces: [],
+              }),
             );
             expect(left).toStrictEqual(hidden.account);
             expect(databases).toStrictEqual(hidden.databases);
@@ -589,7 +612,7 @@ describe("restricted serving fixture ownership over the PlanetScale listing", ()
               account.listingFault,
               Option.some((honest: Listing) => ({
                 ...honest,
-                data: Array.filter(honest.data, ({ name: listed }) => listed !== legacy),
+                data: Array.filter(honest.data, (item) => item.name !== legacy),
                 total_count: 0,
                 total_pages: totalPages,
               })),
@@ -644,7 +667,7 @@ describe("restricted serving fixture ownership over the PlanetScale listing", ()
         const calls = yield* account.calls;
 
         expect(uncertain).toStrictEqual(incomplete);
-        expect(remaining).toStrictEqual(FixtureRemains.make({ resources: [`database ${target.database}`] }));
+        expect(remaining).toStrictEqual(Lifecycle.FixtureRemains.make({ resources: [`database ${target.database}`] }));
         expect(Array.filter(calls, (name) => name === "destroy")).toStrictEqual(["destroy", "destroy"]);
       }),
     );
@@ -659,9 +682,9 @@ describe("complete PlanetScale inventory", () => {
         const databases = yield* Ref.make<ReadonlyArray<string>>(names);
         const fault = yield* Ref.make(Option.none<Distort>());
         const requests = yield* Ref.make<ReadonlyArray<string>>([]);
-        const provided = withSyntheticPlanetscale(databases, fault, requests);
+        const provided = withSyntheticPlanetscale({ databases, distort: fault, requests });
 
-        const complete = yield* fixtureDatabases(target.organization, prefix).pipe(provided);
+        const complete = yield* FixtureDatabases.fixtureDatabases(target.organization, prefix).pipe(provided);
 
         expect(complete).toStrictEqual([`${prefix}-owned`]);
 
@@ -670,15 +693,21 @@ describe("complete PlanetScale inventory", () => {
           Option.some((honest: Listing) => ({ ...honest, data: [] })),
         );
 
-        const refused = yield* Effect.flip(fixtureDatabases(target.organization, prefix).pipe(provided));
+        const refused = yield* Effect.flip(
+          FixtureDatabases.fixtureDatabases(target.organization, prefix).pipe(provided),
+        );
 
         expect(refused).toStrictEqual(
-          InventoryFailed.make({ operation: "list PlanetScale databases", status: 200, phase: "pagination" }),
+          Inventory.InventoryFailed.make({
+            operation: "list PlanetScale databases",
+            status: 200,
+            phase: "pagination",
+          }),
         );
 
         yield* Ref.set(fault, Option.none());
 
-        const recovered = yield* fixtureDatabases(target.organization, prefix).pipe(provided);
+        const recovered = yield* FixtureDatabases.fixtureDatabases(target.organization, prefix).pipe(provided);
         const observed = yield* Ref.get(requests);
 
         expect(recovered).toStrictEqual([`${prefix}-owned`]);

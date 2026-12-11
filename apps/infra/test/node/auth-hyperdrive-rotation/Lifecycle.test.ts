@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
@@ -14,25 +15,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import type { BranchTarget, LedgerEntry } from "../../auth-grants-probe/Roles.ts";
-import { type SetupOutcome, Unclassified, teardown } from "../../auth-grants-probe/Teardown.ts";
-import { InventoryFailed, cloudflareInventory, remainingCloudflare } from "../../auth-hyperdrive-rotation/Inventory.ts";
-import {
-  type Deployment,
-  FixtureCollision,
-  FixtureRemains,
-  StageOccupied,
-  readBaseline,
-  settleOwned,
-  startOwned,
-} from "../../auth-hyperdrive-rotation/Lifecycle.ts";
-import {
-  type Account,
-  type Fault,
-  bodyCanary,
-  unrelated as listed,
-  tokenCanary,
-  withSyntheticCloudflare,
-} from "./SyntheticCloudflare.ts";
+import * as Teardown from "../../auth-grants-probe/Teardown.ts";
+import * as Inventory from "../../auth-hyperdrive-rotation/Inventory.ts";
+import * as Lifecycle from "../../auth-hyperdrive-rotation/Lifecycle.ts";
+import * as SyntheticCloudflare from "./SyntheticCloudflare.ts";
 
 class DeployFailed extends Schema.TaggedError<DeployFailed, { readonly brand: unique symbol }>()(
   "Synthetic.DeployFailed",
@@ -46,19 +32,19 @@ class StageReadFailed extends Schema.TaggedError<StageReadFailed, { readonly bra
 
 const target: BranchTarget = { organization: "synthetic-org", database: "pvrotation-db-g2rot", branch: "main" };
 
-const fixtureResources: Account = {
+const fixtureResources: SyntheticCloudflare.Account = {
   scripts: ["pvrotation-auth-g2rot", "pvrotation-probe-g2rot"],
   hyperdrives: [{ id: "hd-fixture", name: "pvrotation-authhyperdrive-g2rot", user: "pscale_api_a" }],
   namespaces: [{ id: "kv-fixture", title: "pvrotation-mailrecords-g2rot" }],
 };
 
-const merge = (left: Account, right: Account): Account => ({
+const merge = (left: SyntheticCloudflare.Account, right: SyntheticCloudflare.Account): SyntheticCloudflare.Account => ({
   scripts: [...left.scripts, ...right.scripts],
   hyperdrives: [...left.hyperdrives, ...right.hyperdrives],
   namespaces: [...left.namespaces, ...right.namespaces],
 });
 
-const unrelated = merge(listed, {
+const unrelated = merge(SyntheticCloudflare.unrelated, {
   scripts: [],
   hyperdrives: [],
   namespaces: [
@@ -67,24 +53,30 @@ const unrelated = merge(listed, {
   ],
 });
 
-const withoutFixture = (account: Account, keep: ReadonlySet<string>): Account => ({
-  scripts: Array.filter(account.scripts, (name) => !String.startsWith("pvrotation")(name) || keep.has(name)),
+const withoutFixture = (
+  account: SyntheticCloudflare.Account,
+  keep: ReadonlySet<string>,
+): SyntheticCloudflare.Account => ({
+  scripts: Array.filter(
+    account.scripts,
+    (name) => !Function.pipe(name, String.startsWith("pvrotation")) || keep.has(name),
+  ),
   hyperdrives: Array.filter(
     account.hyperdrives,
-    ({ id, name }) => !String.startsWith("pvrotation")(name) || keep.has(id),
+    (hyperdrive) => !Function.pipe(hyperdrive.name, String.startsWith("pvrotation")) || keep.has(hyperdrive.id),
   ),
   namespaces: Array.filter(
     account.namespaces,
-    ({ id, title }) => !String.startsWith("pvrotation")(title) || keep.has(id),
+    (namespace) => !Function.pipe(namespace.title, String.startsWith("pvrotation")) || keep.has(namespace.id),
   ),
 });
 
 const observations = FileSystem.makeNoop({ makeDirectory: () => Effect.void, writeFileString: () => Effect.void });
 
 type Persisted = {
-  readonly account: Account;
+  readonly account: SyntheticCloudflare.Account;
   readonly databases: ReadonlyArray<string>;
-  readonly stage?: ReadonlyArray<string>;
+  readonly stage?: ReadonlyArray<string> | undefined;
 };
 
 const syntheticFixture = Effect.fnUntraced(function* (
@@ -92,24 +84,24 @@ const syntheticFixture = Effect.fnUntraced(function* (
   options: {
     readonly deploy: "succeeds" | "fails";
     readonly destroyMisses: ReadonlySet<string>;
-    readonly stageUnavailable?: boolean;
+    readonly stageUnavailable?: boolean | undefined;
   },
 ) {
   const state = yield* Ref.make(persisted.account);
   const databases = yield* Ref.make(persisted.databases);
   const stageEntries = yield* Ref.make(persisted.stage ?? []);
   const inventoryReads = yield* Ref.make(0);
-  const faults = yield* Ref.make<ReadonlyMap<string, Fault>>(new Map());
+  const faults = yield* Ref.make<ReadonlyMap<string, SyntheticCloudflare.Fault>>(new Map());
   const deploys = yield* Ref.make(0);
   const destroys = yield* Ref.make(0);
-  const deployment: Deployment = yield* Ref.make<"not started" | "started">("not started");
+  const deployment: Lifecycle.Deployment = yield* Ref.make<"not started" | "started">("not started");
 
-  const setup: SetupOutcome<BranchTarget, DeployFailed> = yield* Ref.make(
+  const setup: Teardown.SetupOutcome<BranchTarget, DeployFailed> = yield* Ref.make(
     Option.none<Exit.Exit<BranchTarget, DeployFailed>>(),
   );
 
   const ledger = yield* Ref.make<ReadonlyArray<LedgerEntry>>([]);
-  const cloudflare = withSyntheticCloudflare(state, faults);
+  const cloudflare = SyntheticCloudflare.withSyntheticCloudflare(state, faults);
 
   const deploy = Effect.gen(function* () {
     yield* Ref.update(deploys, (count) => count + 1);
@@ -117,9 +109,11 @@ const syntheticFixture = Effect.fnUntraced(function* (
     yield* Ref.update(databases, (names) => [...names, target.database]);
     yield* Ref.update(state, (account) => merge(account, fixtureResources));
 
-    return yield* options.deploy === "fails"
-      ? Effect.fail(DeployFailed.make({ step: "grants" }))
-      : Effect.succeed(target);
+    if (options.deploy === "fails") {
+      return yield* DeployFailed.make({ step: "grants" });
+    }
+
+    return target;
   });
 
   const destroy = Effect.gen(function* () {
@@ -129,32 +123,35 @@ const syntheticFixture = Effect.fnUntraced(function* (
     yield* Ref.update(state, (account) => withoutFixture(account, options.destroyMisses));
   });
 
-  const baseline = readBaseline({
+  const baseline = Lifecycle.readBaseline({
     stageResources: options.stageUnavailable === true ? Effect.fail(StageReadFailed.make({})) : Ref.get(stageEntries),
     organization: Effect.succeed(target.organization),
     databases: () =>
       Ref.get(databases).pipe(
-        Effect.map((names) => Array.filter(names, (name) => String.startsWith("pvrotation")(name))),
+        Effect.map((names) => Array.filter(names, (name) => Function.pipe(name, String.startsWith("pvrotation")))),
       ),
     cloudflare: Ref.update(inventoryReads, (count) => count + 1).pipe(
-      Effect.andThen(cloudflareInventory.pipe(cloudflare)),
+      Effect.andThen(Inventory.cloudflareInventory.pipe(cloudflare)),
     ),
   });
 
-  const start = startOwned(deployment, setup, baseline, deploy);
+  const start = Lifecycle.startOwned(deployment, setup, baseline, deploy);
 
   const settle = Effect.gen(function* () {
     const outcome = yield* Ref.get(setup);
 
-    return yield* settleOwned(
+    return yield* Lifecycle.settleOwned(
       deployment,
-      teardown(outcome, "destroy", ledger, {
+      Teardown.teardown(outcome, "destroy", ledger, {
         cleanupAdmin: () => Effect.succeed("NotFound" as const),
         destroyFixture: destroy,
         awaitDatabaseAbsence: () => Effect.succeed("NotFound" as const),
       }).pipe(Effect.provideService(FileSystem.FileSystem, observations)),
-      remainingCloudflare({ scripts: new Set(fixtureResources.scripts), hyperdrives: new Set(["hd-fixture"]) }).pipe(
-        Effect.map(({ leftover }) => leftover),
+      Inventory.remainingCloudflare({
+        scripts: new Set(fixtureResources.scripts),
+        hyperdrives: new Set(["hd-fixture"]),
+      }).pipe(
+        Effect.map((result) => result.leftover),
         cloudflare,
       ),
     );
@@ -167,11 +164,12 @@ const syntheticFixture = Effect.fnUntraced(function* (
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const servedPage = (page: Schema.Json) => encodeJson(page).pipe(Effect.map((body): Fault => ({ status: 200, body })));
+const servedPage = (page: Schema.Json) =>
+  encodeJson(page).pipe(Effect.map((body): SyntheticCloudflare.Fault => ({ status: 200, body })));
 
 const advertisesSecondPage = servedPage({
   success: true,
-  messages: [bodyCanary],
+  messages: [SyntheticCloudflare.bodyCanary],
   result: [],
   result_info: { page: 1, per_page: 100, count: 0, total_pages: 2 },
 });
@@ -184,7 +182,7 @@ const hiddenOnUnreadPage = [
     served: "/workers/scripts",
     repeatedItem: { id: "acme-website-prod" },
     persistedOwned: { scripts: ["pvrotation-owned-page2"], hyperdrives: [], namespaces: [] },
-    collision: FixtureCollision.make({ ...nothingOwned, scripts: ["pvrotation-owned-page2"] }),
+    collision: Lifecycle.FixtureCollision.make({ ...nothingOwned, scripts: ["pvrotation-owned-page2"] }),
   },
   {
     operation: "list Hyperdrive configs",
@@ -202,7 +200,7 @@ const hiddenOnUnreadPage = [
       ],
       namespaces: [],
     },
-    collision: FixtureCollision.make({ ...nothingOwned, hyperdrives: ["hd-owned-page2"] }),
+    collision: Lifecycle.FixtureCollision.make({ ...nothingOwned, hyperdrives: ["hd-owned-page2"] }),
   },
   {
     operation: "list KV namespaces",
@@ -213,7 +211,7 @@ const hiddenOnUnreadPage = [
       hyperdrives: [],
       namespaces: [{ id: "kv-owned-page2", title: "pvrotation-owned-page2" }],
     },
-    collision: FixtureCollision.make({ ...nothingOwned, namespaces: ["kv-owned-page2"] }),
+    collision: Lifecycle.FixtureCollision.make({ ...nothingOwned, namespaces: ["kv-owned-page2"] }),
   },
 ] as const;
 
@@ -243,7 +241,7 @@ describe("rotation fixture ownership", () => {
             kept,
             inventories,
           }).toStrictEqual({
-            outcome: StageOccupied.make({ resources }),
+            outcome: Lifecycle.StageOccupied.make({ resources }),
             settled: "not started",
             counts: { deploys: 0, destroys: 0 },
             kept: resources,
@@ -292,7 +290,7 @@ describe("rotation fixture ownership", () => {
         const settled = yield* settle;
 
         expect(refused).toStrictEqual(
-          FixtureCollision.make({
+          Lifecycle.FixtureCollision.make({
             databases: [target.database],
             scripts: fixtureResources.scripts,
             hyperdrives: ["hd-fixture"],
@@ -324,7 +322,7 @@ describe("rotation fixture ownership", () => {
         const settled = yield* settle;
 
         expect(refused).toStrictEqual(
-          InventoryFailed.make({ operation: "list KV namespaces", status: 403, phase: "status" }),
+          Inventory.InventoryFailed.make({ operation: "list KV namespaces", status: 403, phase: "status" }),
         );
         expect(settled).toBe("not started");
         const observedCounts = yield* counts;
@@ -339,7 +337,7 @@ describe("rotation fixture ownership", () => {
     for (const { operation, served, persistedOwned, collision, repeatedItem } of hiddenOnUnreadPage) {
       const duplicatePage = servedPage({
         success: true,
-        messages: [bodyCanary],
+        messages: [SyntheticCloudflare.bodyCanary],
         result: [repeatedItem, repeatedItem],
         result_info: { page: 1, per_page: 2, count: 2, total_count: 2 },
       });
@@ -365,9 +363,11 @@ describe("rotation fixture ownership", () => {
             const settled = yield* settle;
             const serialized = yield* encodeJson(refused);
 
-            expect(refused).toStrictEqual(InventoryFailed.make({ operation, status: 200, phase: "pagination" }));
-            expect(serialized).not.toContain(bodyCanary);
-            expect(serialized).not.toContain(tokenCanary);
+            expect(refused).toStrictEqual(
+              Inventory.InventoryFailed.make({ operation, status: 200, phase: "pagination" }),
+            );
+            expect(serialized).not.toContain(SyntheticCloudflare.bodyCanary);
+            expect(serialized).not.toContain(SyntheticCloudflare.tokenCanary);
             expect(settled).toBe("not started");
 
             yield* Ref.set(faults, new Map());
@@ -404,7 +404,9 @@ describe("rotation fixture ownership", () => {
 
         expect(Predicate.isTagged(torn, "GrantsProbe.TeardownFailed")).toBe(true);
         expect(torn).toMatchObject({
-          failures: [{ step: "setup", failure: Unclassified.make({ kind: "Fail", tag: "Synthetic.DeployFailed" }) }],
+          failures: [
+            { step: "setup", failure: Teardown.Unclassified.make({ kind: "Fail", tag: "Synthetic.DeployFailed" }) },
+          ],
         });
         const observedCounts = yield* counts;
 
@@ -427,11 +429,16 @@ describe("rotation fixture ownership", () => {
         const settled = yield* Effect.flip(settle);
         const left = yield* Ref.get(state);
 
-        expect(settled).toStrictEqual(FixtureRemains.make({ resources: ["kv-fixture"] }));
+        expect(settled).toStrictEqual(Lifecycle.FixtureRemains.make({ resources: ["kv-fixture"] }));
         const observedCounts = yield* counts;
 
         expect(observedCounts).toStrictEqual({ deploys: 1, destroys: 1 });
-        expect(Array.map(left.namespaces, ({ id }) => id)).toStrictEqual(["kv-demos", "kv-a", "kv-b", "kv-fixture"]);
+        expect(Array.map(left.namespaces, (namespace) => namespace.id)).toStrictEqual([
+          "kv-demos",
+          "kv-a",
+          "kv-b",
+          "kv-fixture",
+        ]);
         expect(left.scripts).toStrictEqual(unrelated.scripts);
       }),
     );
@@ -449,7 +456,7 @@ describe("rotation fixture ownership", () => {
         const settled = yield* Effect.flip(settle);
 
         expect(settled).toStrictEqual(
-          InventoryFailed.make({ operation: "list Hyperdrive configs", status: 500, phase: "status" }),
+          Inventory.InventoryFailed.make({ operation: "list Hyperdrive configs", status: 500, phase: "status" }),
         );
         const observedCounts = yield* counts;
 

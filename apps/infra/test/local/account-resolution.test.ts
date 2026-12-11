@@ -85,9 +85,9 @@ afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
 const ProgressBeforeAccountResolution = Schema.Struct({
   state: Schema.Literals(["not-started", "in-progress", "churned", "finishing", "completed"]),
-  profile: Schema.optionalKey(Profile),
-  termsAcceptedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  submittedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  profile: Profile.pipe(Schema.optionalKey),
+  termsAcceptedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
+  submittedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
   next: Schema.Array(Step),
 });
 
@@ -106,7 +106,9 @@ const decodeOldWatched = Schema.decodeUnknownEffect(
   Schema.toCodecJson(Schema.Struct({ state: FinishingBeforeAccountResolution })),
 );
 
-const keepingFrames = (frames: globalThis.Array<RpcMessage.FromServerEncoded>) =>
+type FrameLog = globalThis.Array<RpcMessage.FromServerEncoded>;
+
+const keepingFrames = (frames: FrameLog) =>
   Layer.effect(
     RpcClient.Protocol,
     Effect.gen(function* () {
@@ -124,11 +126,10 @@ const keepingFrames = (frames: globalThis.Array<RpcMessage.FromServerEncoded>) =
 
 const clientAs = Effect.fnUntraced(function* (
   url: string,
-  userId: string,
-  frames: globalThis.Array<RpcMessage.FromServerEncoded>,
+  options: { readonly userId: string; readonly frames: FrameLog },
 ) {
   const http = yield* HttpClient.HttpClient;
-  const cookie = `session=${userId}`;
+  const cookie = `session=${options.userId}`;
   const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", cookie));
 
   const sendsCookie = Layer.effect(
@@ -140,26 +141,28 @@ const clientAs = Effect.fnUntraced(function* (
     }),
   ).pipe(Layer.provide(NodeWS.layerWebSocketConstructor));
 
-  const protocol = yield* Layer.build(
-    keepingFrames(frames).pipe(
-      Layer.provide(Domain.protocolWebSocket(url)),
-      Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, withCookie), sendsCookie)),
-    ),
+  const protocol = yield* keepingFrames(options.frames).pipe(
+    Layer.provide(Domain.protocolWebSocket(url)),
+    Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, withCookie), sendsCookie)),
+    Layer.build,
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
 });
 
-const Writes = Schema.Array(Schema.String);
-
 const writesOf = (gateway: string) =>
   HttpClient.get(`${gateway}/api/auth/account-writes`).pipe(
     Effect.flatMap((response) => response.json),
-    Effect.flatMap(Schema.decodeUnknownEffect(Writes)),
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.String))),
   );
 
-const outcomeOf = (state: ClientOnboardingState | null) =>
-  state === null ? "none" : Predicate.isTagged(state, "Finishing") ? state.accountWrite._tag : state._tag;
+const outcomeOf = (state: ClientOnboardingState | null) => {
+  if (state === null) {
+    return "none";
+  }
+
+  return Predicate.isTagged(state, "Finishing") ? state.accountWrite._tag : state._tag;
+};
 
 const chunkValues = (message: RpcMessage.FromServerEncoded) =>
   Predicate.isTagged(message, "Chunk") ? message.values : [];
@@ -174,8 +177,8 @@ test(
     const { gateway } = yield* stack;
     const url = `${gateway}/api/onboarding/client`;
     const target = UserId.make("u-gone");
-    const frames: globalThis.Array<RpcMessage.FromServerEncoded> = [];
-    const client = yield* clientAs(url, target, frames);
+    const frames: FrameLog = [];
+    const client = yield* clientAs(url, { userId: target, frames });
     const watched = yield* Ref.make<ReadonlyArray<string>>([]);
 
     yield* client
@@ -185,7 +188,7 @@ test(
       );
 
     yield* client.ClientProgress.watch(target).pipe(
-      Stream.runForEach(({ state }) => Ref.update(watched, Array.append(outcomeOf(state)))),
+      Stream.runForEach((frame) => Ref.update(watched, Array.append(outcomeOf(frame.state)))),
       Effect.forkScoped,
     );
 
@@ -202,7 +205,7 @@ test(
     const submittedAfterResolution = yield* client.Submit({ userId: target });
     const submitExitFrames = Array.flatMap(frames, exits);
 
-    const freshClient = yield* clientAs(url, target, []);
+    const freshClient = yield* clientAs(url, { userId: target, frames: [] });
     const saved = yield* freshClient.ClientProgress.get(target);
     const writes = yield* writesOf(gateway);
     const watchedOutcomes = yield* Ref.get(watched);

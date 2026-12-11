@@ -16,17 +16,12 @@ import * as Tracer from "effect/Tracer";
 
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import {
-  ActorResponseInvalid,
-  JourneyResponseInvalid,
-  actorAt,
-  journeyAt,
-} from "../../auth-hyperdrive-rotation/Journey.ts";
-import { RunId } from "../../auth-hyperdrive-rotation/Probe.ts";
-import { ProbeRequestFailed } from "../../auth-hyperdrive-rotation/ProbeRequest.ts";
-import { sessionCookie } from "../../Scenario.ts";
-import { retains } from "../retains.ts";
-import { recordingTracer, spansNamed } from "./ScriptedPg.ts";
+import * as Journey from "../../auth-hyperdrive-rotation/Journey.ts";
+import * as Probe from "../../auth-hyperdrive-rotation/Probe.ts";
+import * as ProbeRequest from "../../auth-hyperdrive-rotation/ProbeRequest.ts";
+import * as Scenario from "../../Scenario.ts";
+import * as Retains from "../retains.ts";
+import * as ScriptedPg from "./ScriptedPg.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -44,7 +39,7 @@ const linkCanary = "journey-link-canary-d9a3";
 
 const transportCanary = "journey-transport-canary-59ac";
 
-const cookieHeader = `${sessionCookie}=${cookieCanary}`;
+const cookieHeader = `${Scenario.sessionCookie}=${cookieCanary}`;
 
 const target = { probeUrl: "https://probe.example", capability: Redacted.make(capabilityCanary) };
 
@@ -64,9 +59,9 @@ type Mode =
   | "signed-out lookup failure";
 
 const observe = Effect.fnUntraced(function* (signOut: boolean, mode: Mode = "complete") {
-  const { spans, tracer } = recordingTracer();
+  const { spans, tracer } = ScriptedPg.recordingTracer();
   const logs: globalThis.Array<unknown> = [];
-  const logger = Logger.make(({ message }) => logs.push(message));
+  const logger = Logger.make((options) => logs.push(options.message));
   const sentCookies: globalThis.Array<string> = [];
   const verificationUrls: globalThis.Array<string> = [];
   let onboarded = false;
@@ -130,8 +125,10 @@ const observe = Effect.fnUntraced(function* (signOut: boolean, mode: Mode = "com
         return json({ actor: { userId: "user-ada", role: cookieCanary, status: "created" } });
       }
 
+      const status = onboarded ? "onboarded" : "created";
+
       return json({
-        actor: cookie === cookieHeader && !signedOut ? { ...actor, status: onboarded ? "onboarded" : "created" } : null,
+        actor: cookie === cookieHeader && !signedOut ? { ...actor, status } : null,
       });
     }
 
@@ -163,12 +160,15 @@ const observe = Effect.fnUntraced(function* (signOut: boolean, mode: Mode = "com
   });
 
   const result = yield* Effect.gen(function* () {
-    const exit = yield* journeyAt(target, RunId.make("offline-run"), "owner", signOut).pipe(
+    const exit = yield* Journey.journeyAt(target, Probe.RunId.make("offline-run"), "owner", signOut).pipe(
       Effect.withSpan("rotation.authGate"),
       Effect.exit,
     );
 
-    const resuming = Exit.isSuccess(exit) ? actorAt(target, exit.value.cookie, "kept-session") : Effect.succeed(null);
+    const resuming = Exit.isSuccess(exit)
+      ? Journey.actorAt(target, exit.value.cookie, "kept-session")
+      : Effect.succeed(null);
+
     const resumed = yield* resuming;
     const ordinary = yield* client.get("https://ordinary.example/health");
 
@@ -182,10 +182,10 @@ const observe = Effect.fnUntraced(function* (signOut: boolean, mode: Mode = "com
 
   const serialized = yield* encodeJsonWithBigInts({
     failure: Exit.isFailure(result.exit) ? result.exit : null,
-    spans: Array.map(spans, ({ name, attributes, status }) => ({
-      name,
-      attributes: Record.fromEntries(attributes),
-      status,
+    spans: Array.map(spans, (span) => ({
+      name: span.name,
+      attributes: Record.fromEntries(span.attributes),
+      status: span.status,
     })),
     logs,
   });
@@ -210,8 +210,8 @@ describe("real auth journey retained telemetry", () => {
         }
 
         expect(Redacted.isRedacted(result.exit.value.cookie)).toBe(true);
-        expect(spansNamed(result.spans, "journey")).toEqual([{ attributes: {}, ended: "succeeded" }]);
-        expect(Array.filter(result.spans, ({ name }) => name === "GET")).toHaveLength(1);
+        expect(ScriptedPg.spansNamed(result.spans, "journey")).toEqual([{ attributes: {}, ended: "succeeded" }]);
+        expect(Array.filter(result.spans, (span) => span.name === "GET")).toHaveLength(1);
       }),
     );
   }
@@ -221,7 +221,7 @@ describe("real auth journey retained telemetry", () => {
       const result = yield* observe(false, "transport failure");
       assert(Exit.isFailure(result.exit));
       expect(Cause.squash(result.exit.cause)).toEqual(
-        ProbeRequestFailed.make({ path: "/auth/complete", status: null, phase: "transport" }),
+        ProbeRequest.ProbeRequestFailed.make({ path: "/auth/complete", status: null, phase: "transport" }),
       );
 
       for (const canary of [cookieCanary, capabilityCanary, linkCanary, transportCanary]) {
@@ -242,8 +242,8 @@ describe("real auth journey retained telemetry", () => {
         assert(Exit.isFailure(result.exit));
         expect(Cause.squash(result.exit.cause)).toEqual(
           operation === "actor"
-            ? ActorResponseInvalid.make({ stage: "after-sign-in", status: 200, response: "unrecognized" })
-            : JourneyResponseInvalid.make({ operation }),
+            ? Journey.ActorResponseInvalid.make({ stage: "after-sign-in", status: 200, response: "unrecognized" })
+            : Journey.JourneyResponseInvalid.make({ operation }),
         );
 
         for (const canary of [cookieCanary, capabilityCanary, linkCanary, transportCanary]) {
@@ -264,14 +264,16 @@ describe("real auth journey retained telemetry", () => {
       Effect.gen(function* () {
         const result = yield* observe(true, mode);
         assert(Exit.isFailure(result.exit));
-        expect(Cause.squash(result.exit.cause)).toEqual(ActorResponseInvalid.make({ stage, status: 200, response }));
+        expect(Cause.squash(result.exit.cause)).toEqual(
+          Journey.ActorResponseInvalid.make({ stage, status: 200, response }),
+        );
         expect(Array.every(result.exit.cause.reasons, Cause.isFailReason)).toBe(true);
 
         for (const canary of [cookieCanary, capabilityCanary, linkCanary, transportCanary]) {
-          expect(retains({ exit: result.exit, spans: result.spans, logs: result.logs }, canary)).toBe(false);
+          expect(Retains.retains({ exit: result.exit, spans: result.spans, logs: result.logs }, canary)).toBe(false);
         }
 
-        expect(Array.filter(result.spans, ({ name }) => name === "GET")).toHaveLength(1);
+        expect(Array.filter(result.spans, (span) => span.name === "GET")).toHaveLength(1);
         expect(result.ordinary).toBe(200);
       }),
     );
@@ -285,14 +287,14 @@ describe("real auth journey retained telemetry", () => {
         ),
       );
 
-      const exit = yield* actorAt(target, Redacted.make(cookieHeader), "kept-session").pipe(
+      const exit = yield* Journey.actorAt(target, Redacted.make(cookieHeader), "kept-session").pipe(
         Effect.provideService(HttpClient.HttpClient, client),
         Effect.exit,
       );
 
       assert(Exit.isFailure(exit));
       expect(Cause.squash(exit.cause)).toEqual(
-        ActorResponseInvalid.make({ stage: "kept-session", status: 200, response: "SessionLookupFailed" }),
+        Journey.ActorResponseInvalid.make({ stage: "kept-session", status: 200, response: "SessionLookupFailed" }),
       );
     }),
   );
@@ -306,13 +308,13 @@ describe("real auth journey retained telemetry", () => {
         expect(result.serialized).not.toContain(canary);
       }
 
-      const expected = JourneyResponseInvalid.make({ operation: "link" });
+      const expected = Journey.JourneyResponseInvalid.make({ operation: "link" });
       expect(Cause.squash(result.exit.cause)).toEqual(expected);
       expect(Array.every(result.exit.cause.reasons, Cause.isFailReason)).toBe(true);
       expect(result.verificationUrls).toEqual([]);
 
       for (const name of ["journey", "rotation.authGate"]) {
-        expect(spansNamed(result.spans, name)).toEqual([{ attributes: {}, ended: { failed: expected } }]);
+        expect(ScriptedPg.spansNamed(result.spans, name)).toEqual([{ attributes: {}, ended: { failed: expected } }]);
       }
 
       expect(result.ordinary).toBe(200);

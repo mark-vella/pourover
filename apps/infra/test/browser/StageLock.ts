@@ -28,24 +28,26 @@ import { removeShots, shotsFolder } from "./shotFiles.ts";
 // print, in whole seconds. That is enough: Linux hands out ids in turn, the next free one after the last
 // (`idr_alloc_cyclic` in kernel/pid.c), up to `kernel.pid_max`, 4,194,304 on this machine, so an id comes round again
 // only after millions of other processes, never within the second its earlier holder started.
+type Group = typeof Group.Type;
+
 const Group = Schema.Struct({ id: Schema.Int, leaderStart: Schema.String });
 
-type Group = typeof Group.Type;
+type RecordedGroup = Group | number;
 
 // The holder of one browser stage, in the shape of the proof tool's heavy-run lock (tools/proof/src/HeavyRunLock.ts):
 // the command's process, when it started, the app's URL once it is up, and the process groups below it. Alchemy's dev
 // sidecar starts a group of its own, which holds workerd (repos/alchemy/packages/alchemy/src/Local/RpcSpawner.ts:160-167),
 // and Playwright's runner another. A run killed with SIGKILL leaves both running, so the lock names them for the next run.
 // A lock written before groups carried a start time holds bare ids, which the cleanup leaves alone.
+type Holder = typeof Holder.Type;
+
 const Holder = Schema.Struct({
   pid: Schema.Int,
   command: Schema.String,
   startedAt: Schema.DateTimeUtcFromString,
-  app: Schema.optional(Schema.String),
+  app: Schema.String.pipe(Schema.optional),
   groups: Schema.Array(Schema.Union([Group, Schema.Int])),
 });
-
-type Holder = typeof Holder.Type;
 
 const HolderJson = Schema.fromJsonString(Holder);
 
@@ -58,7 +60,7 @@ const writingWithin = Duration.seconds(10);
 
 const stopWithin = Duration.seconds(5);
 
-// @public -- serveBrowserStack's error channel names it, and its declaration emit needs the class exported.
+/** Error raised when another live browser stage process already holds the requested stage lock. */
 export class StageInUse extends Schema.TaggedError<StageInUse, { readonly brand: unique symbol }>()("StageInUse", {
   stage: Schema.String,
   holder: Schema.String,
@@ -68,20 +70,20 @@ export class StageInUse extends Schema.TaggedError<StageInUse, { readonly brand:
   }
 }
 
-// @public -- holdStage's error channel names it, and its declaration emit needs the class exported.
+/** Error raised when `ps` fails or returns an incomplete process table that cannot safely judge a stage lock. */
 export class ProcessTableUnreadable extends Schema.TaggedError<
   ProcessTableUnreadable,
   { readonly brand: unique symbol }
 >()("ProcessTableUnreadable", { reason: Schema.String }) {
   override get message() {
-    return `Could not read the whole process table: ${this.reason}.`;
+    return `Could not read the whole process table: ${this.reason}. Retry after the system settles or clean the stage manually.`;
   }
 }
 
-// The one command that clears what a run killed with SIGKILL leaves: its workerd and its folder under apps/infra/.alchemy.
+/** Shell command that cleans leftover workerd processes and Alchemy folders after a SIGKILL. */
 export const cleanCommand = "pnpm --filter @pourover/infra browser:clean";
 
-/** The checkout's root with its trailing slash, the `apps/infra/.alchemy` folder, and one stage's lock file and folder. */
+/** Returns the checkout root, `.alchemy` folder, stage lock file path, and stage working folder. */
 const stagePaths = Effect.fnUntraced(function* (stage: string) {
   const path = yield* Path.Path;
   const repository = yield* path.fromFileUrl(new URL("../../../..", import.meta.url));
@@ -117,18 +119,28 @@ const processTable = Effect.gen(function* () {
   );
 
   const output = handle.stdout.pipe(Stream.decodeText(), Stream.mkString);
-  const [table, code] = yield* Effect.all([output, handle.exitCode], { concurrency: 2 });
 
-  if (code !== 0) {
-    return yield* ProcessTableUnreadable.make({ reason: `ps exited with ${code}` });
-  }
+  const [table] = yield* Effect.all([output, handle.exitCode], { concurrency: 2 }).pipe(
+    Effect.filterOrFail(
+      ([, code]) => code === 0,
+      ([, code]) => ProcessTableUnreadable.make({ reason: `ps exited with ${code}` }),
+    ),
+  );
 
-  const rows = Array.getSomes(
-    Array.map(String.split("\n")(table), (line): Option.Option<Row> => {
-      const fields = Array.filter(String.split(" ")(String.trim(line)), (field) => field !== "");
-      const [pid, ppid, group] = Array.map(Array.take(fields, 3), Number.parse);
-      const start = Array.join(Array.take(Array.drop(fields, 3), 5), " ");
-      const args = Array.join(Array.drop(fields, 8), " ");
+  const rows = Function.pipe(
+    table,
+    String.split("\n"),
+    Array.map((line): Option.Option<Row> => {
+      const fields = Function.pipe(
+        line,
+        String.trim,
+        String.split(" "),
+        Array.filter((field) => field !== ""),
+      );
+
+      const [pid, ppid, group] = Function.pipe(fields, Array.take(3), Array.map(Number.parse));
+      const start = Function.pipe(fields, Array.drop(3), Array.take(5), Array.join(" "));
+      const args = Function.pipe(fields, Array.drop(8), Array.join(" "));
 
       return Option.map(
         Option.all({
@@ -139,16 +151,17 @@ const processTable = Effect.gen(function* () {
         (ids) => ({ ...ids, start, args }),
       );
     }),
+    Array.getSomes,
   );
 
-  if (!Array.some(rows, ({ pid }) => pid === process.pid)) {
+  if (!Array.some(rows, (row) => row.pid === process.pid)) {
     return yield* ProcessTableUnreadable.make({ reason: "ps listed no row for this process" });
   }
 
   return rows;
 }).pipe(
   Effect.scoped,
-  Effect.catchTag("PlatformError", (error) => Effect.fail(ProcessTableUnreadable.make({ reason: error.message }))),
+  Effect.catchTag("PlatformError", (error) => ProcessTableUnreadable.make({ reason: error.message })),
 );
 
 // The process groups of every process below this one, its own group left out, each with its leader's start time. A group
@@ -157,8 +170,8 @@ const groupsBelowThisProcess = Effect.gen(function* () {
   const rows = yield* processTable;
 
   const ownGroup = Option.match(
-    Array.findFirst(rows, ({ pid }) => pid === process.pid),
-    { onNone: () => process.pid, onSome: ({ group }) => group },
+    Array.findFirst(rows, (row) => row.pid === process.pid),
+    { onNone: () => process.pid, onSome: (row) => row.group },
   );
 
   let below: ReadonlyArray<Row> = [];
@@ -166,25 +179,28 @@ const groupsBelowThisProcess = Effect.gen(function* () {
 
   while (Array.isReadonlyArrayNonEmpty(parents)) {
     const current = parents;
-    const children = Array.filter(rows, ({ ppid }) => Array.contains(current, ppid));
+    const children = Array.filter(rows, (row) => Array.contains(current, row.ppid));
 
     below = Array.appendAll(below, children);
-    parents = Array.map(children, ({ pid }) => pid);
+    parents = Array.map(children, (row) => row.pid);
   }
 
   const ids = Function.pipe(
-    Array.map(below, ({ group }) => group),
+    below,
+    Array.map((row) => row.group),
     Array.filter((group) => group !== ownGroup),
     Array.dedupe,
   );
 
-  return Array.getSomes(
-    Array.map(ids, (id) =>
+  return Function.pipe(
+    ids,
+    Array.map((id) =>
       Option.map(
-        Array.findFirst(rows, ({ pid }) => pid === id),
-        ({ start }): Group => ({ id, leaderStart: start }),
+        Array.findFirst(rows, (row) => row.pid === id),
+        (row): Group => ({ id, leaderStart: row.start }),
       ),
     ),
+    Array.getSomes,
   );
 });
 
@@ -195,52 +211,48 @@ const describe = (holder: Holder) =>
 
 // A holder runs while a process with its id runs its command line, so an id that another program reused frees the stage.
 const isRunning = (holder: Holder, rows: ReadonlyArray<Row>) =>
-  Array.some(rows, ({ pid, args }) => pid === holder.pid && args === holder.command);
+  Array.some(rows, (row) => row.pid === holder.pid && row.args === holder.command);
 
-const commandOf = Effect.gen(function* () {
-  const rows = yield* processTable;
-
-  return Option.match(
-    Array.findFirst(rows, ({ pid }) => pid === process.pid),
-    { onNone: () => "", onSome: ({ args }) => args },
-  );
-});
+const commandOf = processTable.pipe(
+  Effect.map((rows) =>
+    Option.match(
+      Array.findFirst(rows, (row) => row.pid === process.pid),
+      { onNone: () => "", onSome: (row) => row.args },
+    ),
+  ),
+);
 
 // What a stage leaves beside its folder: `pnpm shots` writes its pictures to shots/ as it goes, so a killed run's stay.
 const removeLeftovers = (stage: string) =>
   stage === "browser-shots"
-    ? Effect.map(Effect.flatMap(shotsFolder, removeShots), (removed) =>
-        removed > 0 ? `, and removed ${removed} screenshots from shots/` : "",
+    ? shotsFolder.pipe(
+        Effect.flatMap(removeShots),
+        Effect.map((removed) => (removed > 0 ? `, and removed ${removed} screenshots from shots/` : "")),
       )
     : Effect.succeed("");
 
 /**
- * Removes what an ended run of `stage` left, and prints what it found, from `rows`, a whole reading of the process table
- * that the caller takes before it touches the lock, so a reading that fails leaves the record where it was. It signals a
- * recorded process group only when it has a member and no live process has the group's id with another start time than
- * the one recorded. A live leader is then the run's own. A group whose leader has gone is the run's only while every
- * member runs from this checkout: the kernel gives no new process the id of a group that has a member (fork(2): a
- * child's id "does not match the ID of any existing process group"; `__change_pid` in Linux's kernel/pid.c frees an id
- * only when no process uses it as its own, group or session id), but a recorded group that emptied can have its id taken
- * by a later process for a group of its own, which then left while that group's members run on. Each group goes with
- * everything below its leader, whatever their group, so Chromium goes with Playwright's runner (`stopTree`,
- * tools/proof/src/processes.ts). A group it leaves running gets a line that names it and says why, and so does a group
- * recorded without a start time, by a lock from before they were recorded. Then it removes the stage's folder and, for
- * `browser-shots`, the screenshots in shots/. It runs uninterruptibly, and each group takes at most `stopWithin`.
+ * Removes leftover processes, stage folder, and screenshots for an ended run of `stage` using a pre-read process table.
+ *
+ * Signals a recorded process group only when it has a member and no live process has the group's id with a different
+ * start time than recorded, or (if leaderless) every member runs from this checkout. Each group goes with everything
+ * below its leader (`stopTree`). Runs uninterruptibly, with each group bounded by `stopWithin`.
  */
-const clearEnded = Effect.fnUntraced(function* ({
-  stage,
-  holder,
-  rows,
-}: {
+const clearEnded = Effect.fnUntraced(function* (input: {
   readonly stage: string;
-  readonly holder: Option.Option<Holder>;
+  readonly maybeHolder: Option.Option<Holder>;
   readonly rows: ReadonlyArray<Row>;
 }) {
+  const { stage, maybeHolder, rows } = input;
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* stagePaths(stage);
-  const recorded = Option.match(holder, { onNone: (): Holder["groups"] => [], onSome: (found) => found.groups });
-  const fromHere = ({ args }: Row) => String.includes(paths.repository)(args);
+
+  const recorded: ReadonlyArray<RecordedGroup> = Option.match(maybeHolder, {
+    onNone: () => [],
+    onSome: (found) => found.groups,
+  });
+
+  const fromHere = (row: Row) => Function.pipe(row.args, String.includes(paths.repository));
   const check = "Check it with `ps -o pid,pgid,lstart,args -g <group>` and stop it if it is this checkout's workerd.";
 
   const [groups, bare] = Array.partition(recorded, (group): Result.Result<Group, number> =>
@@ -257,13 +269,13 @@ const clearEnded = Effect.fnUntraced(function* ({
 
   const outcomes = yield* Effect.forEach(
     groups,
-    ({ id, leaderStart }) => {
-      const leader = Array.findFirst(rows, ({ pid }) => pid === id);
-      const members = Array.filter(rows, ({ group }) => group === id);
+    (group) => {
+      const maybeLeader = Array.findFirst(rows, (row) => row.pid === group.id);
+      const members = Array.filter(rows, (row) => row.group === group.id);
 
-      if (Option.isSome(leader) && leader.value.start !== leaderStart) {
+      if (Option.isSome(maybeLeader) && maybeLeader.value.start !== group.leaderStart) {
         return leave(
-          `left process group ${id} running: its id now belongs to a process started at ${leader.value.start}, not the one recorded, started at ${leaderStart}. ${check}`,
+          `left process group ${group.id} running: its id now belongs to a process started at ${maybeLeader.value.start}, not the one recorded, started at ${group.leaderStart}. ${check}`,
         );
       }
 
@@ -271,15 +283,15 @@ const clearEnded = Effect.fnUntraced(function* ({
         return empty;
       }
 
-      if (Option.isNone(leader) && !Array.every(members, fromHere)) {
+      if (Option.isNone(maybeLeader) && !Array.every(members, fromHere)) {
         return leave(
-          `left process group ${id} running: its leader has gone and not all of its ${members.length} processes run from this checkout, so its id may have come round to another program. ${check}`,
+          `left process group ${group.id} running: its leader has gone and not all of its ${members.length} processes run from this checkout, so its id may have come round to another program. ${check}`,
         );
       }
 
       return Effect.as(
-        stopTree({ leader: id, stopWithin }),
-        handled(Option.some(`${id} (${members.length} processes)`)),
+        stopTree({ leader: group.id, stopWithin }),
+        handled(Option.some(`${group.id} (${members.length} processes)`)),
       );
     },
     { concurrency: 1 },
@@ -295,7 +307,7 @@ const clearEnded = Effect.fnUntraced(function* ({
 
   const leftovers = yield* removeLeftovers(stage);
 
-  const found = Option.match(holder, {
+  const found = Option.match(maybeHolder, {
     onNone: () => "a folder with no running holder",
     onSome: (ended) => `the run of ${describe(ended)}`,
   });
@@ -319,64 +331,68 @@ const clearEnded = Effect.fnUntraced(function* ({
   });
 
   if (Array.isReadonlyArrayNonEmpty(bare)) {
+    const bareList = Function.pipe(bare, Array.map(globalThis.String), Array.join(", "));
+
     yield* Console.error(
-      `browser stage ${stage}: left process groups ${Array.join(Array.map(bare, globalThis.String), ", ")} running, if they still run: the lock predates start times, so they cannot be told from a later process with the same id. Check them with \`ps -o pid,pgid,lstart,args -g <group>\` and stop those that are this checkout's workerd.`,
+      `browser stage ${stage}: left process groups ${bareList} running, if they still run: the lock predates start times, so they cannot be told from a later process with the same id. Check them with \`ps -o pid,pgid,lstart,args -g <group>\` and stop those that are this checkout's workerd.`,
     );
   }
 }, Effect.uninterruptible);
 
-type Ended = Extract<Inspected, { readonly kind: "ended" }>;
+type Ended = {
+  readonly kind: "ended";
+  readonly maybeHolder: Option.Option<Holder>;
+  readonly text: string;
+  readonly rows: ReadonlyArray<Row>;
+};
 
-type Inspected =
-  | { readonly kind: "free" }
-  | { readonly kind: "held"; readonly holder: string }
-  | {
-      readonly kind: "ended";
-      readonly holder: Option.Option<Holder>;
-      readonly text: string;
-      readonly rows: ReadonlyArray<Row>;
-    };
+type Inspected = { readonly kind: "free" } | { readonly kind: "held"; readonly holder: string } | Ended;
 
 const inspect = Effect.fnUntraced(function* (stage: string) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* stagePaths(stage);
-  const text = yield* fs.readFileString(paths.lock).pipe(Effect.option);
+  const maybeText = yield* fs.readFileString(paths.lock).pipe(Effect.option);
 
-  if (Option.isNone(text)) {
+  if (Option.isNone(maybeText)) {
     return { kind: "free" } satisfies Inspected;
   }
 
-  const holder = yield* decodeHolder(text.value).pipe(Effect.option);
+  const maybeHolder = yield* decodeHolder(maybeText.value).pipe(Effect.option);
 
-  if (Option.isSome(holder)) {
+  if (Option.isSome(maybeHolder)) {
     // A reading that is not whole proves nothing about the holder, so the stage counts as held: judging a live run ended
     // would stop its processes.
-    const rows = yield* processTable.pipe(Effect.option);
+    const maybeRows = yield* processTable.pipe(Effect.option);
 
-    if (Option.isNone(rows)) {
+    if (Option.isNone(maybeRows)) {
       return {
         kind: "held",
-        holder: `${describe(holder.value)}, which may still run: the process table could not be read whole`,
+        holder: `${describe(maybeHolder.value)}, which may still run: the process table could not be read whole`,
       } satisfies Inspected;
     }
 
     return (
-      isRunning(holder.value, rows.value)
-        ? { kind: "held", holder: describe(holder.value) }
-        : { kind: "ended", holder, text: text.value, rows: rows.value }
+      isRunning(maybeHolder.value, maybeRows.value)
+        ? { kind: "held", holder: describe(maybeHolder.value) }
+        : { kind: "ended", maybeHolder, text: maybeText.value, rows: maybeRows.value }
     ) satisfies Inspected;
   }
 
-  const info = yield* fs.stat(paths.lock).pipe(Effect.option);
+  const maybeInfo = yield* fs.stat(paths.lock).pipe(Effect.option);
   const now = yield* DateTime.now;
 
-  const writing = Option.exists(
-    Option.flatMap(info, ({ mtime }) => mtime),
-    (mtime) => Duration.isLessThanOrEqualTo(DateTime.distance(DateTime.makeUnsafe(mtime), now), writingWithin),
+  const writing = Function.pipe(
+    maybeInfo,
+    Option.flatMap((stat) => stat.mtime),
+    Option.exists((mtime) =>
+      Duration.isLessThanOrEqualTo(DateTime.distance(DateTime.makeUnsafe(mtime), now), writingWithin),
+    ),
   );
 
   return (
-    writing ? { kind: "held", holder: "a run that is starting" } : { kind: "ended", holder, text: text.value, rows: [] }
+    writing
+      ? { kind: "held", holder: "a run that is starting" }
+      : { kind: "ended", maybeHolder, text: maybeText.value, rows: [] }
   ) satisfies Inspected;
 });
 
@@ -392,19 +408,16 @@ const removeIfEmpty = Effect.fnUntraced(function* (folder: string) {
 });
 
 /**
- * Moves the lock judged ended to `aside`, then checks that what moved is the lock it judged. When another run replaced it
- * in between, it puts that lock back and answers false, so only one run acts on an ended lock. Either way the caller then
- * removes `aside`. Copied from takeOver in tools/proof/src/HeavyRunLock.ts:141-182, which the package does not export.
+ * Moves the lock judged ended to `aside` and verifies its content, putting it back if another run replaced it first.
+ *
+ * Either way the caller removes `aside`. Mirrors `takeOver` in `tools/proof/src/HeavyRunLock.ts:141-182`.
  */
-const moveAside = Effect.fnUntraced(function* ({
-  stage,
-  aside,
-  judged,
-}: {
+const moveAside = Effect.fnUntraced(function* (input: {
   readonly stage: string;
   readonly aside: string;
   readonly judged: string;
 }) {
+  const { stage, aside, judged } = input;
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* stagePaths(stage);
 
@@ -434,21 +447,23 @@ const moveAside = Effect.fnUntraced(function* ({
   return movedText === judged;
 });
 
+/** Handle for an acquired local browser stage lock and its isolated Alchemy directory. */
 export type StageLock = {
-  // This stage's folder, which the command works in, so Alchemy's state, logs, bundles and workerd storage land there.
+  /** Stage working directory where Alchemy state, logs, bundles, and workerd storage land. */
   readonly folder: string;
-  // Records the process groups below this process, so the next run can stop them when this one is killed.
+  /** Records process groups spawned below this process so the next run can clean them after a SIGKILL. */
   readonly recordGroups: Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>;
-  // Records the app's URL, which a refused second run prints.
+  /** Records the served app URL in the lock file for display to refused concurrent runs. */
   readonly recordApp: (input: { readonly app: string }) => Effect.Effect<void, never, FileSystem.FileSystem>;
 };
 
 /**
- * Takes `stage` for this process, or fails with {@link StageInUse} while another running process holds it. A holder
- * that has ended, such as a run killed with SIGKILL, is cleared first. Closing the scope removes the stage's folder and
- * then the lock, so it runs after the stack's own release has destroyed the stack.
+ * Takes `stage` for this process, or fails with {@link StageInUse} while another running process holds it.
+ *
+ * Clears any ended holder first, and removes the stage folder and lock when the enclosing scope closes.
  */
-export const holdStage = Effect.fn("BrowserStack.holdStage")(function* ({ stage }: { readonly stage: string }) {
+export const holdStage = Effect.fn("BrowserStack.holdStage")(function* (input: { readonly stage: string }) {
+  const { stage } = input;
   const fs = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
   const paths = yield* stagePaths(stage);
@@ -510,19 +525,17 @@ export const holdStage = Effect.fn("BrowserStack.holdStage")(function* ({ stage 
 
   // Taking an ended lock replaces its record with this run's, so the take and the clean-up are one uninterruptible step:
   // an interrupt between them would leave the ended run's groups named nowhere.
-  yield* Effect.uninterruptible(
-    Effect.gen(function* () {
-      const ended = yield* Effect.acquireRelease(take, () => release);
-      const folderLeft = yield* fs.exists(paths.folder);
+  yield* Effect.gen(function* () {
+    const maybeEnded = yield* Effect.acquireRelease(take, () => release);
+    const folderLeft = yield* fs.exists(paths.folder);
 
-      // A folder with no lock is what a run killed before it wrote its lock leaves.
-      if (Option.isSome(ended)) {
-        yield* clearEnded({ stage, holder: ended.value.holder, rows: ended.value.rows });
-      } else if (folderLeft) {
-        yield* clearEnded({ stage, holder: Option.none(), rows: [] });
-      }
-    }),
-  );
+    // A folder with no lock is what a run killed before it wrote its lock leaves.
+    if (Option.isSome(maybeEnded)) {
+      yield* clearEnded({ stage, maybeHolder: maybeEnded.value.maybeHolder, rows: maybeEnded.value.rows });
+    } else if (folderLeft) {
+      yield* clearEnded({ stage, maybeHolder: Option.none(), rows: [] });
+    }
+  }).pipe(Effect.uninterruptible);
 
   const holder = yield* SynchronizedRef.make(first);
 
@@ -552,13 +565,14 @@ export const holdStage = Effect.fn("BrowserStack.holdStage")(function* ({ stage 
 
     yield* update((current) => {
       const known = Array.filter(current.groups, (group): group is Group => !Predicate.isNumber(group));
-      const merged = Array.dedupeWith(Array.appendAll(known, found), byGroup);
+      const merged = Function.pipe(known, Array.appendAll(found), Array.dedupeWith(byGroup));
 
       return merged.length === known.length ? Option.none() : Option.some({ ...current, groups: merged });
     });
   });
 
-  const recordApp = ({ app }: { readonly app: string }) => update((current) => Option.some({ ...current, app }));
+  const recordApp = (appInput: { readonly app: string }) =>
+    update((current) => Option.some({ ...current, app: appInput.app }));
 
   yield* fs.makeDirectory(paths.folder, { recursive: true });
 
@@ -571,11 +585,12 @@ export const recordingGroups =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.raceFirst(
       Effect.tap(effect, () => lock.recordGroups),
-      Effect.andThen(Effect.repeat(lock.recordGroups, Schedule.spaced(Duration.seconds(1))), Effect.never),
+      lock.recordGroups.pipe(Effect.repeat(Schedule.spaced(Duration.seconds(1))), Effect.andThen(Effect.never)),
     );
 
-/** Clears a stage whose run has ended, for {@link cleanCommand}. A stage still held is left as it is, and named. */
-export const cleanStage = Effect.fn("BrowserStack.cleanStage")(function* ({ stage }: { readonly stage: string }) {
+/** Clears a stage whose run has ended, for {@link cleanCommand}, leaving any live holder untouched. */
+export const cleanStage = Effect.fn("BrowserStack.cleanStage")(function* (input: { readonly stage: string }) {
+  const { stage } = input;
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* stagePaths(stage);
   const found = yield* inspect(stage);
@@ -595,7 +610,7 @@ export const cleanStage = Effect.fn("BrowserStack.cleanStage")(function* ({ stag
   }
 
   if (found.kind === "free") {
-    yield* clearEnded({ stage, holder: Option.none(), rows: [] });
+    yield* clearEnded({ stage, maybeHolder: Option.none(), rows: [] });
     yield* removeIfEmpty(paths.base);
 
     return;
@@ -605,21 +620,19 @@ export const cleanStage = Effect.fn("BrowserStack.cleanStage")(function* ({ stag
   // clean-up that fails puts the record back for the next try.
   const aside = `${paths.lock}.${process.pid}.clean`;
 
-  const claimed = yield* Effect.uninterruptible(
-    Effect.gen(function* () {
-      const moved = yield* moveAside({ stage, aside, judged: found.text });
+  const claimed = yield* Effect.gen(function* () {
+    const moved = yield* moveAside({ stage, aside, judged: found.text });
 
-      if (moved) {
-        yield* clearEnded({ stage, holder: found.holder, rows: found.rows }).pipe(
-          Effect.onError(() => Effect.ignore(fs.rename(aside, paths.lock))),
-        );
-      }
+    if (moved) {
+      yield* clearEnded({ stage, maybeHolder: found.maybeHolder, rows: found.rows }).pipe(
+        Effect.onError(() => Effect.ignore(fs.rename(aside, paths.lock))),
+      );
+    }
 
-      yield* fs.remove(aside, { force: true });
+    yield* fs.remove(aside, { force: true });
 
-      return moved;
-    }),
-  );
+    return moved;
+  }).pipe(Effect.uninterruptible);
 
   if (!claimed) {
     yield* Console.error(`browser stage ${stage}: another run took it over meanwhile, so it is left to that run.`);

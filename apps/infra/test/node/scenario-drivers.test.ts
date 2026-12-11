@@ -19,8 +19,8 @@ import { CaseErasureResult } from "@pourover/onboarding/Client/CaseStore.externa
 import { ClientOnboardingState } from "@pourover/onboarding/Client/ClientOnboardingState";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { scenarioRoutes } from "../scenarios/case-retention/scenarioWorker.ts";
-import { fullDriver } from "../scenarios/fullDriver.ts";
+import * as ScenarioWorker from "../scenarios/case-retention/scenarioWorker.ts";
+import * as FullDriver from "../scenarios/fullDriver.ts";
 
 /** A made-up origin: every request the full driver sends here is served by the fixture's routes in this process. */
 const origin = "http://scenario-fixture.test";
@@ -70,12 +70,14 @@ describe("the full scenario driver against the fixture's routes, in process", ()
         const records = freshRecords();
 
         const world = yield* Layer.build(fastWorld(records, "faults"));
-        const { fetch: routes } = yield* scenarioRoutes(records).pipe(Effect.provideContext(world));
+        const scenario = yield* ScenarioWorker.scenarioRoutes(records).pipe(Effect.provideContext(world));
         const fastContext = yield* Layer.build(fastDriverOver(records)).pipe(Effect.provideContext(world));
         const fast = Context.get(fastContext, ScenarioDriver);
 
         const fullContext = yield* Layer.build(
-          fullDriver(origin).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, inProcessHttp(routes)))),
+          FullDriver.fullDriver(origin).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, inProcessHttp(scenario.fetch))),
+          ),
         ).pipe(Effect.provideContext(world));
 
         const full = Context.get(fullContext, ScenarioDriver);
@@ -88,7 +90,7 @@ describe("the full scenario driver against the fixture's routes, in process", ()
         // The faults world mails the 12-hour reminder 2 seconds after the last step, so the records hold a mail.
         yield* fast.until({
           read: fast.records({ userId }),
-          done: ({ mail }) => mail.length > 0,
+          done: (record) => record.mail.length > 0,
           within: "20 seconds",
         });
 
@@ -112,7 +114,7 @@ describe("the full scenario driver against the fixture's routes, in process", ()
 
         yield* fast.until({
           read: fast.records({ userId }),
-          done: ({ runs }) => Array.some(runs, (run) => run.policy === "CaseErasure" && run.acknowledged),
+          done: (record) => Array.some(record.runs, (run) => run.policy === "CaseErasure" && run.acknowledged),
           within: "20 seconds",
         });
 
@@ -129,7 +131,7 @@ describe("the full scenario driver against the fixture's routes, in process", ()
 
         yield* fast.until({
           read: fast.records({ userId: neverWrote }),
-          done: ({ runs }) => Array.some(runs, (run) => run.policy === "CaseErasure" && run.acknowledged),
+          done: (record) => Array.some(record.runs, (run) => run.policy === "CaseErasure" && run.acknowledged),
           within: "20 seconds",
         });
 
@@ -149,7 +151,7 @@ describe("the full scenario driver against the fixture's routes, in process", ()
         // Released, the held run ends, so the test ends with no work in flight.
         yield* fast.until({
           read: fast.records({ userId: held }),
-          done: ({ runs }) => Array.every(runs, (run) => run.outcome !== "running"),
+          done: (record) => Array.every(record.runs, (run) => run.outcome !== "running"),
           within: "20 seconds",
         });
 
@@ -171,9 +173,9 @@ describe("the full scenario driver against the fixture's routes, in process", ()
         const answered = {
           // Every field holds data, so the comparison above compares values, not two empty arrays.
           filled: Record.map(recordedOverHttp, (entries) => entries.length > 0),
-          mailed: Array.map(recordedOverHttp.mail, ({ stage }) => stage),
+          mailed: Array.map(recordedOverHttp.mail, (entry) => entry.stage),
           opened: [openedOverHttp._tag, Predicate.isTagged(openedOverHttp, "Finishing") && openedOverHttp.profile],
-          erased: Array.map(recordedOverHttp.erasures, ({ call }) => call)[0],
+          erased: Array.map(recordedOverHttp.erasures, (entry) => entry.call)[0],
           retried,
           residue: left,
           heldResidue: heldLeft,

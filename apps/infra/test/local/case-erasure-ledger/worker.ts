@@ -2,12 +2,14 @@ import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -27,9 +29,9 @@ import {
   MaintenanceCredentialId,
 } from "@pourover/backend/onboarding/maintenance/MaintenanceAdmission";
 import { CookieActorLookup } from "@pourover/backend/test/support/CookieActorLookup";
-import { observationsOf, observedPlatform, requestRestore } from "@pourover/backend/test/support/EmulatedRestore";
+import * as EmulatedRestore from "@pourover/backend/test/support/EmulatedRestore";
 import { AccountNotWritable, AccountStatus } from "@pourover/onboarding/AccountStatus.external";
-import { AccountCaseSeq, type AccountCaseTimings, ErasedThrough } from "@pourover/onboarding/Client/AccountCase";
+import * as AccountCase from "@pourover/onboarding/Client/AccountCase";
 import { AccountCaseAlert } from "@pourover/onboarding/Client/AccountCaseAlert.external";
 import { CaseErasureRequest } from "@pourover/onboarding/Client/CaseStore.external";
 import { ReminderMail } from "@pourover/onboarding/Client/ReminderMail.external";
@@ -37,22 +39,25 @@ import { ReminderOffsets } from "@pourover/onboarding/Client/ReminderOffsets";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { UserId } from "@pourover/onboarding/UserId";
 
+/** Synthetic bearer key accepted by the local case-erasure ledger drill Worker. */
 export const ledgerKey = "synthetic-ledger-drill-key-0123456789abcdefghijklmnopqrstuvwxyz";
 
 /**
+ * Retention window for ledger rows in the local drill.
+ *
  * Outlives every gap between a row's record and a reapply that reads it here: under 250 ms measured on the fast path,
  * plus room for a failed delivery to retry on Domain's persistent queue alarm before the reapply.
  */
 const ledgerWindow = Duration.seconds(12);
 
-/** The restart case reads the second case's three timers from the first command observed while they are all pending. */
-const caseTimings: AccountCaseTimings = {
+/** Short case timings so the restart case reads all three timers from the first observation while they are pending. */
+const caseTimings: AccountCase.AccountCaseTimings = {
   review: Duration.seconds(3),
   finalNotice: Duration.seconds(4),
   expiry: Duration.seconds(6),
 };
 
-const ObservedPlatform = observedPlatform({
+const ObservedPlatform = EmulatedRestore.observedPlatform({
   SaveProfile: "before-profile",
   RequireAccountResolution: "before-case",
 });
@@ -60,7 +65,7 @@ const ObservedPlatform = observedPlatform({
 const UnwritableAccountStatus = AccountStatus.toLayer(
   Effect.succeed({
     deleteAuthUser: () => Effect.die("no auth user is deleted here"),
-    markOnboarded: () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" })),
+    markOnboarded: () => AccountNotWritable.make({ reason: "missing-user" }),
   }),
 );
 
@@ -72,11 +77,13 @@ const ledger = CaseErasureLedger.layerWithRetention(ledgerWindow);
 
 const erasure = Layer.mergeAll(DomainCloudflare.layerErasure, ledger);
 
-const capability = Option.some({
+const maybeCapability = Option.some({
   key: Redacted.make(ledgerKey),
   credentialId: MaintenanceCredentialId.make("ledger-drill"),
   expiresAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
 });
+
+const decodeThrough = Schema.decodeUnknownEffect(Schema.FiniteFromString);
 
 const LedgerDrillLive = Layer.mergeAll(
   CaseReapply.layer.pipe(
@@ -97,7 +104,7 @@ const LedgerDrillLive = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      MaintenanceAdmission.layer(capability, "record"),
+      MaintenanceAdmission.layer(maybeCapability, "record"),
       Layer.succeed(CaseTimings, caseTimings),
       Layer.succeed(
         AuthUserDirectory,
@@ -109,6 +116,7 @@ const LedgerDrillLive = Layer.mergeAll(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
+/** Local fixture Worker exercising the case-erasure ledger, restore emulation, and maintenance reapply endpoints. */
 export default class LedgerDrillWorker extends Cloudflare.Worker<LedgerDrillWorker>()(
   "OnboardingLedgerDrill",
   { main: import.meta.url },
@@ -126,50 +134,57 @@ export default class LedgerDrillWorker extends Cloudflare.Worker<LedgerDrillWork
         }
 
         const { pathname, searchParams } = new URL(request.url, "http://localhost");
-        const [, action, userId = ""] = String.split("/")(pathname);
+        const [, action, userId = ""] = Function.pipe(pathname, String.split("/"));
 
-        switch (action) {
-          case "observed":
-            return yield* HttpServerResponse.json(observationsOf(userId));
+        return yield* Match.value(action).pipe(
+          Match.when("observed", () => HttpServerResponse.json(EmulatedRestore.observationsOf(userId))),
+          Match.when("restore", () =>
+            Effect.sync(() => {
+              EmulatedRestore.requestRestore(
+                userId,
+                searchParams.get("point") ?? "",
+                searchParams.get("alarm") === "drop" ? "drop" : "keep",
+              );
 
-          case "restore":
-            requestRestore(
-              userId,
-              searchParams.get("point") ?? "",
-              searchParams.get("alarm") === "drop" ? "drop" : "keep",
-            );
+              return HttpServerResponse.empty({ status: 204 });
+            }),
+          ),
+          Match.when("ledger", () =>
+            ledgers.entries({ userId: UserId.make(userId) }).pipe(
+              Effect.orDie,
+              Effect.map(
+                Array.map((entry) => ({
+                  through: entry.through,
+                  mode: Match.valueTags(entry, {
+                    Case: (caseEntry) => caseEntry.mode,
+                    Deletion: (deletion) => deletion._tag,
+                    Churn: (churn) => churn._tag,
+                  }),
+                  recordedAt: DateTime.formatIso(entry.recordedAt),
+                })),
+              ),
+              Effect.flatMap(HttpServerResponse.json),
+            ),
+          ),
+          Match.when("record", () =>
+            Effect.gen(function* () {
+              const through = yield* decodeThrough(searchParams.get("through"));
 
-            return HttpServerResponse.empty({ status: 204 });
+              const erasureRequest = CaseErasureRequest.cases.Case.make({
+                userId: UserId.make(userId),
+                through: AccountCase.ErasedThrough.make(through),
+                openedSeq: AccountCase.AccountCaseSeq.make(1),
+                openedAt: DateTime.makeUnsafe("2026-10-27T10:00:05Z"),
+                mode: "unresolved",
+              });
 
-          case "ledger": {
-            const entries = yield* ledgers.entries({ userId: UserId.make(userId) }).pipe(Effect.orDie);
+              yield* ledgers.record(erasureRequest);
 
-            return yield* HttpServerResponse.json(
-              Array.map(entries, (entry) => ({
-                through: entry.through,
-                mode: Predicate.isTagged(entry, "Case") ? entry.mode : entry._tag,
-                recordedAt: DateTime.formatIso(entry.recordedAt),
-              })),
-            );
-          }
-
-          case "record": {
-            const erasureRequest = CaseErasureRequest.cases.Case.make({
-              userId: UserId.make(userId),
-              through: ErasedThrough.make(Number(searchParams.get("through"))),
-              openedSeq: AccountCaseSeq.make(1),
-              openedAt: DateTime.makeUnsafe("2026-10-27T10:00:05Z"),
-              mode: "unresolved",
-            });
-
-            yield* ledgers.record(erasureRequest).pipe(Effect.orDie);
-
-            return HttpServerResponse.empty({ status: 204 });
-          }
-
-          default:
-            return yield* api.fetch;
-        }
+              return HttpServerResponse.empty({ status: 204 });
+            }).pipe(Effect.orDie),
+          ),
+          Match.orElse(() => api.fetch),
+        );
       }),
     };
   }).pipe(

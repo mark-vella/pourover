@@ -1,11 +1,15 @@
 import * as Alchemy from "alchemy";
 import * as Alchemist from "alchemy/Alchemist";
+import type { AlchemyContext } from "alchemy/AlchemyContext";
 import { LoggingCli } from "alchemy/Cli/LoggingCli";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import type { CompiledStack, StackEffect } from "alchemy/Stack";
+import type { Stage } from "alchemy/Stage";
 import { InMemoryService, State } from "alchemy/State";
 import type { ResourceState } from "alchemy/State/ResourceState";
 import * as Array from "effect/Array";
+import type * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -26,13 +30,13 @@ import { composeTestStack } from "../composeTestStack.ts";
 import { evaluated } from "../support/evaluated.ts";
 import { temporaryAlchemyContext } from "../support/temporaryAlchemyContext.ts";
 
-const policies = <A>(stack: Parameters<typeof evaluated<A, ReadonlyArray<string>, never>>[0], stage: string) =>
+const policies = <A>(stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>, stage: string) =>
   evaluated(stack, stage, (declared) =>
     Effect.succeed(
       Function.pipe(
         Record.values(declared.resources),
-        Array.filter(({ RemovalPolicy }) => RemovalPolicy === "protect"),
-        Array.map(({ FQN }) => FQN),
+        Array.filter((resource) => resource.RemovalPolicy === "protect"),
+        Array.map((resource) => resource.FQN),
         Array.sort(Order.String),
       ),
     ),
@@ -80,15 +84,13 @@ const recording = (types: ReadonlyArray<string>, deleted: globalThis.Array<strin
     Array.map((type) =>
       Provider.succeed(Resource<Fake>(type), {
         // The Workers bind each other, so a deploy pre-creates them (`alchemy/src/Plan.ts`, `UnsatisfiedResourceCycle`).
-        precreate: ({ fqn }) => Effect.succeed({ url: `https://${fqn}.example.test`, name: fqn }),
-        reconcile: ({ fqn }) => Effect.succeed({ url: `https://${fqn}.example.test`, name: fqn }),
-        delete: ({ fqn }) =>
+        precreate: (input) => Effect.succeed({ url: `https://${input.fqn}.example.test`, name: input.fqn }),
+        reconcile: (input) => Effect.succeed({ url: `https://${input.fqn}.example.test`, name: input.fqn }),
+        delete: (input) =>
           type === "Planetscale.PostgresDatabase"
-            ? Effect.fail(
-                FakeRefused.make({ message: `Planetscale database "${fqn}" has deletion protection enabled.` }),
-              )
+            ? FakeRefused.make({ message: `Planetscale database "${input.fqn}" has deletion protection enabled.` })
             : Effect.sync(() => {
-                deleted.push(fqn);
+                deleted.push(input.fqn);
               }),
       }),
     ),
@@ -110,9 +112,15 @@ const services = Layer.mergeAll(
  * (`alchemy/src/Cli/commands/deploy.ts:184-218`), with nothing lifted.
  * `protect` false deploys the stack as it was before this change, by turning every declared policy into `destroy`.
  */
-const plainDestroy = Effect.fnUntraced(function* ({ protect }: { readonly protect: boolean }) {
+const plainDestroy = Effect.fnUntraced(function* (input: { readonly protect: boolean }) {
   const types = yield* evaluated(Pourover, "prod", (declared) =>
-    Effect.succeed(Array.dedupe(Array.map(Record.values(declared.resources), ({ Type }) => Type))),
+    Effect.succeed(
+      Function.pipe(
+        Record.values(declared.resources),
+        Array.map((resource) => resource.Type),
+        Array.dedupe,
+      ),
+    ),
   );
 
   const store: globalThis.Record<string, globalThis.Record<string, globalThis.Record<string, ResourceState>>> = {};
@@ -139,7 +147,7 @@ const plainDestroy = Effect.fnUntraced(function* ({ protect }: { readonly protec
 
   const deployed = store["Pourover"]?.["prod"] ?? {};
 
-  if (!protect) {
+  if (!input.protect) {
     store["Pourover"] = { prod: Record.map(deployed, (row) => ({ ...row, removalPolicy: "destroy" as const })) };
   }
 
@@ -164,7 +172,7 @@ describe("a plain destroy of prod", () => {
 
         expect(rows.length).toBe(14);
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(Option.map(Exit.findErrorOption(exit), ({ message }) => message)).toStrictEqual(
+        expect(Option.map(Exit.findErrorOption(exit), (error) => error.message)).toStrictEqual(
           Option.some(expect.stringContaining("protected by RemovalPolicy.protect()")),
         );
         expect(deleted).toStrictEqual([]);
