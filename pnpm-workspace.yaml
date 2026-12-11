@@ -23,6 +23,7 @@ minimumReleaseAgeExclude:
   - alchemy
   - "@alchemy.run/*"
   - "@distilled.cloud/*"
+  - traits
 
 catalogs:
   runtime:
@@ -57,6 +58,7 @@ catalogs:
   development:
     "@alchemy.run/test": 2.0.0-beta.88
     "@axe-core/playwright": 4.14.0
+    "@effect/ai-openrouter": 4.2.1
     "@effect/vitest": 4.2.1
     "@effect/tsgo": 0.74.2
     # effect/ui's devtools ship apart from effect, from repos/effect's packages/ui/devtools; move with effect.
@@ -77,6 +79,7 @@ catalogs:
     oxfmt: 0.73.0
     oxlint: 1.94.0
     tailwindcss: 4.3.3
+    traits: 0.5.17
     # Pinned with oxlint and @effect/tsgo: `effect-tsgo patch` only supports the versions in
     # @effect/tsgo's "Supported Package Versions" table. It is the compiler and, through its
     # `tsrs-lint` bin, Oxlint's type-aware backend.
