@@ -6,54 +6,56 @@ import type * as View from "effect/ui/View";
 
 import { normalizeEmail } from "@pourover/auth/BackofficeRpcs";
 import { Button } from "@pourover/ui-www/Button";
-import { type Field, isInvalid, match } from "@pourover/ui-www/Field";
+import * as Field from "@pourover/ui-www/Field";
 import { Input } from "@pourover/ui-www/Input";
 
 import { Message } from "./message.ts";
-import { Creation, type EmployeeForm, type Login, LoginRequest, type Model, Session } from "./model.ts";
+import * as Model from "./model.ts";
 
 type H = Html.H<Message>;
 
-type SignedIn = Types.ExtractTag<Session, "SignedIn">;
+type SignedIn = Types.ExtractTag<Model.Session, "SignedIn">;
+
+type SignedOut = Types.ExtractTag<Model.Session, "SignedOut">;
 
 type FieldViewConfig = Readonly<{
   id: string;
   labelText: string;
-  field: Field<string>;
+  field: Field.Field<string>;
   onUpdate: (value: string) => Message;
   type: "text" | "email";
   autocomplete: string;
   isDisabled: boolean;
 }>;
 
-const FieldView = (h: H, { id, labelText, field, onUpdate, type, autocomplete, isDisabled }: FieldViewConfig) => {
+const FieldView = (h: H, config: FieldViewConfig) => {
   const input = Input(h, {
-    id,
-    type,
-    value: field.value,
-    onInput: onUpdate,
-    isDisabled,
-    isInvalid: isInvalid(field),
-    hasDescription: isInvalid(field),
+    id: config.id,
+    type: config.type,
+    value: config.field.value,
+    onInput: config.onUpdate,
+    isDisabled: config.isDisabled,
+    isInvalid: Field.isInvalid(config.field),
+    hasDescription: Field.isInvalid(config.field),
   });
 
   return h.div.children(
-    input.label(h.label).class("block text-sm font-medium text-gray-700 mb-1").children(labelText),
+    input.label(h.label).class("block text-sm font-medium text-gray-700 mb-1").children(config.labelText),
     input.input
-      .attr("autocomplete", autocomplete)
+      .attr("autocomplete", config.autocomplete)
       .class(
         clsx(
           "w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500",
           "disabled:bg-gray-100 disabled:text-gray-500",
-          isInvalid(field) ? "border-red-500" : "border-gray-300",
+          Field.isInvalid(config.field) ? "border-red-500" : "border-gray-300",
         ),
       ),
-    match(field, {
+    Field.match(config.field, {
       onNotValidated: () => null,
       onValidating: () => null,
       onValid: () => null,
-      onInvalid: ({ errors }) =>
-        input.description(h.p).class("text-red-700 text-sm mt-1").children(Array.headNonEmpty(errors)),
+      onInvalid: (invalid) =>
+        input.description(h.p).class("text-red-700 text-sm mt-1").children(Array.headNonEmpty(invalid.errors)),
     }),
   );
 };
@@ -69,27 +71,30 @@ const secondaryButtonClass =
   "px-4 py-2 text-sm font-medium rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 " +
   "focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer";
 
-const SubmitButton = (h: H, label: string, isBusy: boolean) =>
-  Button(h, { type: "submit", isDisabled: isBusy })
-    .attr("aria-busy", isBusy ? "true" : "false")
-    .class(primaryButtonClass(isBusy))
-    .children(label);
+const SubmitButton = (h: H, options: { readonly label: string; readonly isBusy: boolean }) =>
+  Button(h, { type: "submit", isDisabled: options.isBusy })
+    .attr("aria-busy", options.isBusy ? "true" : "false")
+    .class(primaryButtonClass(options.isBusy))
+    .children(options.label);
 
-const ActionButton = (h: H, label: string, onClick: Message) =>
-  Button(h, { onClick }).class(secondaryButtonClass).children(label);
+const ActionButton = (h: H, options: { readonly label: string; readonly onClick: Message }) =>
+  Button(h, { onClick: options.onClick }).class(secondaryButtonClass).children(options.label);
 
-const Notice = (h: H, tone: "info" | "success" | "error", content: View.Children<Message, never>) =>
+const Notice = (
+  h: H,
+  options: { readonly tone: "info" | "success" | "error"; readonly content: View.Children<Message, never> },
+) =>
   h.div
-    .attr("role", tone === "error" ? "alert" : "status")
+    .attr("role", options.tone === "error" ? "alert" : "status")
     .class(
       clsx(
         "p-4 border rounded-lg text-sm space-y-2",
-        tone === "error" && "bg-red-50 border-red-200 text-red-800",
-        tone === "info" && "bg-blue-50 border-blue-200 text-blue-800",
-        tone === "success" && "bg-green-50 border-green-200 text-green-900",
+        options.tone === "error" && "bg-red-50 border-red-200 text-red-800",
+        options.tone === "info" && "bg-blue-50 border-blue-200 text-blue-800",
+        options.tone === "success" && "bg-green-50 border-green-200 text-green-900",
       ),
     )
-    .children(content);
+    .children(options.content);
 
 const Card = (h: H, content: View.Children<Message, never>) =>
   h.section.class("bg-white rounded-xl shadow-sm border border-gray-200 p-6 sm:p-8 space-y-6").children(content);
@@ -98,26 +103,30 @@ const Heading = (h: H, text: string) => h.h1.class("text-2xl font-bold text-gray
 
 const UserId = (h: H, id: string) => h.code.class("font-mono text-sm break-all bg-white/70 rounded px-1").children(id);
 
-const LoginNotice = (h: H, login: Login) =>
-  LoginRequest.match(login.request, {
+const LoginNotice = (h: H, login: Model.Login) =>
+  Model.LoginRequest.match(login.request, {
     Idle: () => null,
     Sending: () => null,
-    Sent: ({ email }) =>
-      Notice(h, "info", [
-        h.p.children(`We asked for a sign-in link for ${email}.`),
-        h.p.children("Open it in this browser to continue. If nothing arrives, check the address and try again."),
-      ]),
-    Refused: () => Notice(h, "error", ["This browser is not allowed to sign in to the backoffice."]),
-    Unavailable: () => Notice(h, "error", ["Sign-in is unavailable right now. Try again in a moment."]),
+    Sent: (sent) =>
+      Notice(h, {
+        tone: "info",
+        content: [
+          h.p.children(`We asked for a sign-in link for ${sent.email}.`),
+          h.p.children("Open it in this browser to continue. If nothing arrives, check the address and try again."),
+        ],
+      }),
+    Refused: () => Notice(h, { tone: "error", content: ["This browser is not allowed to sign in to the backoffice."] }),
+    Unavailable: () =>
+      Notice(h, { tone: "error", content: ["Sign-in is unavailable right now. Try again in a moment."] }),
   });
 
-const SignedOutView = (h: H, login: Login, ended: boolean) => {
-  const isSending = LoginRequest.guards.Sending(login.request);
+const SignedOutView = (h: H, signedOut: SignedOut) => {
+  const isSending = Model.LoginRequest.guards.Sending(signedOut.login.request);
 
   return Card(h, [
     Heading(h, "Sign in"),
-    ended ? Notice(h, "info", ["Your session ended. Sign in again to continue."]) : null,
-    LoginNotice(h, login),
+    signedOut.ended ? Notice(h, { tone: "info", content: ["Your session ended. Sign in again to continue."] }) : null,
+    LoginNotice(h, signedOut.login),
     h.form
       .class("space-y-6")
       .on("submit", Message.SubmittedLogin())
@@ -126,56 +135,66 @@ const SignedOutView = (h: H, login: Login, ended: boolean) => {
         FieldView(h, {
           id: "login-email",
           labelText: "Email",
-          field: login.email,
+          field: signedOut.login.email,
           onUpdate: (value) => Message.ChangedLoginEmail({ value }),
           type: "email",
           autocomplete: "email",
           isDisabled: isSending,
         }),
-        SubmitButton(h, isSending ? "Sending link…" : "Email me a sign-in link", isSending),
+        SubmitButton(h, { label: isSending ? "Sending link…" : "Email me a sign-in link", isBusy: isSending }),
       ),
   ]);
 };
 
-const CreationResult = (h: H, form: EmployeeForm) =>
-  Creation.match(form.creation, {
+const CreationResult = (h: H, form: Model.EmployeeForm) =>
+  Model.Creation.match(form.creation, {
     Idle: () => null,
     Creating: () => null,
-    Created: ({ account }) =>
-      Notice(h, "success", [
-        h.p.class("font-semibold").children("Account created"),
-        h.dl
-          .class("grid grid-cols-1 sm:grid-cols-[8rem_1fr] gap-x-4 gap-y-1")
-          .children(
-            h.dt.class("font-medium").children("Name"),
-            h.dd.class("break-words").children(account.name),
-            h.dt.class("font-medium").children("Email"),
-            h.dd.class("break-all").children(account.email),
-            h.dt.class("font-medium").children("User ID"),
-            h.dd.children(UserId(h, account.userId)),
+    Created: (created) =>
+      Notice(h, {
+        tone: "success",
+        content: [
+          h.p.class("font-semibold").children("Account created"),
+          h.dl
+            .class("grid grid-cols-1 sm:grid-cols-[8rem_1fr] gap-x-4 gap-y-1")
+            .children(
+              h.dt.class("font-medium").children("Name"),
+              h.dd.class("break-words").children(created.account.name),
+              h.dt.class("font-medium").children("Email"),
+              h.dd.class("break-all").children(created.account.email),
+              h.dt.class("font-medium").children("User ID"),
+              h.dd.children(UserId(h, created.account.userId)),
+            ),
+          h.p.children("No email was sent to this address. The account has no backoffice access."),
+        ],
+      }),
+    Duplicate: (duplicate) =>
+      Notice(h, {
+        tone: "info",
+        content: [
+          h.p.class("font-semibold").children(`An account already uses ${normalizeEmail(duplicate.email)}`),
+          h.p.children("Existing user ID: ", UserId(h, duplicate.userId)),
+          h.p.children("Nothing was changed."),
+        ],
+      }),
+    Rejected: () =>
+      Notice(h, { tone: "error", content: ["The account could not be created. Check the name and email."] }),
+    Uncertain: (uncertain) =>
+      Notice(h, {
+        tone: "error",
+        content: [
+          h.p
+            .class("font-semibold")
+            .children(`We could not confirm whether the account for ${normalizeEmail(uncertain.email)} was created.`),
+          h.p.children(
+            "Create it again with the same email. If the first attempt went through, you will see the existing account instead.",
           ),
-        h.p.children("No email was sent to this address. The account has no backoffice access."),
-      ]),
-    Duplicate: ({ email, userId: existing }) =>
-      Notice(h, "info", [
-        h.p.class("font-semibold").children(`An account already uses ${normalizeEmail(email)}`),
-        h.p.children("Existing user ID: ", UserId(h, existing)),
-        h.p.children("Nothing was changed."),
-      ]),
-    Rejected: () => Notice(h, "error", ["The account could not be created. Check the name and email."]),
-    Uncertain: ({ email }) =>
-      Notice(h, "error", [
-        h.p
-          .class("font-semibold")
-          .children(`We could not confirm whether the account for ${normalizeEmail(email)} was created.`),
-        h.p.children(
-          "Create it again with the same email. If the first attempt went through, you will see the existing account instead.",
-        ),
-      ]),
+        ],
+      }),
   });
 
-const SignedInView = (h: H, { identity, form }: SignedIn) => {
-  const isCreating = Creation.guards.Creating(form.creation);
+const SignedInView = (h: H, signedIn: SignedIn) => {
+  const isCreating = Model.Creation.guards.Creating(signedIn.form.creation);
 
   return h.div.class("space-y-6").children(
     Card(h, [
@@ -191,7 +210,7 @@ const SignedInView = (h: H, { identity, form }: SignedIn) => {
           FieldView(h, {
             id: "employee-name",
             labelText: "Name",
-            field: form.name,
+            field: signedIn.form.name,
             onUpdate: (value) => Message.ChangedEmployeeName({ value }),
             type: "text",
             autocomplete: "off",
@@ -200,40 +219,47 @@ const SignedInView = (h: H, { identity, form }: SignedIn) => {
           FieldView(h, {
             id: "employee-email",
             labelText: "Email",
-            field: form.email,
+            field: signedIn.form.email,
             onUpdate: (value) => Message.ChangedEmployeeEmail({ value }),
             type: "email",
             autocomplete: "off",
             isDisabled: isCreating,
           }),
-          SubmitButton(h, isCreating ? "Creating account…" : "Create account", isCreating),
+          SubmitButton(h, { label: isCreating ? "Creating account…" : "Create account", isBusy: isCreating }),
         ),
-      h.div.attr("aria-live", "polite").children(CreationResult(h, form)),
+      h.div.attr("aria-live", "polite").children(CreationResult(h, signedIn.form)),
     ]),
     h.section
       .class("text-sm text-gray-600 px-1")
       .children(
-        h.p.children("Signed in as ", h.span.class("font-medium text-gray-900 break-all").children(identity.email)),
+        h.p.children(
+          "Signed in as ",
+          h.span.class("font-medium text-gray-900 break-all").children(signedIn.identity.email),
+        ),
       ),
   );
 };
 
 const MessageView = (
   h: H,
-  title: string,
-  body: string,
-  actions: View.Children<Message, never>,
-  tone: "info" | "error",
+  options: {
+    readonly title: string;
+    readonly body: string;
+    readonly actions: View.Children<Message, never>;
+    readonly tone: "info" | "error";
+  },
 ) =>
   Card(h, [
-    Heading(h, title),
-    Notice(h, tone, [body]),
-    Array.isReadonlyArrayNonEmpty(actions) ? h.div.class("flex flex-wrap gap-3").children(actions) : null,
+    Heading(h, options.title),
+    Notice(h, { tone: options.tone, content: [options.body] }),
+    Array.isReadonlyArrayNonEmpty(options.actions)
+      ? h.div.class("flex flex-wrap gap-3").children(options.actions)
+      : null,
   ]);
 
 const StatusView = (h: H, text: string) => h.p.attr("role", "status").class("text-gray-600").children(text);
 
-const Header = (h: H, session: Session) =>
+const Header = (h: H, session: Model.Session) =>
   h.header
     .class("bg-white border-b border-gray-200")
     .children(
@@ -241,44 +267,47 @@ const Header = (h: H, session: Session) =>
         .class("max-w-3xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3")
         .children(
           h.p.class("font-semibold text-gray-900").children("Pourover backoffice"),
-          Session.guards.SignedIn(session) ? ActionButton(h, "Sign out", Message.ClickedSignOut()) : null,
+          Model.Session.guards.SignedIn(session)
+            ? ActionButton(h, { label: "Sign out", onClick: Message.ClickedSignOut() })
+            : null,
         ),
     );
 
-const Content = (h: H, session: Session) =>
-  Session.match(session, {
+const Content = (h: H, session: Model.Session) =>
+  Model.Session.match(session, {
     Loading: () => StatusView(h, "Checking your session…"),
-    SignedOut: ({ login, ended }) => SignedOutView(h, login, ended),
+    SignedOut: (signedOut) => SignedOutView(h, signedOut),
     Denied: () =>
-      MessageView(
-        h,
-        "No backoffice access",
-        "This account cannot use the backoffice. Sign out and sign in with the owner's account.",
-        [ActionButton(h, "Sign out", Message.ClickedSignOut()), ActionButton(h, "Try again", Message.ClickedRetry())],
-        "error",
-      ),
+      MessageView(h, {
+        title: "No backoffice access",
+        body: "This account cannot use the backoffice. Sign out and sign in with the owner's account.",
+        actions: [
+          ActionButton(h, { label: "Sign out", onClick: Message.ClickedSignOut() }),
+          ActionButton(h, { label: "Try again", onClick: Message.ClickedRetry() }),
+        ],
+        tone: "error",
+      }),
     Unavailable: () =>
-      MessageView(
-        h,
-        "Backoffice unavailable",
-        "We could not check your session. Try again in a moment.",
-        [ActionButton(h, "Try again", Message.ClickedRetry())],
-        "error",
-      ),
+      MessageView(h, {
+        title: "Backoffice unavailable",
+        body: "We could not check your session. Try again in a moment.",
+        actions: [ActionButton(h, { label: "Try again", onClick: Message.ClickedRetry() })],
+        tone: "error",
+      }),
     SigningOut: () => StatusView(h, "Signing out…"),
     SignOutUnconfirmed: () =>
-      MessageView(
-        h,
-        "Sign-out not confirmed",
-        "We could not confirm that you signed out. Try again before you leave this browser.",
-        [ActionButton(h, "Sign out again", Message.ClickedSignOut())],
-        "error",
-      ),
+      MessageView(h, {
+        title: "Sign-out not confirmed",
+        body: "We could not confirm that you signed out. Try again before you leave this browser.",
+        actions: [ActionButton(h, { label: "Sign out again", onClick: Message.ClickedSignOut() })],
+        tone: "error",
+      }),
     SignedIn: (signedIn) => SignedInView(h, signedIn),
   });
 
-export const title = (session: Session): string =>
-  Session.match(session, {
+/** Returns the browser document title for the current backoffice `session` state. */
+export const title = (session: Model.Session): string =>
+  Model.Session.match(session, {
     Loading: () => "Backoffice",
     SignedOut: () => "Sign in · Backoffice",
     Denied: () => "No access · Backoffice",
@@ -288,7 +317,11 @@ export const title = (session: Session): string =>
     SignedIn: () => "Employee accounts · Backoffice",
   });
 
-export const view = (h: H, { session }: Model) =>
+/** Renders the backoffice shell and active session screen for `model`. */
+export const view = (h: H, model: Model.Model) =>
   h.div
     .class("min-h-screen bg-gray-50")
-    .children(Header(h, session), h.main.class("max-w-3xl mx-auto px-4 py-8").children(Content(h, session)));
+    .children(
+      Header(h, model.session),
+      h.main.class("max-w-3xl mx-auto px-4 py-8").children(Content(h, model.session)),
+    );

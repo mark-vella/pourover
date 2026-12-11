@@ -29,14 +29,19 @@ const employeeEmailRules = makeRules({
   rules: [[(value: string) => Option.isSome(decodeEmployeeEmail(value)), "Enter a valid email address"]],
 });
 
+/** Validates a backoffice sign-in email, requiring a non-empty address with an `@` and domain. */
 export const validateLoginEmail = validate(loginEmailRules);
 
+/** Validates an employee name, requiring non-whitespace text of at most 64 code points after trimming. */
 export const validateName = validate(nameRules);
 
+/** Validates an employee email, normalizing whitespace and case and enforcing a 254-character limit. */
 export const validateEmployeeEmail = validate(employeeEmailRules);
 
+/** Checks whether the sign-in email field is `Valid` so the login form may submit. */
 export const isLoginValid = (login: Login): boolean => allValid([[login.email, loginEmailRules]]);
 
+/** Checks whether both employee name and email fields are `Valid` so account creation may submit. */
 export const isEmployeeFormValid = (form: EmployeeForm): boolean =>
   allValid([
     [form.name, nameRules],
