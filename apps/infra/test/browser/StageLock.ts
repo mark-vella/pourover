@@ -60,7 +60,11 @@ const writingWithin = Duration.seconds(10);
 
 const stopWithin = Duration.seconds(5);
 
-/** Error raised when another live browser stage process already holds the requested stage lock. */
+/**
+ * Error raised when another live browser stage process already holds the requested stage lock.
+ *
+ * @public -- `holdStage` and `serveBrowserStack` name it in their emitted declaration error channels.
+ */
 export class StageInUse extends Schema.TaggedError<StageInUse, { readonly brand: unique symbol }>()("StageInUse", {
   stage: Schema.String,
   holder: Schema.String,
@@ -70,7 +74,11 @@ export class StageInUse extends Schema.TaggedError<StageInUse, { readonly brand:
   }
 }
 
-/** Error raised when `ps` fails or returns an incomplete process table that cannot safely judge a stage lock. */
+/**
+ * Error raised when `ps` fails or returns an incomplete process table that cannot safely judge a stage lock.
+ *
+ * @public -- `holdStage` and `serveBrowserStack` name it in their emitted declaration error channels.
+ */
 export class ProcessTableUnreadable extends Schema.TaggedError<
   ProcessTableUnreadable,
   { readonly brand: unique symbol }

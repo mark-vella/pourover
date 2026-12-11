@@ -77,7 +77,7 @@ const DrainRow = Schema.Struct({
 });
 
 /** A delivery accepted by a policy's inbox, identified by source stream and sequence number. */
-export interface SeenDelivery {
+interface SeenDelivery {
   readonly source: string;
   readonly seq: number;
 }

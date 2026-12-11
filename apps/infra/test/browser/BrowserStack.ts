@@ -62,7 +62,11 @@ type StackStep = typeof StackStep.Type;
 
 const StackStep = Schema.Literals(["deploy", "destroy"]);
 
-/** Error raised when deploying or destroying the local browser stack fails. */
+/**
+ * Error raised when deploying or destroying the local browser stack fails.
+ *
+ * @public -- `serveBrowserStack`'s emitted declaration names it in its error channel.
+ */
 export class BrowserStackFailed extends Schema.TaggedError<BrowserStackFailed, { readonly brand: unique symbol }>()(
   "BrowserStackFailed",
   { step: StackStep, cause: Schema.Defect() },
