@@ -10,7 +10,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@effect/ui": "catalog:runtime",
     "effect": "catalog:runtime"
   },
   "devDependencies": {

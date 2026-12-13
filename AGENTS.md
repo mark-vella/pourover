@@ -109,19 +109,22 @@ respectively.
 
 ### Effect UI web apps
 
-Build every `apps/www-*` app on Effect UI. It has no release on npm; its pins
-are snapshots of one commit, which `repos/effect-ui` holds, and "Vendored
-Repositories" gives the pins, the subtree and the condition that retires both.
-Effect UI's own guide for that snapshot is `EFFECT_UI.md` at the repository
-root, a symlink to `repos/effect-ui/LLMS.md`. Read it before working in any
-`apps/www-*` app. `apps/www-backoffice/AGENTS.md` lists where Pourover departs
-from it, each with its reason, and those departures bind every `www-*` app;
-`apps/www-app/AGENTS.md` adds what the www-app needs on top of them. Never
-replace the symlink with a copy or write through it; the root `.oxfmtrc.json`
-ignores it so the formatter cannot rewrite the vendored guide.
+Build every `apps/www-*` app on Effect UI, the `effect/ui` modules of `effect`,
+pinned with it, and its DevTools, `@effect/ui-devtools`, an npm package Effect
+releases beside it at the same version. `repos/effect` holds both. Effect UI's
+own guide is the section "Building user interfaces with `effect/ui`" of
+`repos/effect/LLMS.md` (`repos/effect/LLMS.md:436-457`) and the topic guides it
+links, `repos/effect/ai-docs/src/90_ui/<topic>/LLMS.md`. Read the basics guide
+and the guide for the task before working in any `apps/www-*` app. Every
+`effect/ui` module is `@stability experimental` and may change in a patch
+release, so `effect` keeps an exact pin. `apps/www-backoffice/AGENTS.md` lists
+where Pourover departs from the guide, each with its reason, and those
+departures bind every `www-*` app; `apps/www-app/AGENTS.md` adds what the
+www-app needs on top of them.
 
-Each app follows the guide's "Organizing an app"
-(`repos/effect-ui/LLMS.md:1145-1262`):
+Each app follows the guide's layout where `apps/www-backoffice/AGENTS.md` does
+not depart from it ("Organizing an Effect UI app",
+`repos/effect/ai-docs/src/90_ui/02_composition/70_project-structure.ts`):
 
 - `src/entry.ts` mounts the root component with `BrowserHost.mount`, provides
   the app's Router and Service Layers, and starts it with
@@ -129,8 +132,8 @@ Each app follows the guide's "Organizing an app"
   adds `DevToolsVite.plugin({ dispatch: true, port })`, which lets the DevTools
   MCP dispatch Messages. The plugin applies only to `vite dev`, so a build
   carries no overlay and starts no server
-  (`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:337-339`).
-  Keep `@effect/ui-devtools` a devDependency.
+  (`repos/effect/packages/ui/devtools/src/node/DevToolsVite.ts:335-337`). Keep
+  `@effect/ui-devtools` a devDependency.
   `apps/infra/test/build/built-websites.test.ts` fails a production build that
   ships it, from either section, and names the package and the app.
 - `src/App.ts` is the root component, and `src/routes.ts` holds the app's route
@@ -993,7 +996,7 @@ progress reads. The watch runs only on the onboarding route. The signed-in shell
 keeps the onboarding page alive on its other routes, and the page writes its
 watch Subscription only while it holds the onboarding route, which leaves its
 updates and Commands running
-(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`). Signing out or
+(`apps/www-app/src/pages/onboarding/OnboardingPage.ts:51-53`). Signing out or
 losing the session removes the signed-in shell and the page with it, which ends
 the Subscription. `apps/www-app/src/App.browser.test.ts` mounts the whole app on
 the browser host and observes the watch start and end on the route and on
@@ -1070,7 +1073,7 @@ and Effect do. Anything with a fixed role keeps a fixed lowercase name.
 - Folders are lowercase: apps, packages and backend domain directories such as
   `apps/backend/src/onboarding`. Only subdomain folders inside a Domain package
   are PascalCase, such as `packages/onboarding/src/Client`.
-- `apps/www-*` follow `EFFECT_UI.md`'s layout ("Effect UI web apps" above): a
+- `apps/www-*` follow Effect UI's layout ("Effect UI web apps" above): a
   component file in PascalCase, such as
   `src/pages/onboarding/OnboardingPage.ts`, with lowercase role files beside it,
   such as `model.ts`, `update.ts` and `view.ts`, and lowercase route folders
@@ -1085,10 +1088,10 @@ and Effect do. Anything with a fixed role keeps a fixed lowercase name.
   `apps/backend/test/support/withLogLines.ts`. A test named after a scenario
   rather than a module, such as a deployed suite or a drift check, is
   kebab-case: `auth-runtime-grants.test.ts`, `migration-drift.test.ts`.
-  `apps/www-*` are the exception: `EFFECT_UI.md` keeps a component's
+  `apps/www-*` are the exception: Effect UI's testing guide keeps a component's
   `<Component>.story.test.ts`, `.scene.test.ts` and `.play.test.ts` beside it
-  (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`), and the apps' other
-  tests follow them.
+  (`repos/effect/ai-docs/src/90_ui/10_testing/10_story.ts:13-14`), and the apps'
+  other tests follow them.
 - Lint rule files carry their rule id (`tools/oxlint`), and Drizzle schema files
   their table group (`packages/db/src/schema/auth.ts`). Markdown, SQL and
   migration directories are kebab-case.
@@ -3318,23 +3321,16 @@ drizzle's `ab785fc` is abbreviated. Resolve it first, for example with
 same command with the full SHA:
 `git subtree pull --prefix=repos/drizzle-orm <url> <full-sha> --squash`.
 
-Effect UI has no release on npm. Its pins are pkg.pr.new snapshots of the
-archived `Effect-TS/ui` at its last commit, and `repos/effect-ui` was added at
-that commit's full SHA:
-`git subtree add --prefix=repos/effect-ui https://github.com/Effect-TS/ui.git 9a74c8278e18ceea2ef0aa153d1b78fb69a8694a --squash`.
-The archive never moves, so the pins, the subtree and their form in the check
-below go together when Pourover moves to the first Effect release that ships
-`effect/ui`. The snapshot's publish step reformats the source and moves its doc
-comments, so a line number in `repos/effect-ui` is not the line in the installed
-package (measured in review on 2026-12-01: the code is the same). Cite
-`repos/effect-ui`.
+Effect UI ships in `effect` as `effect/ui`, so `repos/effect` holds it, and its
+DevTools, `@effect/ui-devtools`, in `packages/ui/devtools`. Until 2026-12-08 the
+web apps ran on pkg.pr.new snapshots of the archived `Effect-TS/ui`, vendored as
+`repos/effect-ui`; both went with the move to `effect/ui` in Effect 4.2.1.
 
-| Directory           | Upstream                                          | Upstream ref                                                                                         | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                              |
-| ------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repos/alchemy`     | `https://github.com/alchemy-run/alchemy.git`      | `v<version>`                                                                                         | `packages/alchemy` → `alchemy`; `packages/<name>` → `@alchemy.run/<name>` for `acme`, `better-auth`, `cloudflare`, `docker`, `domain`, `drizzle`, `github`, `planetscale` and `sql`; `packages/alchemy-test` → `@alchemy.run/test`                                                                                                                        |
-| `repos/effect`      | `https://github.com/Effect-TS/effect.git`         | `effect@<version>`                                                                                   | `packages/effect` → `effect`; `packages/platform/browser` → `@effect/platform-browser`; `packages/platform/node` → `@effect/platform-node`; `packages/platform/node-shared` → the `@effect/platform-node-shared` override; `packages/sql/pg` → `@effect/sql-pg`; `packages/sql/sqlite-do` → `@effect/sql-sqlite-do`; `packages/vitest` → `@effect/vitest` |
-| `repos/drizzle-orm` | `https://github.com/drizzle-team/drizzle-orm.git` | the full SHA of the pin's suffix (`1.0.0-rc.5-ab785fc` → `ab785fcd99710d6d136ffbfd121b7aeb96e4d51d`) | `drizzle-orm` → `drizzle-orm`; `drizzle-kit` → `drizzle-kit`                                                                                                                                                                                                                                                                                              |
-| `repos/effect-ui`   | `https://github.com/Effect-TS/ui.git`             | the full SHA of the snapshot's commit (`@9a74c82` → `9a74c8278e18ceea2ef0aa153d1b78fb69a8694a`)      | `packages/ui` → `@effect/ui`; `packages/ui-kit` → `@effect/ui-kit`; `packages/ui-devtools` → `@effect/ui-devtools`                                                                                                                                                                                                                                        |
+| Directory           | Upstream                                          | Upstream ref                                                                                         | `package.json` → catalog key                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos/alchemy`     | `https://github.com/alchemy-run/alchemy.git`      | `v<version>`                                                                                         | `packages/alchemy` → `alchemy`; `packages/<name>` → `@alchemy.run/<name>` for `acme`, `better-auth`, `cloudflare`, `docker`, `domain`, `drizzle`, `github`, `planetscale` and `sql`; `packages/alchemy-test` → `@alchemy.run/test`                                                                                                                                                                        |
+| `repos/effect`      | `https://github.com/Effect-TS/effect.git`         | `effect@<version>`                                                                                   | `packages/effect` → `effect`; `packages/platform/browser` → `@effect/platform-browser`; `packages/platform/node` → `@effect/platform-node`; `packages/platform/node-shared` → the `@effect/platform-node-shared` override; `packages/sql/pg` → `@effect/sql-pg`; `packages/sql/sqlite-do` → `@effect/sql-sqlite-do`; `packages/vitest` → `@effect/vitest`; `packages/ui/devtools` → `@effect/ui-devtools` |
+| `repos/drizzle-orm` | `https://github.com/drizzle-team/drizzle-orm.git` | the full SHA of the pin's suffix (`1.0.0-rc.5-ab785fc` → `ab785fcd99710d6d136ffbfd121b7aeb96e4d51d`) | `drizzle-orm` → `drizzle-orm`; `drizzle-kit` → `drizzle-kit`                                                                                                                                                                                                                                                                                                                                              |
 
 `pnpm check` fails when a vendored `package.json` names another package or a
 version other than its catalog or `overrides` pin in `pnpm-workspace.yaml`.
@@ -3344,18 +3340,13 @@ repository publishes. An override pin is looked up by the package it targets. A
 pin with a commit suffix, `-<sha>`, such as drizzle's `1.0.0-rc.5-ab785fc`, is
 compared by its release version, because the `package.json` at that commit reads
 `1.0.0-rc.5`, and the suffix must start the `git-subtree-split` trailer of the
-latest squash commit for that directory. A pkg.pr.new snapshot pin,
-`https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, such as
-`https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82`, must name the package it
-pins as `<name>`, its vendored `package.json` must read `0.0.0`, which a
-snapshot publishes, and `<sha>` must start that trailer too. The check does not
-compare `<owner>/<repo>` with the subtree's upstream, so a pin edit is reviewed
-for it. That trailer comes from git history, so a shallow clone that ends before
-that commit fails with `SubtreeHistoryMissing`. A failed git command, such as
-one outside a repository, fails with `GitCommandFailed` and git's stderr. Run
-git in this package only through `runGit`, which clears the repository variables
-listed by `git rev-parse --local-env-vars`. Hooks in a linked worktree export
-`GIT_DIR`, which would otherwise send every git call to the pushing repository.
+latest squash commit for that directory. That trailer comes from git history, so
+a shallow clone that ends before that commit fails with `SubtreeHistoryMissing`.
+A failed git command, such as one outside a repository, fails with
+`GitCommandFailed` and git's stderr. Run git in this package only through
+`runGit`, which clears the repository variables listed by
+`git rev-parse --local-env-vars`. Hooks in a linked worktree export `GIT_DIR`,
+which would otherwise send every git call to the pushing repository.
 
 ## Patched dependencies
 
@@ -3728,7 +3719,7 @@ or report a test result.
     fake and test helper lives in its workspace's `test/` directory ("File
     naming"). Two things stay where they are. `apps/www-*` keep their tests
     beside the code, as Effect UI's testing guide puts them
-    (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`), with
+    (`repos/effect/ai-docs/src/90_ui/10_testing/10_story.ts:13-14`), with
     `src/testing/**`. The recording Worker entries (`auth/recording/worker.ts`,
     `onboarding/recording/worker.ts`) are deployable entries for the test
     stacks, not fakes, and `apps/infra/.oxlintrc.json` keeps them out of every
@@ -4414,22 +4405,25 @@ is missing.
     rules is removed.
   - Effect UI web apps (`apps/www-*`): browser code, `src/**` but
     `src/worker.ts`, has a `pourover-import-boundaries/allowed-packages`
-    allowlist in the app's own `.oxlintrc.json`. Both name `effect`, Effect UI's
-    browser modules one by one, `clsx` and the shared controls of
-    `@pourover/ui-www`. `apps/www-app` adds `@effect/platform-browser`,
-    `@alchemy.run/domain`, `@pourover/api`, `@pourover/auth/Identity` and
-    `@pourover/onboarding`; `apps/www-backoffice` adds
-    `@effect/platform-browser/BrowserRuntime` and `@pourover/auth`'s
-    `BackofficeApi` and `BackofficeRpcs`. Their tests, and the www-app's
-    `src/testing/**`, may also import Effect UI's test harness, `@effect/vitest`
-    and `vitest`, and the www-app's `@alchemy.run/domain/InMemory`. Effect UI's
-    modules are listed one by one, so `@effect/ui/testing` stays out of browser
-    code, and `@pourover/auth`'s root, `AuthOptions` and `AuthLogger` stay out
-    of the browser. It covers what `dependency-direction` covers, which the
-    built-in `no-restricted-imports` does not, and leaves path imports to
-    `dependency-direction`. `typescript/no-require-imports` rejects CommonJS
-    there. The Node project (`binding.ts`, `src/worker.ts` and the configs) has
-    neither.
+    allowlist in the app's own `.oxlintrc.json`. Both allow `effect`, and with
+    it `effect/ui`, `clsx` and the shared controls of `@pourover/ui-www`.
+    `apps/www-app` adds `@effect/platform-browser`, `@alchemy.run/domain`,
+    `@pourover/api`, `@pourover/auth/Identity` and `@pourover/onboarding`;
+    `apps/www-backoffice` adds `@effect/platform-browser/BrowserRuntime` and
+    `@pourover/auth`'s `BackofficeApi` and `BackofficeRpcs`. Their tests, and
+    the www-app's `src/testing/**`, may also import Effect UI's test harness,
+    `@effect/vitest` and `vitest`, and the www-app's
+    `@alchemy.run/domain/InMemory`. The rule's `deny` option, which wins over
+    `allow`, keeps Effect UI's test harness (`effect/ui/testing/**`,
+    `effect/ui/html/testing/**`) out of browser code, and its barrels, kit and
+    Node-only server modules (`HtmlServer`, `HtmlServerHttp`, `HtmlServerVite`,
+    `HtmlServerViteDocument`, `MarkdownVite`) out of browser code and tests
+    alike, in each `www-*` workspace and `packages/ui/www`. `@pourover/auth`'s
+    root, `AuthOptions` and `AuthLogger` stay out of the browser. It covers what
+    `dependency-direction` covers, which the built-in `no-restricted-imports`
+    does not, and leaves path imports to `dependency-direction`.
+    `typescript/no-require-imports` rejects CommonJS there. The Node project
+    (`binding.ts`, `src/worker.ts` and the configs) has neither.
   - `packages/api`: `no-restricted-imports` allowing only `effect`, relative
     imports and `@pourover/auth/Identity` (the browser imports this package).
   - `packages/auth`: browsers import `@pourover/auth/Identity`, so

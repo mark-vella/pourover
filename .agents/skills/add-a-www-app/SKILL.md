@@ -12,13 +12,15 @@ Each step names the `AGENTS.md` section that holds its rules and the command tha
 page does not repeat it. `apps/www-backoffice` is the second app built this way: `git show --stat 28af01ad52` lists
 every file it added, and `git show --stat f596c52b8b` what its move to Effect UI changed.
 
-1. **Read the Effect UI rules first.** `EFFECT_UI.md`, then `apps/www-backoffice/AGENTS.md`, whose departures bind
-   every `www-*` app, then "Effect UI web apps" in `AGENTS.md`. Follow the guide's "Organizing an app":
+1. **Read the Effect UI rules first.** The section "Building user interfaces with `effect/ui`" of
+   `repos/effect/LLMS.md` and the topic guides it links, then `apps/www-backoffice/AGENTS.md`, whose departures bind
+   every `www-*` app, then "Effect UI web apps" in `AGENTS.md`. Lay the app out as the existing apps are:
    `apps/www-backoffice` is the one-screen form, and `apps/www-app` the routed form with `src/pages/`.
 
 2. **Make the workspace.** `apps/www-<name>/` with `package.json` named `@pourover/www-<name>`, `tsconfig.json`,
    `tsconfig.app.json`, `tsconfig.node.json`, `vite.config.ts`, `vitest.config.ts`, `index.html` and an `AGENTS.md`
-   that points at `EFFECT_UI.md` and `apps/www-backoffice/AGENTS.md`'s departures. Give `DevToolsVite.plugin` in
+   that points at Effect UI's guide and `apps/www-backoffice/AGENTS.md`'s departures. Depend on `effect` for Effect
+   UI and on `@effect/ui-devtools` as a devDependency. Give `DevToolsVite.plugin` in
    `vite.config.ts` a port no other app takes. Take buttons, inputs and form fields from `@pourover/ui-www`, as both
    apps do. Check: `pnpm install`, then `pnpm --filter @pourover/vitest-config test`, which fails when its Vitest
    config does not load `failEmptyRun`, `workerShare` and `errorEquality`.
@@ -31,8 +33,9 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
    `pnpm typecheck`, `pnpm knip`, `pnpm lint` and `pnpm --filter @pourover/oxlint-plugins test`.
 
 4. **Fence the browser code.** `apps/www-<name>/.oxlintrc.json` extends the root config, with an `allowed-packages`
-   list for `src/**` but `src/worker.ts` that names Effect UI's browser modules one by one, and one for its tests
-   that adds Effect UI's test harness. Read the Effect UI web apps bullet in "Linting and formatting". Check:
+   list for `src/**` but `src/worker.ts` that allows `effect/**` and denies Effect UI's barrels, kit, test harness and
+   server modules, and one for its tests that denies all but the test harness; copy both `deny` lists from
+   `apps/www-backoffice/.oxlintrc.json`. Read the Effect UI web apps bullet in "Linting and formatting". Check:
    `pnpm lint apps/www-<name>`.
 
 5. **Declare its Website beside it.** `apps/www-<name>/binding.ts` and `src/worker.ts`, which hands `/api` to its
@@ -68,7 +71,7 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
 
 9. **Test it beside the code.** `<Component>.story.test.ts` and `.scene.test.ts`, and `.play.test.ts` for components
    working together, beside what they test, as Effect UI's testing guide puts them
-   (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`). Give the app's `src/` an area in
+   (`repos/effect/ai-docs/src/90_ui/10_testing/10_story.ts:13-14`). Give the app's `src/` an area in
    `tools/proof/src/ProofPlan.ts`, as `apps/www-backoffice/src/` has under `backoffice`; a test file no area owns fails
    the plan check. Read "The proof plan". Check: `pnpm --filter @pourover/www-<name> test` and `pnpm proof plan check`.
 

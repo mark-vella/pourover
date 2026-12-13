@@ -1,7 +1,6 @@
 import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
-
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { Profile } from "@pourover/onboarding/Profile";

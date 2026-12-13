@@ -2,10 +2,10 @@ import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
+import * as Story from "effect/ui/testing/Story";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as Story from "@effect/ui/testing/Story";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { EmployeeAccount } from "@pourover/auth/BackofficeRpcs";

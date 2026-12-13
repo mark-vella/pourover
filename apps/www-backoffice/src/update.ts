@@ -1,8 +1,7 @@
 import * as String from "effect/String";
 import type * as Types from "effect/Types";
-
-import type * as Component from "@effect/ui/Component";
-import * as UiStruct from "@effect/ui/UiStruct";
+import type * as Component from "effect/ui/Component";
+import * as UiStruct from "effect/ui/UiStruct";
 
 import { CreateEmployee, LoadIdentity, SendMagicLink, SignOut } from "./command.ts";
 import { isEmployeeFormValid, isLoginValid, validateEmployeeEmail, validateLoginEmail, validateName } from "./form.ts";

@@ -1480,7 +1480,7 @@ the token out of their `Referer`: every request the page sends names only its
 origin. It loads nothing from another origin. Under Vite's dev server, its
 injected client and the DevTools overlay's module script, which the plugin puts
 at the head's start
-(`repos/effect-ui/packages/ui-devtools/src/node/DevToolsVite.ts:433-439`), come
+(`repos/effect/packages/ui/devtools/src/node/DevToolsVite.ts:443-449`), come
 before the meta and send the full address to that local server; a built page has
 the meta first. The `POST` passes the www-app Worker, the gateway and the auth
 Worker with the token in its body, which no span or log line records. The auth

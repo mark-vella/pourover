@@ -21,7 +21,7 @@
         "name": "@effect/language-service",
         "effectFn": ["span", "untraced"],
         "namespaceImportPackages": ["effect", "@effect/*"],
-        "allowedExperimentalApis": ["@effect/ui", "@effect/ui-kit", "@effect/ui-devtools"],
+        "allowedExperimentalApis": ["effect/ui", "@effect/ui-devtools"],
         "includeSuggestionsInTsc": false,
         "diagnosticSeverity": {
           "newSchemaClass": "error",

@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 /** The 404 page each shell shows for an address no route names, with a link back to the shell's own start. */
 export const NotFound = <M>(

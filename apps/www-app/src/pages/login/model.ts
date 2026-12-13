@@ -1,7 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { Field, NotValidated } from "@pourover/ui-www/Field";
 

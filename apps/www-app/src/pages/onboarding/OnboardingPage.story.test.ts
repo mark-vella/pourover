@@ -2,11 +2,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as Story from "@effect/ui/testing/Story";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
@@ -86,7 +86,7 @@ describe("onboarding", () => {
       const s = yield* story;
 
       s.given(UiStruct.evolve(loaded(expired), { route: atAccount }))
-        .subscription("@effect/ui/Router", routeChanged(atOnboarding))
+        .subscription("effect/ui/Router", routeChanged(atOnboarding))
         .check(({ model }) => expect(model.workflow).toStrictEqual(Workflow.Loading()))
         .send(Message.ReceivedProgress({ progress: needsProfile }))
         .pipe(focused)
@@ -99,7 +99,7 @@ describe("onboarding", () => {
       const t = yield* story;
 
       t.given(stopped)
-        .subscription("@effect/ui/Router", routeChanged(atOnboarding))
+        .subscription("effect/ui/Router", routeChanged(atOnboarding))
         .check(({ model }) => expect(model).toStrictEqual(UiStruct.evolve(stopped, { route: atOnboarding })));
     }),
   );
@@ -886,7 +886,7 @@ describe("onboarding", () => {
       const s = yield* story;
 
       s.given(loaded(needsTerms))
-        .subscription("@effect/ui/Router", routeChanged(atOnboarding))
+        .subscription("effect/ui/Router", routeChanged(atOnboarding))
         .expectNone()
         .check(({ model }) => expect(model.workflow).toStrictEqual(Workflow.Loaded({ progress: needsTerms })));
     }),
@@ -898,11 +898,11 @@ describe("onboarding", () => {
       const withStop = LoggedInRoute.Onboarding({ search: stopRemindersSearch(true) });
 
       s.given(loaded(needsTerms))
-        .subscription("@effect/ui/Router", routeChanged(withStop))
+        .subscription("effect/ui/Router", routeChanged(withStop))
         .expectExact(StopReminders.make({ userId }))
         .check(({ model }) => expect(model.reminderStop).toStrictEqual(ReminderStop.Stopping()))
         .keepPending(StopReminders)
-        .subscription("@effect/ui/Router", routeChanged(withStop))
+        .subscription("effect/ui/Router", routeChanged(withStop))
         .resolve(StopReminders, Message.SucceededStopReminders({ progress: needsTerms }))
         .expectNone()
         .check(({ model }) => expect(model.reminderStop).toStrictEqual(ReminderStop.Stopped()));

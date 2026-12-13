@@ -1,9 +1,8 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-import * as Component from "@effect/ui/Component";
-import * as Html from "@effect/ui/html/Html";
-import * as Router from "@effect/ui/Router";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import * as Router from "effect/ui/Router";
 
 import { UserId } from "@pourover/onboarding/UserId";
 

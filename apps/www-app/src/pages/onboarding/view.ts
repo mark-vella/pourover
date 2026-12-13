@@ -2,8 +2,7 @@ import { clsx } from "clsx";
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Match from "effect/Match";
-
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 import { CountryCode } from "@pourover/onboarding/CountryCode";
 import type { Progress } from "@pourover/onboarding/Progress";

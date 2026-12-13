@@ -1,8 +1,7 @@
 import { clsx } from "clsx";
 import * as Redacted from "effect/Redacted";
-
-import type * as Html from "@effect/ui/html/Html";
-import type * as Renderer from "@effect/ui/Renderer";
+import type * as Html from "effect/ui/html/Html";
+import type * as Renderer from "effect/ui/Renderer";
 
 import { Button } from "@pourover/ui-www/Button";
 import { Input } from "@pourover/ui-www/Input";

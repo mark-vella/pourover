@@ -183,6 +183,32 @@ describe("routes", () => {
   });
 });
 
+// The routes read these as the routes before Effect UI did; the snapshot of Effect UI the app ran on before `effect/ui`
+// read each as a missing page.
+describe("addresses effect/ui reads as the routes before Effect UI did", () => {
+  it("reads a search value with broken percent-encoding as absent and names its key, which the Router drops from the address; a broken key is ignored", () => {
+    const resolved = Array.map(
+      ["/reset-password?token=%zz", "/login?stop-reminders=%zz", "/login?%zz=1", "/account?error=%zz&error=x"],
+      (path) =>
+        Option.map(ApplicationRoute.resolve(path), ({ route, invalid }) => ({
+          printed: ApplicationRoute.print(route),
+          invalid,
+        })),
+    );
+
+    expect(resolved).toStrictEqual([
+      Option.some({ printed: "/reset-password", invalid: ["token"] }),
+      Option.some({ printed: "/login", invalid: ["stop-reminders"] }),
+      Option.some({ printed: "/login", invalid: [] }),
+      Option.some({ printed: "/account", invalid: ["error"] }),
+    ]);
+  });
+
+  it("reads a doubled leading slash as the route after it", () => {
+    expect(printed("//login")).toBe("/login");
+  });
+});
+
 // Measured against the routes before Effect UI (`route.ts` at `a12a53341a`) on 2026-12-01; each is reported for the owner to accept or refuse.
 describe("addresses the routes before Effect UI read differently", () => {
   const notFound = (path: string) => {
@@ -191,21 +217,8 @@ describe("addresses the routes before Effect UI read differently", () => {
     return ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag;
   };
 
-  it("reads any search with broken percent-encoding as a missing page, whatever its key or route, where the routes before Effect UI read the route", () => {
-    expect([
-      notFound("/reset-password?token=%zz"),
-      notFound("/login?stop-reminders=%zz"),
-      notFound("/login?%zz=1"),
-      notFound("/account?error=%zz"),
-    ]).toStrictEqual(["/reset-password", "/login", "/login", "/account"]);
-  });
-
   it("prints an empty token back with its key, where the routes before Effect UI printed the page without it", () => {
     expect(printed("/reset-password?token=")).toBe("/reset-password?token=");
-  });
-
-  it("reads a doubled leading slash as a missing page, where the routes before Effect UI read the route after it", () => {
-    expect(notFound("//login")).toBe("//login");
   });
 
   it("names a missing page's path decoded and without its trailing slash, where the routes before Effect UI named it as written", () => {
@@ -217,13 +230,24 @@ describe("addresses the routes before Effect UI read differently", () => {
   });
 });
 
-// The Router dies at start-up on an address whose path does not decode, and its message holds the whole address, a reset
-// token included, so the app makes the address readable before the Router reads it (`router.ts`).
+// The snapshot of Effect UI the app ran on before `effect/ui` read no route from an address whose path does not decode,
+// and its Router died on one at start-up, so the app makes the address readable before the Router reads it (`router.ts`).
 describe("addresses whose path does not decode", () => {
   const paths = ["/%zz", "/login/%zz", "/reset-password/%zz?token=Rk8sWz4y"];
 
-  it("reads no route from them as they are written", () => {
-    expect(Array.map(paths, ApplicationRoute.resolve)).toStrictEqual([Option.none(), Option.none(), Option.none()]);
+  it("reads each as written as a missing page that names its path as written, without its search", () => {
+    const named = Array.map(paths, (path) =>
+      Option.map(ApplicationRoute.resolve(path), ({ route }) => ({
+        path: ApplicationRoute.guards.NotFound(route) ? notFoundPath(route) : route._tag,
+        printed: ApplicationRoute.print(route),
+      })),
+    );
+
+    expect(named).toStrictEqual([
+      Option.some({ path: "/%zz", printed: "/%25zz" }),
+      Option.some({ path: "/login/%zz", printed: "/login/%25zz" }),
+      Option.some({ path: "/reset-password/%zz", printed: "/reset-password/%25zz" }),
+    ]);
   });
 
   it("reads each, once made readable, as a missing page that names its path as written, as the routes before Effect UI did", () => {

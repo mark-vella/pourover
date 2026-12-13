@@ -1,6 +1,5 @@
 import * as Match from "effect/Match";
-
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { type Progress, isErased } from "@pourover/onboarding/Progress";
 

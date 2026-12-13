@@ -85,6 +85,36 @@ const rejecting: ReadonlyArray<Rejection> = [
     codes: [ALLOWED],
   },
   {
+    name: "browser code imports Effect UI's test harness, though effect/** is allowed",
+    file: "apps/www-app/src/flags.ts",
+    source: 'export * from "effect/ui/testing/Story";\n',
+    codes: [ALLOWED],
+  },
+  {
+    name: "browser code imports Effect UI's HTML test harness",
+    file: "apps/www-app/src/flags.ts",
+    source: 'export * from "effect/ui/html/testing/HtmlScene";\n',
+    codes: [ALLOWED],
+  },
+  {
+    name: "browser code imports Effect UI's Node-only Vite server plugin",
+    file: "apps/www-app/src/flags.ts",
+    source: 'export * from "effect/ui/html/HtmlServerVite";\n',
+    codes: [ALLOWED],
+  },
+  {
+    name: "browser code imports Effect UI's kit",
+    file: "apps/www-app/src/flags.ts",
+    source: 'export * from "effect/ui/kit/Combobox";\n',
+    codes: [ALLOWED],
+  },
+  {
+    name: "a browser test imports Effect UI's server renderer",
+    file: "apps/www-app/src/flags.test.ts",
+    source: 'export * from "effect/ui/html/HtmlServer";\n',
+    codes: [ALLOWED],
+  },
+  {
     name: "browser code loads AuthOptions through require",
     file: "apps/www-app/src/flags.ts",
     source: 'export const probe = require("@pourover/auth/AuthOptions");\n',
@@ -149,6 +179,16 @@ const passing: ReadonlyArray<Fixture> = [
     name: "browser code imports Identity",
     file: "apps/www-app/src/flags.ts",
     source: 'export * from "@pourover/auth/Identity";\n',
+  },
+  {
+    name: "browser code imports an Effect UI browser module",
+    file: "apps/www-app/src/flags.ts",
+    source: 'export * from "effect/ui/html/Html";\n',
+  },
+  {
+    name: "a browser test imports Effect UI's test harness",
+    file: "apps/www-app/src/flags.test.ts",
+    source: 'export * from "effect/ui/testing/Story";\n\nexport * from "effect/ui/html/testing/HtmlScene";\n',
   },
   {
     name: "browser code calls a locally bound require",

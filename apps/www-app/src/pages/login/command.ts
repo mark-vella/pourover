@@ -1,10 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-import * as Command from "@effect/ui/Command";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as Router from "@effect/ui/Router";
+import * as Command from "effect/ui/Command";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Router from "effect/ui/Router";
 
 import { Password } from "../../domain/Password.ts";
 import { ResetToken } from "../../domain/ResetToken.ts";

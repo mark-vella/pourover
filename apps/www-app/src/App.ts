@@ -2,12 +2,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-
-import * as Command from "@effect/ui/Command";
-import * as Head from "@effect/ui/Head";
-import * as Html from "@effect/ui/html/Html";
-import * as Router from "@effect/ui/Router";
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as Command from "effect/ui/Command";
+import * as Head from "effect/ui/Head";
+import * as Html from "effect/ui/html/Html";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { Actor } from "@pourover/auth/Identity";
 

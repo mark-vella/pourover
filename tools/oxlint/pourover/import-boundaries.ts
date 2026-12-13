@@ -393,11 +393,15 @@ export const localImportsWithin = defineRule({
 });
 
 const decodeAllowlist = Schema.decodeUnknownOption(
-  Schema.Struct({ allow: Schema.Array(Schema.String), message: Schema.String }),
+  Schema.Struct({
+    allow: Schema.Array(Schema.String),
+    deny: Schema.Array(Schema.String).pipe(Schema.optional),
+    message: Schema.String,
+  }),
 );
 
-const isAllowed = (source: string, allow: ReadonlyArray<string>): boolean =>
-  Array.some(allow, (entry) =>
+const matches = (source: string, entries: ReadonlyArray<string>): boolean =>
+  Array.some(entries, (entry) =>
     String.endsWith("/**")(entry) ? String.startsWith(String.slice(0, -2)(entry))(source) : source === entry,
   );
 
@@ -405,7 +409,7 @@ export const allowedPackages = defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: `Allow only the listed package imports. Path imports are left to dependency-direction and local-imports-within. ${COVERAGE}`,
+      description: `Allow only the listed package imports, less the denied ones. Path imports are left to dependency-direction and local-imports-within. ${COVERAGE}`,
     },
     messages: {
       notAllowed: "`{{source}}` is not an allowed import here. {{message}}",
@@ -419,6 +423,12 @@ export const allowedPackages = defineRule({
             items: { type: "string", minLength: 1 },
             description:
               "Allowed import specifiers. An entry matches itself; an entry ending in `/**` matches every specifier beneath it, such as `effect/**` for `effect/Schema`.",
+          },
+          deny: {
+            type: "array",
+            items: { type: "string", minLength: 1 },
+            description:
+              "Import specifiers refused even when an `allow` entry matches them, matched as `allow` is, such as `effect/ui/testing/**` beside `effect/**`.",
           },
           message: {
             type: "string",
@@ -436,9 +446,9 @@ export const allowedPackages = defineRule({
 
     return Option.match(decodeAllowlist(first), {
       onNone: () => ({}),
-      onSome: ({ allow, message }) =>
+      onSome: ({ allow, deny = [], message }) =>
         moduleSources(context, ({ node, source }) => {
-          if (isPath(source) || isAllowed(source, allow)) {
+          if (isPath(source) || (matches(source, allow) && !matches(source, deny))) {
             return;
           }
 

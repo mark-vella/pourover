@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 /**
  * A `button` for the caller to style and fill: `type` (`button` by default) and

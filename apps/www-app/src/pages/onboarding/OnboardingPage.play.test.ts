@@ -5,17 +5,18 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
+import * as Component from "effect/ui/Component";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import type * as MessageLog from "effect/ui/MessageLog";
+import * as Router from "effect/ui/Router";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import * as BrowserHost from "@effect/ui/html/BrowserHost";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import type * as MessageLog from "@effect/ui/MessageLog";
-import * as Router from "@effect/ui/Router";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
-import * as UiSchema from "@effect/ui/UiSchema";
 import { expect, it } from "@effect/vitest";
 
 import { ApplicationRoute, LoggedInRoute, stopRemindersSearch } from "../../routes.ts";
@@ -43,36 +44,46 @@ const atOnboardingRouter = Router.memory({ routes: ApplicationRoute, url: Applic
 
 const ShellMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: LoggedInRoute }, LeftOnboarding: {} });
 
-/** The logged-in shell's part this test needs: the page kept alive and written only on the onboarding route. */
+type ShellMessage = typeof ShellMessage.Type;
+
+const ShellModel = Schema.Struct({ route: LoggedInRoute, onboardingAt: Schema.NullOr(LoggedInRoute) });
+
+type ShellModel = typeof ShellModel.Type;
+
+const opened = (route: LoggedInRoute, onboardingAt: LoggedInRoute | null): ShellModel => ({
+  route,
+  onboardingAt: onboardingAt ?? (ApplicationRoute.guards.Onboarding(route) ? route : null),
+});
+
+/** The logged-in shell's part this test needs: the page bound when onboarding first opens, and placed only there. */
 const Shell = Html.component({
   name: "Shell",
   props: Schema.Struct({ route: LoggedInRoute }),
-  model: LoggedInRoute,
+  model: ShellModel,
   message: ShellMessage,
   restore: false,
+  children: ($) => ({
+    onboarding:
+      $.model.onboardingAt !== null &&
+      Component.child(OnboardingPage, {
+        props: { initialRoute: $.model.onboardingAt, userId: sam },
+        onEmit: {
+          LostSession: (): ShellMessage => ShellMessage.LeftOnboarding(),
+          DeletedAccount: (): ShellMessage => ShellMessage.LeftOnboarding(),
+        },
+      }),
+  }),
 }).make({
-  init: ($) => $.props.route,
+  init: ($) => opened($.props.route, null),
   update: ($, message) =>
     ShellMessage.match(message, {
-      ChangedRoute: ({ route }) => route,
+      ChangedRoute: ({ route }) => opened(route, $.model.onboardingAt),
       LeftOnboarding: () => $.model,
     }),
-  view: (h, route) =>
-    h.div.children(
-      ApplicationRoute.guards.Onboarding(route)
-        ? h.keepAlive((s) =>
-            OnboardingPage(s, {
-              props: { initialRoute: route, userId: sam },
-              onEmit: {
-                LostSession: () => ShellMessage.LeftOnboarding(),
-                DeletedAccount: () => ShellMessage.LeftOnboarding(),
-              },
-            }),
-          )
-        : h.p.children("Account page"),
-    ),
+  view: (h, { route }) =>
+    h.div.children(ApplicationRoute.guards.Onboarding(route) ? h.children.onboarding() : h.p.children("Account page")),
   subscriptions: ({ model }) => [
-    Router.subscription(LoggedInRoute, model, (route) => ShellMessage.ChangedRoute({ route })),
+    Router.subscription(LoggedInRoute, model.route, (route) => ShellMessage.ChangedRoute({ route })),
   ],
 });
 

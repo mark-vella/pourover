@@ -3,9 +3,8 @@ import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
-import type * as Component from "@effect/ui/Component";
-import * as UiStruct from "@effect/ui/UiStruct";
+import type * as Component from "effect/ui/Component";
+import * as UiStruct from "effect/ui/UiStruct";
 
 import type { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 import { Profile } from "@pourover/onboarding/Profile";

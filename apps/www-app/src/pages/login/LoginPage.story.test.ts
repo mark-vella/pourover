@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Router from "effect/ui/Router";
+import * as Story from "effect/ui/testing/Story";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as Router from "@effect/ui/Router";
-import * as Story from "@effect/ui/testing/Story";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { Valid } from "@pourover/ui-www/Field";
@@ -134,7 +134,7 @@ describe("login", () => {
         .send(LoginPageMessage.SubmittedForm())
         .keepPending(SignIn)
         .subscription(
-          "@effect/ui/Router",
+          "effect/ui/Router",
           LoginPageMessage.ChangedRoute({ route: LoginPageRoute.Login({ search: stopRemindersSearch(true) }) }),
         );
 
@@ -246,7 +246,7 @@ describe("the address the page opens at", () => {
       s.given(
         UiStruct.evolve(validSignIn, { submission: Submission.Failed({ problem: AuthProblem.InvalidCredentials() }) }),
       ).subscription(
-        "@effect/ui/Router",
+        "effect/ui/Router",
         LoginPageMessage.ChangedRoute({
           route: LoginPageRoute.ResetPassword({ search: { token: [redactResetToken("t0ken")] } }),
         }),

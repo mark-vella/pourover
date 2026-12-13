@@ -3,16 +3,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Router from "effect/ui/Router";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
+import * as UiStruct from "effect/ui/UiStruct";
 import { describe, expect } from "vitest";
 
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Router from "@effect/ui/Router";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
-import * as UiStruct from "@effect/ui/UiStruct";
 import { it } from "@effect/vitest";
 
 import { ReauthenticationRequired } from "@pourover/onboarding/Client/ReauthenticationRequired.rejection";
@@ -809,7 +809,7 @@ describe("confirming it's you before a deletion", () => {
   );
 });
 
-const router = "@effect/ui/Router";
+const router = "effect/ui/Router";
 
 const heard = (route: LoggedInRoute) => AccountPageMessage.ChangedRoute({ route });
 

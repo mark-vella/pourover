@@ -1,10 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as Html from "@effect/ui/html/Html";
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { Actor } from "@pourover/auth/Identity";
 import { UserId } from "@pourover/onboarding/UserId";
@@ -31,7 +30,17 @@ const Logout = UiSchema.TaggedEnum({
 
 type Logout = typeof Logout.Type;
 
-const LoggedInModel = Schema.Struct({ logout: Logout });
+/**
+ * The sign-out, and the address each page was first placed with, or `null` while it has not been shown. A page starts
+ * the first time its address is set and keeps it, so its props stay as it started.
+ */
+const LoggedInModel = Schema.Struct({
+  logout: Logout,
+  onboardingAt: Schema.NullOr(ApplicationRoute),
+  accountAt: Schema.NullOr(ApplicationRoute),
+});
+
+type LoggedInModel = typeof LoggedInModel.Type;
 
 const LoggedInMessage = UiSchema.TaggedEnum({
   ClickedLogout: {},
@@ -42,6 +51,7 @@ const LoggedInMessage = UiSchema.TaggedEnum({
   DeletedAccountOnboardingPage: {},
   LostSessionAccountPage: {},
   DeletedAccountAccountPage: {},
+  ChangedRoute: { route: LoggedInRoute, address: ApplicationRoute },
 });
 
 type LoggedInMessage = typeof LoggedInMessage.Type;
@@ -128,6 +138,13 @@ const SignOutFailure = (h: H, logout: Logout) =>
         )
     : null;
 
+/** The model with the page `route` shows first placed at `address`, unless that page was placed before. */
+const opened = (model: LoggedInModel, route: LoggedInRoute, address: ApplicationRoute): LoggedInModel => ({
+  ...model,
+  onboardingAt: model.onboardingAt ?? (LoggedInRoute.guards.Onboarding(route) ? address : null),
+  accountAt: model.accountAt ?? (LoggedInRoute.guards.Account(route) ? address : null),
+});
+
 const navLinkClass = "hover:bg-blue-700 font-medium px-3 py-1 rounded transition";
 
 const Navigation = (h: H, logout: Logout) =>
@@ -144,8 +161,9 @@ const Navigation = (h: H, logout: Logout) =>
   );
 
 /**
- * The signed-in shell: the navigation with sign-out, and the onboarding and account pages. Each page is kept while the
- * client is on the other, and starts the first time it is placed; signing out or a lost session ends both.
+ * The signed-in shell: the navigation with sign-out, and the onboarding and account pages. Each page is a bound child,
+ * kept while the client is on the other, and bound the first time its route is shown, so it starts then and not with
+ * the shell; signing out or a lost session ends both.
  */
 const LoggedInNoDeps = Html.component({
   name: "LoggedIn",
@@ -154,18 +172,54 @@ const LoggedInNoDeps = Html.component({
   message: LoggedInMessage,
   events: LoggedInEvents,
   restore: false,
+  children: ($) => {
+    const userId = UserId.make($.props.actor.userId);
+
+    return {
+      onboarding:
+        $.model.onboardingAt !== null &&
+        Component.child(OnboardingPage, {
+          props: { initialRoute: $.model.onboardingAt, userId },
+          onEmit: {
+            LostSession: (): LoggedInMessage => LoggedInMessage.LostSessionOnboardingPage(),
+            DeletedAccount: (): LoggedInMessage => LoggedInMessage.DeletedAccountOnboardingPage(),
+          },
+        }),
+      account:
+        $.model.accountAt !== null &&
+        Component.child(AccountPage, {
+          props: { initialRoute: $.model.accountAt, userId },
+          onEmit: {
+            LostSession: (): LoggedInMessage => LoggedInMessage.LostSessionAccountPage(),
+            DeletedAccount: (): LoggedInMessage => LoggedInMessage.DeletedAccountAccountPage(),
+          },
+        }),
+    };
+  },
 }).make({
   // A sign-in starts or resumes the workflow, whichever page it lands on; the onboarding page starts its own.
-  init: ($) =>
-    ApplicationRoute.guards.Onboarding($.props.route)
-      ? { logout: Logout.Idle() }
-      : $.set({ logout: Logout.Idle() }).run(StartOnboarding.make({ userId: UserId.make($.props.actor.userId) })),
+  init: ($) => {
+    const model = opened(
+      { logout: Logout.Idle(), onboardingAt: null, accountAt: null },
+      $.props.route,
+      $.props.address,
+    );
+
+    return ApplicationRoute.guards.Onboarding($.props.route)
+      ? model
+      : $.set(model).run(StartOnboarding.make({ userId: UserId.make($.props.actor.userId) }));
+  },
+  // Delivered before the shell renders the new route, so the page it shows is bound by then.
+  onPropsChange: ({ route, address }) => LoggedInMessage.ChangedRoute({ route, address }),
   update: ($, message) =>
     LoggedInMessage.match(message, {
+      ChangedRoute: ({ route, address }) => opened($.model, route, address),
       ClickedLogout: () =>
-        Logout.guards.SigningOut($.model.logout) ? $.model : $.set({ logout: Logout.SigningOut() }).run(SignOut.make()),
+        Logout.guards.SigningOut($.model.logout)
+          ? $.model
+          : $.set({ ...$.model, logout: Logout.SigningOut() }).run(SignOut.make()),
       SucceededSignOut: () => $.emit(LoggedInEvents.SignedOut()),
-      FailedSignOut: () => ({ logout: Logout.Failed() }),
+      FailedSignOut: () => ({ ...$.model, logout: Logout.Failed() }),
       FailedStartOnboarding: () => $.emit(LoggedInEvents.LostSession()),
       LostSessionOnboardingPage: () => $.emit(LoggedInEvents.LostSession()),
       DeletedAccountOnboardingPage: () => $.emit(LoggedInEvents.DeletedAccount()),
@@ -173,34 +227,15 @@ const LoggedInNoDeps = Html.component({
       DeletedAccountAccountPage: () => $.emit(LoggedInEvents.DeletedAccount()),
     }),
   view: (h, model) => {
-    const { route, address, actor } = h.props;
-    const userId = UserId.make(actor.userId);
+    const { route } = h.props;
 
     return h.div.class("min-h-screen").children(
       Navigation(h, model.logout),
       SignOutFailure(h, model.logout),
       h.main.class("py-8").children(
         LoggedInRoute.match(route, {
-          Onboarding: () =>
-            h.keepAlive((s) =>
-              OnboardingPage(s, {
-                props: { initialRoute: address, userId },
-                onEmit: {
-                  LostSession: () => LoggedInMessage.LostSessionOnboardingPage(),
-                  DeletedAccount: () => LoggedInMessage.DeletedAccountOnboardingPage(),
-                },
-              }),
-            ),
-          Account: () =>
-            h.keepAlive((s) =>
-              AccountPage(s, {
-                props: { initialRoute: address, userId },
-                onEmit: {
-                  LostSession: () => LoggedInMessage.LostSessionAccountPage(),
-                  DeletedAccount: () => LoggedInMessage.DeletedAccountAccountPage(),
-                },
-              }),
-            ),
+          Onboarding: () => h.children.onboarding(),
+          Account: () => h.children.account(),
           NotFound: (notFound) =>
             NotFound(h, {
               path: notFoundPath(notFound),

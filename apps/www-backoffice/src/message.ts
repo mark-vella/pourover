@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-
-import * as UiSchema from "@effect/ui/UiSchema";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import { BackofficeIdentity, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
 

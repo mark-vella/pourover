@@ -16,7 +16,6 @@
     "@alchemy.run/cloudflare": "catalog:runtime",
     "@alchemy.run/domain": "catalog:runtime",
     "@effect/platform-browser": "catalog:runtime",
-    "@effect/ui": "catalog:runtime",
     "@pourover/api": "workspace:*",
     "@pourover/auth": "workspace:*",
     "@pourover/onboarding": "workspace:*",
@@ -26,7 +25,6 @@
   },
   "devDependencies": {
     "@effect/ui-devtools": "catalog:development",
-    "@effect/ui-kit": "catalog:development",
     "@effect/vitest": "catalog:development",
     "@pourover/vitest-config": "workspace:*",
     "@tailwindcss/vite": "catalog:development",

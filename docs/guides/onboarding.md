@@ -598,17 +598,19 @@ one, and the local tests provide one that sends the session cookie.
   watch. `Unauthorized` sends the user to sign in.
 - **Stopping.** The watch runs while the onboarding page shows and has not
   failed. The signed-in shell keeps the onboarding page alive on its other
-  routes (`h.keepAlive` in `apps/www-app/src/LoggedIn.ts`), so the page writes
-  its watch Subscription only on the `Onboarding` route
-  (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`). That stops only
+  routes, as a bound child (`children` in `apps/www-app/src/LoggedIn.ts`), so
+  the page writes its watch Subscription only on the `Onboarding` route
+  (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:51-53`). That stops only
   the Subscription; updates and Commands such as the stop link still run, as a
-  kept child's do (`repos/effect-ui/LLMS.md:97-104`). Leaving the page ends the
-  watch, and returning opens a new one. Signing out or losing the session
-  removes the signed-in shell and the page with it, which also ends the
-  Subscription. `apps/www-app/src/App.browser.test.ts` shows both on the browser
-  host, with the watch's own start and end recorded ("the progress watch").
-  Interrupting the watch completes its stop signal and closes its socket
-  (`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred, not measured).
+  bound child's do
+  (`repos/effect/ai-docs/src/90_ui/02_composition/50_bound-children.ts:105-110`).
+  Leaving the page ends the watch, and returning opens a new one. Signing out or
+  losing the session removes the signed-in shell and the page with it, which
+  also ends the Subscription. `apps/www-app/src/App.browser.test.ts` shows both
+  on the browser host, with the watch's own start and end recorded ("the
+  progress watch"). Interrupting the watch completes its stop signal and closes
+  its socket (`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred, not
+  measured).
 
 `apps/infra/test/local/www-app.test.ts` runs the watch on local workerd through
 the app origin and the gateway. It follows one workflow from `StartOnboarding`
@@ -621,7 +623,7 @@ the 426.
 Each step is optimistic, adapted from Alchemy's
 `website/src/content/docs/domain/optimistic-updates.mdx` (in `repos/alchemy`) to
 the rule above that progress comes from the watch alone. The onboarding page's
-`Action` (`apps/www-app/src/pages/onboarding/model.ts:39-46`) holds the step in
+`Action` (`apps/www-app/src/pages/onboarding/model.ts:38-45`) holds the step in
 flight, and `workflow` still holds only watched progress.
 
 | `Action`                            | When                                           | The page shows                                 |

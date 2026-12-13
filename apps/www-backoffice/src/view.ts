@@ -1,9 +1,8 @@
 import { clsx } from "clsx";
 import * as Array from "effect/Array";
 import type * as Types from "effect/Types";
-
-import type * as Html from "@effect/ui/html/Html";
-import type * as View from "@effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 
 import { normalizeEmail } from "@pourover/auth/BackofficeRpcs";
 import { Button } from "@pourover/ui-www/Button";
