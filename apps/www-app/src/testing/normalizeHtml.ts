@@ -5,12 +5,12 @@ import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as String from "effect/String";
 
-// Transitional: the golden-markup check that guards the move from Foldkit to Effect UI. The migration's last unit deletes it.
+// Transitional: the golden-markup check that guards the move to Effect UI. The migration's last unit deletes it.
 
 /**
  * Attributes that only a rendering framework reads. Neither a user, a stylesheet, a test locator nor assistive
- * technology sees them, so they are dropped. Foldkit's DOM renderer writes none today (measured on every golden state);
- * the Effect UI port adds its own here, each with the reason.
+ * technology sees them, so they are dropped. Neither the renderer that recorded the golden files nor Effect UI's writes
+ * any (measured on every golden state), so the list is empty.
  */
 const frameworkAttributes: ReadonlyArray<string> = [];
 

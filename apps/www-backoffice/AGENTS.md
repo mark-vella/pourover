@@ -2,8 +2,9 @@
 
 This is an Effect UI app. Read [`EFFECT_UI.md`](../../EFFECT_UI.md) at the
 repository root, Effect UI's own guide at the pinned snapshot, before writing
-any code here. The www-app is still on Foldkit until its own port lands, so its
-`AGENTS.md` does not bind this app.
+any code here. Its departures from `EFFECT_UI.md` below, all but the DevTools
+port, bind every `www-*` app; the www-app's `AGENTS.md` adds its own on top of
+them and does not bind this app.
 
 ## This app
 
@@ -22,8 +23,8 @@ any code here. The www-app is still on Foldkit until its own port lands, so its
   out when a second screen arrives.
 - **Shared controls.** Fields, buttons and inputs come from `@pourover/ui-www`
   (`packages/ui/www`), which keeps the stored-field validation and the button
-  and input attributes the Foldkit app had. Effect UI's kit writes other
-  attributes and ids.
+  and input attributes the apps had before Effect UI. Effect UI's kit writes
+  other attributes and ids.
 - **Pull requests.** A PR that changes a screen here shows it in its description
   at 390 and 1440 px, with a video for an interaction (root `AGENTS.md`, "Pull
   requests").

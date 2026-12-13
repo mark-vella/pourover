@@ -69,7 +69,7 @@ const entryScript = (html: string) =>
 const shell = (html: string) => String.includes('<div id="root"></div>')(html);
 
 test(
-  "serves the Foldkit shell, its entry module and a deep link on local workerd",
+  "serves the app shell, its entry module and a deep link on local workerd",
   Effect.gen(function* () {
     const { app } = yield* stack;
     const page = yield* HttpClient.get(app);

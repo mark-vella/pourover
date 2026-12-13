@@ -31,12 +31,12 @@ No deployed suite has run since pull request #105 (cab8c2d80d, 2026-11-15), whic
 
 Their test files need no cell until the area is covered. Every test file of the repository belongs to exactly one area, so a new test file fails the check until an area names it.
 
-- Authentication: sign-up, sessions, password change and reset, /api/me, the gateway's auth rate limit, the auth Worker's RPCs and its retention sweep. The local workerd reset case lives in the backoffice area's apps/infra/test/local/backoffice-gateway.test.ts, whose stack it shares. Tests: `packages/auth/test/`, `apps/backend/test/auth/`, `apps/backend/test/api/Authentication.test.ts`, `apps/backend/test/api/AuthRoutes.test.ts`, `apps/backend/test/api/AuthRateLimit.test.ts`, `apps/www-app/src/blocks/loggedOut/blocks/login/`, `apps/www-app/src/pages/login/`, `apps/www-app/src/routes.test.ts`, `apps/www-app/src/service/AuthSession.test.ts`, `apps/www-app/src/flags.test.ts`, `apps/infra/test/auth.test.ts`, `apps/infra/test/local/auth-rate-limit.test.ts`, `apps/infra/test/browser/password.spec.ts`.
+- Authentication: sign-up, sessions, password change and reset, /api/me, the gateway's auth rate limit, the auth Worker's RPCs and its retention sweep. The local workerd reset case lives in the backoffice area's apps/infra/test/local/backoffice-gateway.test.ts, whose stack it shares. Tests: `packages/auth/test/`, `apps/backend/test/auth/`, `apps/backend/test/api/Authentication.test.ts`, `apps/backend/test/api/AuthRoutes.test.ts`, `apps/backend/test/api/AuthRateLimit.test.ts`, `apps/www-app/src/pages/login/`, `apps/www-app/src/routes.test.ts`, `apps/www-app/src/service/AuthSession.test.ts`, `apps/infra/test/auth.test.ts`, `apps/infra/test/local/auth-rate-limit.test.ts`, `apps/infra/test/browser/password.spec.ts`.
 - Postgres roles, grants and the restricted Hyperdrive login. Tests: `apps/infra/test/grants-local/`, `apps/infra/test/auth-runtime-grants.test.ts`, `apps/infra/test/auth-hyperdrive-rotation.test.ts`, `apps/infra/test/auth-restricted-serving.test.ts`, `apps/infra/test/node/auth-grants-probe/`, `apps/infra/test/node/auth-hyperdrive-rotation/`, `apps/infra/test/node/auth-restricted-serving/`, `apps/infra/test/node/auth-runtime-grants/`.
 - Backoffice behind Cloudflare Access, and employee accounts. Tests: `apps/backend/test/access/`, `apps/backend/test/backoffice/`, `apps/www-backoffice/src/`, `apps/infra/test/node/backoffice/`, `apps/infra/test/local/backoffice-gateway.test.ts`, `apps/infra/test/local/backoffice-invalid-url.test.ts`, `apps/infra/test/node/backoffice-setup.test.ts`, `apps/infra/test/local/backoffice.test.ts`, `apps/infra/test/local/backoffice-unconfigured.test.ts`, `apps/infra/test/local/backoffice-website.test.ts`, `apps/infra/test/local/backoffice-website-unconfigured.test.ts`.
 - The patched Domain host's erasure, unlisting and restore primitives, on a fixture model. Tests: `apps/infra/test/local/domain-erasure.test.ts`.
 - EU placement of Domain's objects. Tests: `apps/infra/test/domain-placement.test.ts`, `apps/infra/test/local/domain-jurisdiction.test.ts`, `apps/infra/test/node/domain-placement-baseline.test.ts`, `apps/infra/test/node/domain-placement-control.test.ts`, `apps/infra/test/node/domain-placement-evidence.test.ts`, `apps/infra/test/node/domain-placement-inventory.test.ts`, `apps/infra/test/node/domain-placement-lifecycle.test.ts`, `apps/infra/test/node/domain-placement-recovery.test.ts`, `apps/infra/test/local/domain-placement-smoke.test.ts`.
-- Mail, database migrations, RPC transport, the web apps' shared form fields and controls, repository tooling, and the test suites' own runners and helpers. Tests: `apps/backend/test/mail/`, `apps/backend/test/rpc/`, `apps/backend/test/RedactedQueryNames.test.ts`, `packages/db/test/`, `packages/ui/www/test/`, `tools/citations/test/`, `tools/oxlint/anti-slop/`, `tools/oxlint/test/`, `tools/pr-media/test/`, `tools/proof/test/`, `tools/openapi/test/`, `tools/suppressions/test/`, `tools/vendored-repos/test/`, `tools/vitest-config/test/`, `apps/www-app/src/golden.test.ts`, `apps/www-app/src/testing/normalizeHtml.test.ts`, `apps/www-app/src/testing/goldenPage.test.ts`, `apps/www-app/src/pages/account/AccountPage.golden.test.ts`, `apps/www-app/src/pages/onboarding/OnboardingPage.golden.test.ts`, `apps/infra/test/browser/www-app.test.ts`, `apps/infra/test/browser/shot-cases.test.ts`, `apps/infra/test/browser/StageLock.test.ts`, `apps/infra/test/node/www-app/`, `apps/infra/test/node/fixtureDatabases.test.ts`, `apps/infra/test/node/Scenario.test.ts`, `apps/infra/test/node/ClientMaintenanceDrill.test.ts`, `apps/infra/test/node/retention-drill-classes.test.ts`, `apps/infra/test/node/test-scripts.test.ts`, `apps/infra/test/node/network-refused.test.ts`, `apps/infra/test/node/local-file-order.test.ts`.
+- Mail, database migrations, RPC transport, the web apps' shared form fields and controls, repository tooling, and the test suites' own runners and helpers. Tests: `apps/backend/test/mail/`, `apps/backend/test/rpc/`, `apps/backend/test/RedactedQueryNames.test.ts`, `packages/db/test/`, `packages/ui/www/test/`, `tools/citations/test/`, `tools/oxlint/anti-slop/`, `tools/oxlint/test/`, `tools/pr-media/test/`, `tools/proof/test/`, `tools/openapi/test/`, `tools/suppressions/test/`, `tools/vendored-repos/test/`, `tools/vitest-config/test/`, `apps/www-app/src/golden.test.ts`, `apps/www-app/src/testing/normalizeHtml.test.ts`, `apps/infra/test/browser/www-app.test.ts`, `apps/infra/test/browser/shot-cases.test.ts`, `apps/infra/test/browser/StageLock.test.ts`, `apps/infra/test/node/www-app/`, `apps/infra/test/node/fixtureDatabases.test.ts`, `apps/infra/test/node/Scenario.test.ts`, `apps/infra/test/node/ClientMaintenanceDrill.test.ts`, `apps/infra/test/node/retention-drill-classes.test.ts`, `apps/infra/test/node/test-scripts.test.ts`, `apps/infra/test/node/network-refused.test.ts`, `apps/infra/test/node/local-file-order.test.ts`.
 - The shared scenarios' full mode on local workerd, run by hand or on a tag push, and the in-process check of its driver. Tests: `apps/infra/test/scenarios/`, `apps/infra/test/node/scenario-drivers.test.ts`.
 - What the stack deploys: the resources, bindings and deploy order of the stage stack, the secret bindings each Worker holds, what the build ships for each Worker and Website, and the web apps' security headers. Tests: `apps/infra/test/stack/`, `apps/infra/test/build/`, `apps/infra/test/local/security-headers.test.ts`, `apps/infra/test/node/stack-identity.test.ts`.
 - Teardown: the census of what a stage leaves on the account, the generated names it reads back, the stage and prod teardowns, and prod's protection from a plain destroy. Tests: `tools/teardown/test/`, `apps/infra/test/node/owned-names-github.test.ts`, `apps/infra/test/node/owned-names.test.ts`, `apps/infra/test/node/prod-protection.test.ts`.
@@ -45,31 +45,31 @@ Their test files need no cell until the area is covered. Every test file of the 
 
 | Promise | check | postgres | grants | local | browser | deployed |
 | --- | --- | --- | --- | --- | --- | --- |
-| [stepsInOrder](#stepsinorder) | 15 tests | not applicable | not applicable | 2 tests | 1 test | not run |
-| [ownWorkflowOnly](#ownworkflowonly) | 19 tests | not applicable | not applicable | 3 tests | not run | not run |
-| [clientCommandIds](#clientcommandids) | 11 tests | not applicable | not applicable | 1 test | not run | not run |
-| [liveProgress](#liveprogress) | 26 tests | not applicable | not applicable | 1 test | 3 tests | not run |
+| [stepsInOrder](#stepsinorder) | 14 tests | not applicable | not applicable | 2 tests | 1 test | not run |
+| [ownWorkflowOnly](#ownworkflowonly) | 16 tests | not applicable | not applicable | 3 tests | not run | not run |
+| [clientCommandIds](#clientcommandids) | 9 tests | not applicable | not applicable | 1 test | not run | not run |
+| [liveProgress](#liveprogress) | 20 tests | not applicable | not applicable | 1 test | 3 tests | not run |
 | [watchResume](#watchresume) | not run | not applicable | not applicable | not run | not run | not run |
-| [optimisticSteps](#optimisticsteps) | 30 tests | not applicable | not applicable | not run | not run | not run |
+| [optimisticSteps](#optimisticsteps) | 16 tests | not applicable | not applicable | not run | not run | not run |
 | [gatewayForward](#gatewayforward) | 7 tests | not applicable | not applicable | 2 tests | 2 tests | not run |
 | [oneCommandAtATime](#onecommandatatime) | not applicable | not applicable | not applicable | not run | not run | not run |
-| [requestBounds](#requestbounds) | 15 tests | not applicable | not applicable | not run | not run | not run |
+| [requestBounds](#requestbounds) | 10 tests | not applicable | not applicable | not run | not run | not run |
 | [countryCode](#countrycode) | not run | not applicable | not applicable | not run | not run | not run |
-| [accountWrite](#accountwrite) | 46 tests | not run | not applicable | 1 test | 1 test, part | not run |
+| [accountWrite](#accountwrite) | 44 tests | not run | not applicable | 1 test | 1 test, part | not run |
 | [queueRecovery](#queuerecovery) | 6 tests, part | not applicable | not applicable | 5 tests, part | not applicable | not run |
-| [accountResolution](#accountresolution) | 29 tests | not applicable | not applicable | 2 tests | 1 test | not run |
+| [accountResolution](#accountresolution) | 26 tests | not applicable | not applicable | 2 tests | 1 test | not run |
 | [ownerResolution](#ownerresolution) | 22 tests | not applicable | not applicable | 3 tests | not applicable | not run |
 | [reminders](#reminders) | 21 tests | not applicable | not applicable | not run | not applicable | not run |
-| [churn](#churn) | 12 tests | not applicable | not applicable | 1 test, part | not run | not run |
-| [stopReminders](#stopreminders) | 45 tests | not applicable | not applicable | 2 tests, part | not run | not run |
+| [churn](#churn) | 9 tests | not applicable | not applicable | 1 test, part | not run | not run |
+| [stopReminders](#stopreminders) | 29 tests | not applicable | not applicable | 2 tests, part | not run | not run |
 | [workflowExpiry](#workflowexpiry) | 20 tests | not applicable | not applicable | 1 test | not run | not run |
-| [caseRetention](#caseretention) | 37 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
+| [caseRetention](#caseretention) | 32 tests | not applicable | not applicable | 1 test, part | 1 test | not run |
 | [erasureLedger](#erasureledger) | 7 tests | not applicable | not applicable | 1 test | not applicable | not run |
 | [restoreReapply](#restorereapply) | 31 tests | not applicable | not applicable | 4 tests | not applicable | not run |
-| [accountDeletionByClient](#accountdeletionbyclient) | 54 tests | 3 tests | not applicable | 2 tests | 4 tests | not run |
+| [accountDeletionByClient](#accountdeletionbyclient) | 42 tests | 3 tests | not applicable | 2 tests | 4 tests | not run |
 | [accountDeletionByOwner](#accountdeletionbyowner) | 19 tests | 2 tests | not applicable | 1 test | not applicable | not run |
 | [contractEvolution](#contractevolution) | 13 tests | not applicable | not applicable | not run | not run | not run |
-| [accessibleScreens](#accessiblescreens) | 2 tests, part | not applicable | not applicable | not applicable | 9 tests | not run |
+| [accessibleScreens](#accessiblescreens) | 1 test, part | not applicable | not applicable | not applicable | 9 tests | not run |
 | [telemetryRedaction](#telemetryredaction) | 4 tests | not applicable | not applicable | 2 tests | not applicable | not run |
 
 ### stepsInOrder
@@ -83,13 +83,12 @@ A client starts onboarding, saves a profile, accepts the terms and submits, in t
   - `packages/onboarding/test/ClientOnboarding.story.test.ts`: refuses profile and terms, and ignores submit and completion
   - `packages/onboarding/test/ClientOnboarding.story.test.ts`: records nothing in every state after the start, and replies the progress unchanged
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses a step out of order with the evidence of the owner's own progress
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: entering the page starts the workflow, and the watch shows its progress
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: entering the page starts the workflow, and the watch shows its progress
   - `apps/www-app/src/pages/onboarding/OnboardingPage.play.test.ts`: starts the workflow, saves a profile, and the watch moves the page to the terms
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: walks from the profile form through the terms and submit, and the watch shows the dashboard
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: walks from the profile form through the terms and submit, and the watch shows the dashboard
-  - `apps/www-app/src/scene.test.ts`: a successful sign-in lands on onboarding, which starts the workflow
-  - `apps/www-app/src/init.test.ts`: sends a signed-in visitor of / to onboarding and starts the workflow for the actor
+  - `apps/www-app/src/App.play.test.ts`: a successful sign-in lands on onboarding, which starts the workflow
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to /account whose start fails with $failure._tag logs it and stays
   - `apps/www-app/src/service/Onboarding.test.ts`: returns the reply's progress
   - `apps/www-app/src/service/Onboarding.test.ts`: keeps a rejection typed, with its fields
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
@@ -123,12 +122,9 @@ Only the signed-in client reads or changes their own workflow; another client, a
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses another client's and a superadmin's commands and reads, leaving the owner's workflow unchanged
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses another client's read of the owner's workflow
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses a superadmin's read of another user's workflow, even one named by the superadmin's own id
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a forbidden step keeps the page and shows why
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a forbidden step keeps the page and shows why
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a lost session is reported to the parent
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a lost session is reported to the parent
-  - `apps/www-app/src/init.test.ts`: sends a signed-out visitor of /onboarding to the login page
-  - `apps/www-app/src/scene.test.ts`: a signed-out visitor who opens the account address is redirected to the login page
+  - `apps/www-app/src/App.play.test.ts`: a signed-out visit to %s opens the login page at /login
 - **postgres**, not applicable: test:postgres runs the auth Worker's session read on Postgres and no onboarding model, so no refusal is decided there. It proves only the actor every refusal judges, a precondition: apps/backend/test/auth/Session.postgres.test.ts "carries when the session was signed in, keeps it across a refresh, starts later on a new sign-in, and drops it when impersonated" reads a real session's user id and role.
 - **grants**, not applicable: test:grants-local runs plain SQL as the auth runtime role's login and no Worker, so it cannot run GetActor or a refusal it informs. It proves only that the role may insert, update, read and delete rows of user, session, account and verification, which that needs: apps/infra/test/grants-local/auth-runtime-grants.test.ts "initial deploy grants exact CRUD on all four auth tables, then an unchanged deploy changes nothing".
 - **local**, scheduled:
@@ -152,9 +148,7 @@ A client resends a step under its own command id and gets the first reply; an id
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses another client's replay of the owner's commandId, so it returns no receipt
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: refuses a client's send under a scheduled command's id, so the scheduled churn still records
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: accepts a commandId only as its client owner's userId, a colon and a UUID v4
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts`: a new step is sent for the user's own workflow under a fresh id of the user's own
   - `apps/www-app/src/pages/onboarding/command.test.ts`: a new step is sent for the user's own workflow under a fresh id of the user's own
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts`: a resent step goes out under the id it was first sent with
   - `apps/www-app/src/pages/onboarding/command.test.ts`: a resent step goes out under the id it was first sent with
   - `apps/www-app/src/service/Onboarding.test.ts`: dies when Session refuses the command id, which only a bug in the app sends
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
@@ -176,26 +170,20 @@ The page follows the workflow through a live watch of the ClientProgress View, w
   - `packages/onboarding/test/ClientProgress.test.ts`: declares no version, so no deploy recomputes a key from a history an erase has shortened
   - `packages/onboarding/test/ClientProgress.test.ts`: emits no events, so it stores no entry that copies the profile
   - `packages/onboarding/test/ClientProgress.test.ts`: has no consumer, which would copy its state into another log
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts`: reports each progress of the user's own workflow, then the account's deletion
   - `apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`: reports each progress of the user's own workflow, then the account's deletion
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts`: maps a refused watch to its problem by tag
   - `apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`: maps a refused watch to its problem by tag
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts`: keeps a silent watch open past the 20-second call deadline
   - `apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`: keeps a silent watch open past the 20-second call deadline
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.test.ts`: logs a frame the page cannot decode, then shows the watch as unavailable
   - `apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`: logs a frame the page cannot decode, then shows the watch as unavailable
-  - `apps/www-app/src/progress-watch.test.ts`: runs only on the onboarding page: it ends when the visitor leaves and starts again on return
-  - `apps/www-app/src/progress-watch.test.ts`: a signed-in visitor who lands on a missing page starts no watch until they open onboarding
-  - `apps/www-app/src/progress-watch.test.ts`: keeps running while signing out waits for its answer, and ends once the visitor is signed out
-  - `apps/www-app/src/progress-watch.test.ts`: a watch refused for a lost session leads to the login page and does not start again
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a restarted watch shows loading until its first frame, and a stopped page stays stopped
+  - `apps/www-app/src/App.browser.test.ts`: runs only on the onboarding page: it ends when the client leaves and starts again on return
+  - `apps/www-app/src/App.browser.test.ts`: a client who lands on a missing page starts no watch until they open onboarding
+  - `apps/www-app/src/App.browser.test.ts`: keeps running while signing out waits for its answer, and ends once the client is signed out
+  - `apps/www-app/src/App.browser.test.ts`: a watch refused for a lost session leads to the login page, and the signed-out app holds no watch
+  - `apps/www-app/src/App.play.test.ts`: a watch refused for a lost session leads to the login page, and no watch starts again once the app settles
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a restarted watch shows loading until its first frame, and a stopped page stays stopped
   - `apps/www-app/src/pages/onboarding/OnboardingPage.play.test.ts`: returning to the page commits no screen from before it left: loading shows first
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a watch that ends $name stops the page, and a retry starts it again
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a watch that ends $name stops the page, and a retry starts it again
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a watch that ends $name shows why and a retry, which starts and watches again
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a watch that ends $name shows why and a retry, which starts and watches again
-  - `apps/www-app/src/scene.test.ts`: returning to onboarding shows no stale screen before the watch's first frame
+  - `apps/www-app/src/App.browser.test.ts`: returning to onboarding commits no screen from before the client left: loading shows first
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
 - **grants**, not applicable: The Onboarding Worker holds no Postgres role; the auth Worker's role reads only the signed-in actor here, a precondition that ownWorkflowOnly's grants cell names.
 - **local**, scheduled:
@@ -223,33 +211,19 @@ One watch never goes backwards: it skips a snapshot at or below its cursor, and 
 A step shows the screen it leads to at once, and a lost reply keeps the intent and its id, so taking the step again resends it
 
 - **check**, scheduled:
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a step is predicted at once, stays predicted when its reply beats its frame, and the frame confirms it
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a step is predicted at once, stays predicted when its reply beats its frame, and the frame confirms it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a frame that differs from the prediction replaces it while the reply is still out
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a frame that differs from the prediction replaces it while the reply is still out
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a lost reply leaves the step unconfirmed, and taking it again resends it under the same id
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a lost reply leaves the step unconfirmed, and taking it again resends it under the same id
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a changed profile after a lost reply is a new intent, so it goes out under a new id
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a changed profile after a lost reply is a new intent, so it goes out under a new id
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a lost reply keeps its id through frames that do not record the step and a restarted watch
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a lost reply keeps its id through frames that do not record the step and a restarted watch
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a recorded step stays settled when a later frame from another device changes the profile
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a recorded step stays settled when a later frame from another device changes the profile
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a rejected prediction rolls back to the watched step and shows why, until the watch shows a change
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a rejected prediction rolls back to the watched step and shows why, until the watch shows a change
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a reply that settles after a newer watched state leaves that state in place
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a reply that settles after a newer watched state leaves that state in place
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: an accepted step shows the next screen at once, and the watch fills in what the server recorded
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: an accepted step shows the next screen at once, and the watch fills in what the server recorded
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a refused prediction rolls back to the watched step and shows why
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a refused prediction rolls back to the watched step and shows why
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a lost reply shows the watched step with a notice, and taking the step again resends the same id
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a lost reply shows the watched step with a notice, and taking the step again resends the same id
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a saved profile whose frame the watch skipped does not hide the completed workflow another device reached
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a saved profile whose frame the watch skipped does not hide the completed workflow another device reached
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a start that fails after the watch has shown progress keeps the page, and the watch still moves it
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a start that fails after the watch has shown progress keeps the page, and the watch still moves it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts`: a failed step reports its intent, its problem by tag and the id it was sent under
   - `apps/www-app/src/pages/onboarding/command.test.ts`: a failed step reports its intent, its problem by tag and the id it was sent under
   - `apps/www-app/src/service/Onboarding.test.ts`: fails a call with no answer within 20 seconds with OnboardingUnavailable
   - `apps/www-app/src/service/Onboarding.test.ts`: reports the gateway's empty 503 for an unreachable Onboarding Worker as OnboardingUnavailable
@@ -305,15 +279,10 @@ The Onboarding Worker refuses a command body over 2048 bytes, empty or not NDJSO
   - `apps/backend/test/onboarding/RequestBounds.test.ts`: passes the largest SaveProfile the client sends unchanged, with at least half the budget to spare
   - `packages/onboarding/test/ProfileInput.test.ts`: $name: $accepted
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: saves a 64-character display name and refuses a 65-character one before any handler runs
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: an incomplete profile sends nothing and marks the missing fields
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: an incomplete profile sends nothing and marks the missing fields
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a 65-character display name sends nothing and says why
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a 65-character display name sends nothing and says why
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a display name of 64 emoji, counted as characters rather than UTF-16 units, is saved
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a display name of 64 emoji, counted as characters rather than UTF-16 units, is saved
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a display name of only spaces is required, not too long
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a display name of only spaces is required, not too long
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a 65-character display name is described as too long and keeps the form from saving
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a 65-character display name is described as too long and keeps the form from saving
 - **postgres**, not applicable: Refused before any handler or Session runs, so no Postgres read or role takes part.
 - **grants**, not applicable: Refused before any handler or Session runs, so no Postgres read or role takes part.
@@ -352,9 +321,7 @@ After Submit the auth Worker marks the account onboarded, at least once, and the
   - `apps/backend/test/onboarding/AccountStatus.test.ts`: reports the auth Worker's failed account update as onboarding's account update failure
   - `apps/backend/test/onboarding/AccountStatus.test.ts`: reports an unreachable auth Worker as onboarding's account update failure
   - `apps/backend/test/onboarding/AccountStatus.test.ts`: gives up on an auth Worker that has not answered after 4 seconds, logging the timeout
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: after submit, the watch takes the page from finishing to completed and focuses its heading, sending no step
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: after submit, the watch takes the page from finishing to completed and focuses its heading, sending no step
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a finishing frame without an account write, or with a pending one, keeps the waiting screen
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a finishing frame without an account write, or with a pending one, keeps the waiting screen
   - `apps/backend/test/auth/Session.test.ts`: MarkOnboarded sets the status, and a second call succeeds and keeps it
   - `apps/backend/test/auth/Session.test.ts`: writes when the caller presents the account write key
@@ -443,11 +410,8 @@ An account the auth Worker cannot onboard is recorded once as needing resolution
   - `apps/backend/test/onboarding/AccountStatus.test.ts`: reports each not-onboardable account as not writable, keeping the auth Worker's reason
   - `apps/backend/test/onboarding/AccountStatus.test.ts`: retries a not-onboardable account unless ACCOUNT_RESOLUTION is record, so a default deploy records none
   - `packages/onboarding/test/missing-authority.test.ts`: is refused every account resolution, as is one whose authority is not record
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: an account that needs resolution shows a lasting notice and keeps watching, and later frames return to waiting and the dashboard
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: an account that needs resolution shows a lasting notice and keeps watching, and later frames return to waiting and the dashboard
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: an abandoned account setup says it stopped, sends nothing and keeps watching, so a later frame still replaces it
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: an abandoned account setup says it stopped, sends nothing and keeps watching, so a later frame still replaces it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a submit whose watch reaches a resolution notice before its reply keeps the notice when the reply lands
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a submit whose watch reaches a resolution notice before its reply keeps the notice when the reply lands
   - `apps/infra/test/node/composeAuth.test.ts`: binds ACCOUNT_RESOLUTION=record on the Onboarding Worker only when the stage records resolutions
   - `apps/infra/test/node/composeAuth.test.ts`: the %s stack binds the switches its stage settings turn on
@@ -551,11 +515,8 @@ A workflow churns one day after its last reminder, and the client's next step re
   - `packages/onboarding/test/Reminders.story.test.ts`: refuses a step the resumed state refuses and stays churned
   - `packages/onboarding/test/Reminders.story.test.ts`: resumes into a submit from a churned ReadyToSubmit, which completes
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: churns an idle workflow a month and a day after its last activity, and the owner's next step resumes it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a churned workflow shows the step it stopped at, and taking that step resumes it
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a churned workflow shows the step it stopped at, and taking that step resumes it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: shows a churned workflow at the step it stopped at ($name)
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: shows a churned workflow at the step it stopped at ($name)
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: resumes a churned workflow from its step
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: resumes a churned workflow from its step
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
 - **grants**, not applicable: The Onboarding Worker holds no Postgres role; the auth Worker's role reads only the signed-in actor here, a precondition that ownWorkflowOnly's grants cell names.
@@ -580,41 +541,25 @@ A client stops reminders from the mail's link, recorded once, and the stop holds
   - `packages/onboarding/test/CaseErasure.story.test.ts`: keeps a stop sent while Finishing through expiry, erase and restart, so no reminder falls due
   - `packages/onboarding/test/CaseErasure.story.test.ts`: keeps a stop sent while Expired through erase and restart, so no reminder falls due
   - `packages/onboarding/test/ReminderDelivery.story.test.ts`: sends nothing for reminders that run after the client stopped them
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts`: entering from the stop link calls stopReminders once for the user, and reports the reply
   - `apps/www-app/src/pages/onboarding/command.test.ts`: entering from the stop link calls stopReminders once for the user, and reports the reply
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/command.test.ts`: a refused or unreachable stop maps to its problem by tag
   - `apps/www-app/src/pages/onboarding/command.test.ts`: a refused or unreachable stop maps to its problem by tag
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: entering from the stop link sends one StopReminders beside the start, and a click while it runs sends no second
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: entering from the stop link sends one StopReminders beside the start, and a click while it runs sends no second
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: the stop link reaching a page already open sends one stop, and again while it runs sends no second
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: the stop link reaching a page already open sends one stop, and again while it runs sends no second
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a stop's reply changes only the reminder notice, never the watched progress
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a stop's reply changes only the reminder notice, never the watched progress
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: entering without the stop link sends no StopReminders
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: entering without the stop link sends no StopReminders
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a failed stop offers a retry, which sends the stop again and confirms it
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a failed stop offers a retry, which sends the stop again and confirms it
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a stop in flight shows that reminders are being turned off, above the page
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a stop in flight shows that reminders are being turned off, above the page
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: shows the answer to a stop without an error ($name)
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: shows the answer to a stop without an error ($name)
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a failed stop shows why and retries until it works
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a failed stop shows why and retries until it works
-  - `apps/www-app/src/scene.test.ts`: signing in from the mail's stop link stops reminders once, then confirms it on the onboarding page
-  - `apps/www-app/src/scene.test.ts`: a signed-in visitor who follows the stop link stops reminders once, and the redirect clears the link
-  - `apps/www-app/src/scene.test.ts`: a signed-out visitor who follows the stop link is redirected to the login page with the link
-  - `apps/www-app/src/story.test.ts`: stops reminders once for a signed-in visitor who follows the stop link inside the app, then clears the link
-  - `apps/www-app/src/story.test.ts`: sends no second stop when the link is followed again while the first stop runs
-  - `apps/www-app/src/story.test.ts`: stops reminders for a signed-in visitor sent to the login page the link led to
-  - `apps/www-app/src/story.test.ts`: sends no stop for a signed-in visitor who moves to /onboarding without the link
-  - `apps/www-app/src/story.test.ts`: keeps the stop through a signed-out visitor's redirect to the login page
-  - `apps/www-app/src/story.test.ts`: hands the stop to a sign-in in flight without restarting it or lifting its guard
-  - `apps/www-app/src/init.test.ts`: stops reminders once for a signed-in visitor of the mail's link, then clears the link from the address
-  - `apps/www-app/src/init.test.ts`: stops reminders for a signed-in visitor who reloads the login page the link led to
-  - `apps/www-app/src/init.test.ts`: keeps the stop through the redirect of a signed-out visitor to the login page
-  - `apps/www-app/src/init.test.ts`: sends no stop for a signed-in visitor of /onboarding without the link
-  - `apps/www-app/src/route.test.ts`: reads the mail's stop link, with or without a value, and its absence
-  - `apps/www-app/src/route.test.ts`: prints the stop only when it is asked for
+  - `apps/www-app/src/App.play.test.ts`: a signed-out visit to the stop link keeps the stop through the login page and the sign-in
+  - `apps/www-app/src/App.play.test.ts`: a signed-in client who follows %s inside the app stops reminders once, and the address loses the link
+  - `apps/www-app/src/App.play.test.ts`: a signed-out visitor who follows the stop link from home is sent to the login page with the link
+  - `apps/www-app/src/App.play.test.ts`: following the stop link again while the first stop runs sends no second stop
+  - `apps/www-app/src/App.play.test.ts`: a signed-in client who moves to /onboarding without the link sends no stop
+  - `apps/www-app/src/App.play.test.ts`: the stop link followed while a sign-in is in flight reaches the sign-in without restarting it
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once
+  - `apps/www-app/src/routes.test.ts`: reads the mail's stop link, with or without a value, and its absence, and prints each back
+  - `apps/www-app/src/routes.test.ts`: prints the stop only when it is asked for
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
 - **grants**, not applicable: The Onboarding Worker holds no Postgres role; the auth Worker's role reads only the signed-in actor here, a precondition that ownWorkflowOnly's grants cell names.
 - **local**, scheduled for part: the stop holding through the later steps, a churn, an expiry and its erase; no local-runtime case starts a stopped client again after an erase, or reads back that a second stop records nothing
@@ -688,15 +633,10 @@ An unresolved account case is reviewed at 7 days, warned at 28 and expired at 30
   - `apps/backend/test/scenarios/case-retention.fast.test.ts`: every test, whose titles are built at run time (each case is a scenario of apps/backend/test/scenarios/retention/scenarios.ts, registered by its title, so the fast and the full mode share one list: the 12 retention cases of the in-process host, from erasing an expired case through repeating a resolved erase after a crash. The titles are built at run time, so the plan check does not see them: deleting or renaming a scenario passes it)
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows an expired case as Expired, with when it opened and expired
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows a resolved case's clock until it expires, and none after
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: drops the erased profile from the form and opens no step until the watch starts over
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: drops the erased profile from the form and opens no step until the watch starts over
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: a reconnect that skips the expired frame still drops the erased profile from the form
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: a reconnect that skips the expired frame still drops the erased profile from the form
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/story.test.ts`: what the visitor types after the erase survives the frames that follow
   - `apps/www-app/src/pages/onboarding/OnboardingPage.story.test.ts`: what the visitor types after the erase survives the frames that follow
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: shows a notice with no step while the case is erased, then the watch opens an empty profile form
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: shows a notice with no step while the case is erased, then the watch opens an empty profile form
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a submit in flight when the case expires shows the notice, and its refusal leaves it until the watch moves on
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a submit in flight when the case expires shows the notice, and its refusal leaves it until the watch moves on
 - **postgres**, not applicable: Decided in Durable Object storage, which holds every onboarding record; Postgres supplies only the signed-in actor, a precondition that ownWorkflowOnly's postgres cell names.
 - **grants**, not applicable: The Onboarding Worker holds no Postgres role; the auth Worker's role reads only the signed-in actor here, a precondition that ownWorkflowOnly's grants cell names.
@@ -799,16 +739,6 @@ A client deletes their own account after a sign-in within 10 minutes; their onbo
   - `apps/backend/test/onboarding/ClientOnboardingApi.test.ts`: deletes on a resend under the id a stale session's deletion was refused under, once the client signed in again
   - `packages/onboarding/test/ReminderDelivery.story.test.ts`: sends nothing for reminders that run after the client deleted their account
   - `packages/onboarding/test/ClientMaintenanceInspection.test.ts`: shows a deleted account as Deleted, with when its deletion was requested and nothing else
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/command.test.ts`: a first deletion goes out for the user's own workflow under a fresh id of the user's own
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/command.test.ts`: a resent deletion goes out under the id it was first sent with
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/command.test.ts`: signing in again sends the signed-in address and the typed password, back to the account page
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/model.test.ts`: the preserved application model carries no password, and restores the page with an empty one (beside the proof: a page restored while it asks the client to confirm it's you keeps the deletion's state and holds no password)
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: shows who is signed in and keeps deletion closed until the client's own email address is typed
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: a deletion that commits signs out on this device, then reports the account deleted
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: a lost reply says the deletion is unconfirmed, and the retry resends under the same id
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: a deletion refused for an old sign-in asks the client to confirm it's you, with both ways offered
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: a correct password signs in again, then resends the deletion under the id it was refused under
-  - `apps/www-app/src/blocks/loggedIn/blocks/account/scene.test.ts`: cancel returns to the delete form with the typed address cleared, and the next deletion gets a new id
   - `apps/www-app/src/pages/account/command.test.ts`: a first deletion goes out for the user's own workflow under a fresh id of the user's own
   - `apps/www-app/src/pages/account/command.test.ts`: a resent deletion goes out under the id it was first sent with
   - `apps/www-app/src/pages/account/command.test.ts`: signing in again sends the signed-in address and the typed password, back to the account page
@@ -823,15 +753,13 @@ A client deletes their own account after a sign-in within 10 minutes; their onbo
   - `apps/www-app/src/service/Onboarding.test.ts`: sends DeleteAccount for the target under the caller's command id and returns the reply
   - `apps/www-app/src/service/Onboarding.test.ts`: keeps OnboardingForbidden typed
   - `apps/www-app/src/service/Onboarding.test.ts`: reports the gateway's empty 503 as OnboardingUnavailable
-  - `apps/www-app/src/progress-watch.test.ts`: a watch that sees the account deleted elsewhere lands on the deleted notice
-  - `apps/www-app/src/scene.test.ts`: a sign-in link that expired or was already used lands on the account page, says so and clears the address
-  - `apps/www-app/src/scene.test.ts`: the account link opens the account page, and a deletion signs out onto the deleted notice
-  - `apps/www-app/src/init.test.ts`: keeps a signed-in visitor on /account and asks who is signed in
-  - `apps/www-app/src/init.test.ts`: keeps a signed-in visitor whose sign-in link failed on /account, and clears the error from the address
+  - `apps/www-app/src/App.browser.test.ts`: a watch that sees the account deleted elsewhere lands on the deleted notice
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to an expired sign-in link says so once on the account page and clears the address
+  - `apps/www-app/src/App.play.test.ts`: the account link opens the account page, and a deletion signs out onto the deleted notice
+  - `apps/www-app/src/App.play.test.ts`: a signed-in visit to $url lands at $landsAt and starts or resumes the workflow once
   - `apps/backend/test/auth/Session.test.ts`: deletes a client so its session no longer resolves, and answers a repeat as deleted
   - `apps/backend/test/auth/Session.test.ts`: refuses a superadmin as not deletable and keeps it signed in
   - `apps/backend/test/auth/Session.test.ts`: deletes when the caller presents the account write key
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: a watch that sees the account deleted leaves the page for the deleted notice, not the expired one
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: a watch that sees the account deleted leaves the page for the deleted notice, not the expired one
 - **postgres**, scheduled:
   - `apps/backend/test/auth/Session.postgres.test.ts`: deletes a client with its sessions and accounts, leaves another client whole, and answers a repeat as deleted
@@ -910,7 +838,6 @@ Every state, event, reply and job an earlier release stored decodes with this re
 Every onboarding screen, the resolution and expired notices, a failed start and the account page have no serious or critical axe violations at 390 and 1440 px, and each new onboarding screen takes focus on its heading
 
 - **check**, scheduled for part: each new screen's focus on its heading; no check-level test runs axe
-  - `apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts`: the $name screen's heading is the target its focus Command moves to
   - `apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts`: the $name screen's heading is the target its focus Command moves to
 - **postgres**, not applicable: An accessibility audit needs a rendered page; Postgres renders none.
 - **grants**, not applicable: An accessibility audit needs a rendered page; a grant renders none.

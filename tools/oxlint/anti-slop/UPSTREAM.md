@@ -252,7 +252,7 @@ quiet that way (round 3 review, measured). So every `tsconfig*.json` in a folder
 oxlint lints, or above one, must take its plugins from `tsconfig.base.json`,
 read through relative `extends` with the last entry winning, as TypeScript
 reads them. One that `extends` a package is keyed, not followed. Anything else
-fails unless `PLUGIN_TSCONFIGS` names it. The two Foldkit apps' solution files,
+fails unless `PLUGIN_TSCONFIGS` names it. The two web apps' solution files,
 which set `files: []` and own no file, are its entries. tsrs has no
 `--showConfig`, so the test reads the files itself. Turbo hashes every
 `tsconfig*.json` outside the vendored repositories for this task.

@@ -1,7 +1,7 @@
 {
   "apps/backend": { "oxlint-disable": 68, "@ts-expect-error": 2, "@effect-diagnostics": 0 },
   "apps/infra": { "oxlint-disable": 118, "@ts-expect-error": 2, "@effect-diagnostics": 3 },
-  "apps/www-app": { "oxlint-disable": 5, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
+  "apps/www-app": { "oxlint-disable": 0, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "apps/www-backoffice": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "packages/auth": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
   "packages/onboarding": { "oxlint-disable": 3, "@ts-expect-error": 0, "@effect-diagnostics": 0 },

@@ -14,7 +14,7 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
 
 1. **Move the pins together.** Edit the catalogs in `pnpm-workspace.yaml`. Its comments name the pins that move as one.
    Read "Vendored Repositories" (its table lists the packages each vendored repository publishes) and, for Foldkit,
-   the canary paragraph under "Foldkit web apps". Check: `pnpm install` finishes, or names the patch step 2 handles.
+   the canary paragraph under "Effect UI web apps". Check: `pnpm install` finishes, or names the patch step 2 handles.
 
 2. **Re-create or delete each patch keyed to the old version.** `patchedDependencies` in `pnpm-workspace.yaml` lists
    them. Read "Patched dependencies", and section 2 of `docs/guides/domain-jurisdiction-patch.md` for how the Domain
@@ -36,10 +36,14 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    `pnpm install` bullet at the end of "Linting and formatting". Check: `pnpm lint` and `pnpm typecheck` both run.
    `Unknown plugin: 'effecttsgo'` means the patch did not apply.
 
-5. **Move the Foldkit canary in one change.** Read the template's diff of `FOLDKIT.md` in the pull and update
-   `apps/www-app/AGENTS.md` where it meets an override. Read the canary paragraph under "Foldkit web apps". Check:
-   `pnpm --filter @pourover/vendored-repos exec vitest run test/domain-foldkit-patch.test.ts` and
-   `pnpm --filter @pourover/www-app test`.
+5. **Move Effect UI, or the Foldkit canary, in one change.** Effect UI's three pins and `repos/effect-ui` move to
+   the same snapshot together. `EFFECT_UI.md` follows the subtree; read the guide's diff in the pull and update
+   `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure. Check:
+   `pnpm --filter @pourover/www-app test` and `pnpm --filter @pourover/www-backoffice test`. No app imports
+   Foldkit. A canary move rebuilds the Domain patch's adapter hunks and changes what `packages/ui/www`'s
+   `test/Field.test.ts` compares against, through that package's `foldkit` devDependency; read the canary paragraph
+   under "Effect UI web apps". Check: `pnpm --filter @pourover/vendored-repos exec vitest run
+   test/domain-foldkit-patch.test.ts` and `pnpm --filter @pourover/ui-www test`.
 
 6. **Read what the release changes.** For Alchemy, read its post under `repos/alchemy/website/src/content/docs/blog/`
    after step 3. Read "Contract evolution" for what a Domain release that changes the wire or the class names needs,
@@ -47,7 +51,7 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    skill when a stored or served schema changes. Check: `pnpm typecheck`.
 
 7. **Leave the compatibility date alone.** `apps/backend/src/compatibility.ts` moves only in a change of its own.
-   Read the `compatibility` bullet under "Foldkit web apps". Check: `git diff --stat` does not list that file.
+   Read the `compatibility` bullet under "Effect UI web apps". Check: `git diff --stat` does not list that file.
 
 8. **Re-point the citations the bump moved.** Read "Writing architecture examples". Check: `pnpm citations`, on the
    committed tree.

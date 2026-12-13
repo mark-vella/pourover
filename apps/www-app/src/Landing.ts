@@ -1,62 +1,56 @@
-import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 
-import { RedirectToAccount, RedirectToLogin, RedirectToOnboarding, RedirectToResetPassword } from "./command.ts";
-import { ApplicationRoute, type LoggedInRoute, type LoggedOutRoute } from "./route.ts";
+import {
+  ApplicationRoute,
+  type LoggedInRoute,
+  LoggedOutRoute,
+  carriesStopReminders,
+  linkExpired,
+  resetTokenOf,
+  signedInRoute,
+  stopRemindersSearch,
+} from "./routes.ts";
 
-type SignedInLanding = Readonly<{
-  route: typeof LoggedInRoute.Type;
-  redirect: Option.Option<ReturnType<typeof RedirectToOnboarding> | ReturnType<typeof RedirectToAccount>>;
+/** The route a shell shows for an address, and the address it replaces that one with, if any. */
+export type Landing<Route> = Readonly<{
+  route: Route;
+  redirect: Option.Option<ApplicationRoute>;
 }>;
 
-type SignedOutLanding = Readonly<{
-  route: typeof LoggedOutRoute.Type;
-  redirect: Option.Option<ReturnType<typeof RedirectToLogin> | ReturnType<typeof RedirectToResetPassword>>;
-}>;
+export const signedInLanding = (route: ApplicationRoute): Landing<LoggedInRoute> => {
+  const shown = signedInRoute(route);
 
-const onboardingAtPlainAddress = (stopReminders: boolean): SignedInLanding => ({
-  route: ApplicationRoute.Onboarding({ stopReminders }),
-  redirect: Option.some(RedirectToOnboarding()),
-});
-
-export const signedInLanding = (route: typeof ApplicationRoute.Type): SignedInLanding =>
-  Match.value(route).pipe(
-    Match.tagsExhaustive({
+  return {
+    route: shown,
+    redirect: ApplicationRoute.match(route, {
       Onboarding: (onboarding) =>
-        onboarding.stopReminders ? onboardingAtPlainAddress(true) : { route: onboarding, redirect: Option.none() },
-      Account: (account) =>
-        account.linkExpired
-          ? { route: account, redirect: Option.some(RedirectToAccount()) }
-          : { route: account, redirect: Option.none() },
-      Login: ({ stopReminders }) => onboardingAtPlainAddress(stopReminders),
+        carriesStopReminders(onboarding) ? Option.some(ApplicationRoute.Onboarding()) : Option.none(),
+      Account: (account) => (linkExpired(account) ? Option.some(ApplicationRoute.Account()) : Option.none()),
+      Login: () => Option.some(ApplicationRoute.Onboarding()),
       // A signed-in client changes the password on the account page; a reset would end this session too.
-      ResetPassword: () => ({
-        route: ApplicationRoute.Account({ linkExpired: false }),
-        redirect: Option.some(RedirectToAccount()),
-      }),
-      Home: () => onboardingAtPlainAddress(false),
-      NotFound: (notFound) => ({ route: notFound, redirect: Option.none() }),
+      ResetPassword: () => Option.some(ApplicationRoute.Account()),
+      Home: () => Option.some(ApplicationRoute.Onboarding()),
+      NotFound: () => Option.none(),
     }),
-  );
+  };
+};
 
-export const signedOutLanding = (route: typeof ApplicationRoute.Type): SignedOutLanding =>
-  Match.value(route).pipe(
-    Match.tagsExhaustive({
-      Onboarding: ({ stopReminders }) => ({
-        route: ApplicationRoute.Login({ stopReminders }),
-        redirect: Option.some(RedirectToLogin({ stopReminders })),
-      }),
-      Account: () => ({
-        route: ApplicationRoute.Login({ stopReminders: false }),
-        redirect: Option.some(RedirectToLogin({ stopReminders: false })),
-      }),
-      Login: (login) => ({ route: login, redirect: Option.none() }),
-      // The route keeps the token; the address loses it before the page sends anything with it.
-      ResetPassword: (reset) => ({
-        route: reset,
-        redirect: Option.isSome(reset.token) ? Option.some(RedirectToResetPassword()) : Option.none(),
-      }),
-      Home: (home) => ({ route: home, redirect: Option.none() }),
-      NotFound: (notFound) => ({ route: notFound, redirect: Option.none() }),
+const atLogin = (stopReminders: boolean): Landing<LoggedOutRoute> => {
+  const login = LoggedOutRoute.Login({ search: stopRemindersSearch(stopReminders) });
+
+  return { route: login, redirect: Option.some(login) };
+};
+
+export const signedOutLanding = (route: ApplicationRoute): Landing<LoggedOutRoute> =>
+  ApplicationRoute.match(route, {
+    Onboarding: (onboarding) => atLogin(carriesStopReminders(onboarding)),
+    Account: () => atLogin(false),
+    Login: (login) => ({ route: login, redirect: Option.none() }),
+    // The route keeps the token; the address loses it before the page sends anything with it.
+    ResetPassword: (reset) => ({
+      route: reset,
+      redirect: Option.isSome(resetTokenOf(reset)) ? Option.some(ApplicationRoute.ResetPassword()) : Option.none(),
     }),
-  );
+    Home: (home) => ({ route: home, redirect: Option.none() }),
+    NotFound: (notFound) => ({ route: notFound, redirect: Option.none() }),
+  });

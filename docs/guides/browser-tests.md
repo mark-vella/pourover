@@ -119,14 +119,14 @@ notice, the Worker erases the case and confirms the erase, and the workflow
 starts again at `NotStarted`. No stage binds `record`. No path reaches the
 abandoned notice, because abandoning needs the opt-in maintenance entry, which
 this stack does not compose, so the Scene tests in
-`apps/www-app/src/blocks/loggedIn/blocks/onboarding/scene.test.ts` cover it.
+`apps/www-app/src/pages/onboarding/OnboardingPage.scene.test.ts` cover it.
 
-`holdOnboarding(page, { after })` (`fixtures.ts:173-225`) holds the live read.
+`holdOnboarding(page, { after })` (`fixtures.ts:176-228`) holds the live read.
 It routes the WebSocket through Playwright, connects it to the real gateway and
 keeps frames the server sends until `release()`. Without `after`, it holds from
 the first frame, so Loading stays on screen until the case lets the first
 progress through. With `after`, it passes frames through until one matches, then
-holds every later frame. `openExpiredCase` (`fixtures.ts:240-251`) holds after
+holds every later frame. `openExpiredCase` (`fixtures.ts:243-254`) holds after
 the first frame that carries `"_tag":"Expired"`, so the expired notice stays on
 screen while the Worker erases the case, and `release()` then lets the erased
 workflow's frames through. It waits up to `CASE_EXPIRY_TIMEOUT`, 60 seconds, for
@@ -228,19 +228,20 @@ deploy, with the command that installs it. It deploys the stack under the stage
 repository's `shots/` folder, and then destroys the stack. With that variable
 set, `playwright.config.ts` runs only the cases tagged `@shot` (`SHOT` in
 `fixtures.ts`), and the `shoot` fixture writes each screenshot there, full page
-and without the Foldkit DevTools overlay, as `<width>-<screen>.png`, the names
-`pnpm pr-media` and `AGENTS.md` "Pull requests" expect. `shotName.ts` refuses
-any width but 390 and 1440 px and any screen name that is not kebab-case. The
-command first deletes the `.png` files of that shape already in `shots/`. On
-success it prints each file it wrote. When a case fails, none was written, or
-the run is stopped, it deletes the files of that shape again and says how many,
-so `shots/` never holds a partial set that reads as this commit's. `shots/` is
-ignored by git. The screenshots come from Vite's dev server, not the client
-build `test:browser` also serves: the screens are the same code, and the build
-would add a `vite build` and a second Worker to every run, so `pnpm shots` sets
-no `POUROVER_BROWSER_BUILT_APP_URL` and runs no `built` project. A screen that
-needs a signed-in user or onboarding progress gets it from the case's own
-fixtures.
+and without Effect UI's DevTools overlay, which `fixtures.ts` hides from every
+screenshot and leaves out of every axe scan, as `<width>-<screen>.png`, the
+names `pnpm pr-media` and `AGENTS.md` "Pull requests" expect. `shotName.ts`
+refuses any width but 390 and 1440 px and any screen name that is not
+kebab-case. The command first deletes the `.png` files of that shape already in
+`shots/`. On success it prints each file it wrote. When a case fails, none was
+written, or the run is stopped, it deletes the files of that shape again and
+says how many, so `shots/` never holds a partial set that reads as this
+commit's. `shots/` is ignored by git. The screenshots come from Vite's dev
+server, not the client build `test:browser` also serves: the screens are the
+same code, and the build would add a `vite build` and a second Worker to every
+run, so `pnpm shots` sets no `POUROVER_BROWSER_BUILT_APP_URL` and runs no
+`built` project. A screen that needs a signed-in user or onboarding progress
+gets it from the case's own fixtures.
 
 `apps/infra/test/browser/shot-cases.test.ts` runs in `pnpm check`. It parses
 every spec file and fails when a screenshot is taken outside a case tagged

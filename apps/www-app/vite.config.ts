@@ -1,10 +1,10 @@
 import { defineConfig } from "vite";
 
-import { foldkit } from "@foldkit/vite-plugin";
+import * as DevToolsVite from "@effect/ui-devtools/node/DevToolsVite";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  plugins: [tailwindcss(), foldkit()],
+  plugins: [tailwindcss(), DevToolsVite.plugin({ dispatch: true, port: 4774 })],
   optimizeDeps: {
     entries: ["src/entry.ts"],
   },

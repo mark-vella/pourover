@@ -47,8 +47,11 @@ const visitorOf = (page: Page, email: string): Visitor => {
   return { email, liveReads };
 };
 
-// The Foldkit DevTools overlay that the dev server injects, hidden from every screenshot.
-const withoutDevTools = "#foldkit-devtools { display: none !important; }";
+// The Effect UI DevTools overlay and its highlight box that the dev server injects: not part of the app, so hidden
+// from every screenshot and left out of every accessibility scan.
+const devTools = ["[data-effect-ui-devtools]", "[data-effect-ui-devtools-highlight]"];
+
+const withoutDevTools = `${Array.join(devTools, ", ")} { display: none !important; }`;
 
 /** Writes a full-page screenshot of `page`, `<viewport width>-<screen>.png`, where `shotsDir` names. */
 type Shoot = (screen: string, page?: Page) => Promise<void>;
@@ -257,7 +260,9 @@ export const scan = async (page: Page, testInfo: TestInfo, screen: string) => {
     .poll(() => page.locator("body").evaluate((body) => body.getAnimations({ subtree: true }).length))
     .toBe(0);
 
-  const results = await new AxeBuilder({ page }).analyze();
+  const results = await Array.reduce(devTools, new AxeBuilder({ page }), (builder, selector) =>
+    builder.exclude(selector),
+  ).analyze();
 
   await testInfo.attach(`axe ${screen}`, {
     // oxlint-disable-next-line effecttsgo/global-json -- the attachment is indented JSON for a person reading the Playwright report, so the output format is the point

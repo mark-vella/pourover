@@ -545,18 +545,14 @@ with `ClientProgress.watch`. The aggregate's commit stages the View's outbox row
 first, and the View's Durable Object, `Onboarding.ClientProgressView` named by
 the `userId`, applies each event with the aggregate's own `evolve` and pushes
 the new state to every open socket. beta.86 removed the aggregate's own watch
-from the Api (alchemy-run/alchemy#3078). The page's Subscription is the entry
-the patched Domain Foldkit adapter returns,
-`OnboardingApi.ClientProgress.watch(...)`
-(`apps/www-app/src/blocks/loggedIn/blocks/onboarding/subscription.ts`, over
-`DomainFoldkit.make(ClientOnboardingApi)` in
-`apps/www-app/src/service/onboardingApi.ts`), and the six commands stay on the
-app's `Onboarding` Service (`apps/www-app/src/service/Onboarding.ts`), because
-the adapter's command ids are not `ClientCommandId`s. `Onboarding.layerAt`
-merges the one `ClientOnboardingApi.Client` both use, over
-`Domain.protocolWebSocket` on the same base URL, so commands and one-off reads
-stay `POST`, and each watch opens a WebSocket at
-`/api/onboarding/client?read=<request>` (`protocolWebSocket`,
+from the Api (alchemy-run/alchemy#3078). The page's Subscription runs
+`client.ClientProgress.watch(userId)` on the Api client (`watchClientProgress`
+in `apps/www-app/src/pages/onboarding/watchClientProgress.ts`), and the six
+commands are on the app's `Onboarding` Service
+(`apps/www-app/src/service/Onboarding.ts`). `Onboarding.layerAt` merges the one
+`ClientOnboardingApi.Client` both use, over `Domain.protocolWebSocket` on the
+same base URL, so commands and one-off reads stay `POST`, and each watch opens a
+WebSocket at `/api/onboarding/client?read=<request>` (`protocolWebSocket`,
 `@alchemy.run/domain/src/Api.ts:1338-1427`, as patched). The client requires a
 `Socket.WebSocketConstructor`; `ApplicationLayer` provides the browser's global
 one, and the local tests provide one that sends the session cookie.
@@ -568,20 +564,18 @@ one, and the local tests provide one that sends the session cookie.
   server answers a plain `GET` (`@alchemy.run/domain/src/Api.ts:1092-1095`) is
   unmeasured. Without the route a watch fails as a slow `RpcClientError`, not a
   fast 404 (measured on local workerd while probing).
-- **The source of truth.** Progress on the page comes from the watch alone, as
-  Alchemy's Foldkit guide has it for state
-  (`website/src/content/docs/domain/foldkit.mdx:121` in `repos/alchemy`), so
+- **The source of truth.** Progress on the page comes from the watch alone, so
   another device's change shows up too. A command's reply only settles its
   button, or shows its rejection beside the watched progress. A new frame clears
   a shown rejection. The page does not order replies against frames. Each watch
   value is `{ state, cursor }` (`@alchemy.run/domain/src/ReadRpcs.ts:27-28`);
-  the adapter turns a missing state into `Option.none()`, which the page shows
-  as `NotStarted`, maps `Deleted` to `ReceivedDeletion` and every other state
-  through `toProgress`, and ignores the cursor (`toMessage` in
-  `subscription.ts`). On local workerd a frame reached the page 2 to 5 ms before
-  the command's reply (`apps/infra/test/local/www-app.test.ts`, 3 runs, measured
-  on 2026-11-12 in `live-read.test.ts` before the two files merged; not a
-  Cloudflare measurement).
+  the page's watch turns a missing state into `Option.none()`, which the page
+  shows as `NotStarted`, maps `Deleted` to `ReceivedDeletion` and every other
+  state through `toProgress`, and ignores the cursor (`toMessage` in
+  `watchClientProgress.ts`). On local workerd a frame reached the page 2 to 5 ms
+  before the command's reply (`apps/infra/test/local/www-app.test.ts`, 3 runs,
+  measured on 2026-11-12 in `live-read.test.ts` before the two files merged; not
+  a Cloudflare measurement).
 - **No older value overwrites a newer one.** One watch never goes backwards. The
   View object pushes after each of its own commits
   (`@alchemy.run/domain/src/DurableObjects.ts:1304-1315`, as patched), the
@@ -596,26 +590,25 @@ one, and the local tests provide one that sends the session cookie.
   21 seconds, the watch fails with `RpcClientError`
   (`@alchemy.run/domain/src/Api.ts:1312`, `:1392-1405`, as patched), which
   `toWatchProblem` maps to `Unavailable`
-  (`apps/www-app/src/blocks/loggedIn/blocks/onboarding/problem.ts`). A frame the
-  page cannot decode is a defect: the patched adapter logs `Domain watch defect`
-  at ERROR with the Cause, and the page shows `Unavailable` too, though only a
-  reload helps. The page shows each problem with "Try again", which starts the
-  workflow and opens a new watch. `Unauthorized` sends the user to sign in.
+  (`apps/www-app/src/pages/onboarding/problem.ts`). A frame the page cannot
+  decode is a defect: the page's watch logs `Domain watch defect` at ERROR with
+  the Cause, and the page shows `Unavailable` too, though only a reload helps
+  (`apps/www-app/src/pages/onboarding/watchClientProgress.test.ts`). The page
+  shows each problem with "Try again", which starts the workflow and opens a new
+  watch. `Unauthorized` sends the user to sign in.
 - **Stopping.** The watch runs while the onboarding page shows and has not
-  failed. The signed-in Block keeps the onboarding model on every route, so
-  `OnboardingModelBinding` gates its Subscriptions on the `Onboarding` route
-  (`apps/www-app/src/blocks/loggedIn/composition.ts:10-14`). The gate stops only
-  the Subscription; updates and operations such as the stop link still run
-  (`foldkit/src/block/binding.ts:534-541`,
-  `foldkit/src/subscription/subscription.ts:366-372`). Leaving the page ends the
+  failed. The signed-in shell keeps the onboarding page alive on its other
+  routes (`h.keepAlive` in `apps/www-app/src/LoggedIn.ts`), so the page writes
+  its watch Subscription only on the `Onboarding` route
+  (`apps/www-app/src/pages/onboarding/OnboardingPage.ts:52-54`). That stops only
+  the Subscription; updates and Commands such as the stop link still run, as a
+  kept child's do (`repos/effect-ui/LLMS.md:97-104`). Leaving the page ends the
   watch, and returning opens a new one. Signing out or losing the session
-  removes the Block, which also ends the Subscription. The real Foldkit runtime
-  shows both, with the watch's own start and end recorded
-  (`apps/www-app/src/progress-watch.test.ts`), because a root Scene cannot name
-  a child Block's Subscription at this Foldkit canary
-  (`apps/www-app/AGENTS.md`). Interrupting the watch completes its stop signal
-  and closes its socket (`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred,
-  not measured).
+  removes the signed-in shell and the page with it, which also ends the
+  Subscription. `apps/www-app/src/App.browser.test.ts` shows both on the browser
+  host, with the watch's own start and end recorded ("the progress watch").
+  Interrupting the watch completes its stop signal and closes its socket
+  (`@alchemy.run/domain/src/Api.ts:1417-1427`; inferred, not measured).
 
 `apps/infra/test/local/www-app.test.ts` runs the watch on local workerd through
 the app origin and the gateway. It follows one workflow from `StartOnboarding`
@@ -627,9 +620,9 @@ the 426.
 
 Each step is optimistic, adapted from Alchemy's
 `website/src/content/docs/domain/optimistic-updates.mdx` (in `repos/alchemy`) to
-the rule above that progress comes from the watch alone. The onboarding Block's
-`Action` (`apps/www-app/src/blocks/loggedIn/blocks/onboarding/model.ts:34-43`)
-holds the step in flight, and `workflow` still holds only watched progress.
+the rule above that progress comes from the watch alone. The onboarding page's
+`Action` (`apps/www-app/src/pages/onboarding/model.ts:39-46`) holds the step in
+flight, and `workflow` still holds only watched progress.
 
 | `Action`                            | When                                           | The page shows                                 |
 | ----------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
@@ -1358,17 +1351,17 @@ and `Abandoned` keep the finishing state, report their outcome and allow no
 client steps. Churned progress still comes from its saved resume state.
 
 Screen selection reads the public `accountWrite` field (`finishingScreen` in
-`apps/www-app/src/blocks/loggedIn/blocks/onboarding/screen.ts`). The
-owner-authenticated `ClientProgress` watch still sends the full aggregate state,
-including the diagnostic reason and attempt. The page's Subscription maps that
-state through `toProgress` in the browser; the notices render neither diagnostic
-field. A missing or `pending` value keeps the waiting screen.
-`resolution-required` shows "Your account setup needs attention" and `abandoned`
-shows "Account setup stopped". Neither notice offers an action or sends a
-command, and the watch stays open, so a later frame, such as `pending` after a
-retry or `completed`, replaces it. A Submit prediction ends at the first
-finishing frame whatever its outcome, because that frame carries the submit date
-(`isRecorded` in `update.ts`).
+`apps/www-app/src/pages/onboarding/screen.ts`). The owner-authenticated
+`ClientProgress` watch still sends the full aggregate state, including the
+diagnostic reason and attempt. The page's Subscription maps that state through
+`toProgress` in the browser; the notices render neither diagnostic field. A
+missing or `pending` value keeps the waiting screen. `resolution-required` shows
+"Your account setup needs attention" and `abandoned` shows "Account setup
+stopped". Neither notice offers an action or sends a command, and the watch
+stays open, so a later frame, such as `pending` after a retry or `completed`,
+replaces it. A Submit prediction ends at the first finishing frame whatever its
+outcome, because that frame carries the submit date (`isRecorded` in
+`update.ts`).
 
 [Submit.command.ts](../../packages/onboarding/src/Client/Submit.command.ts) and
 [RecheckAccountWrite.command.ts](../../packages/onboarding/src/Client/RecheckAccountWrite.command.ts)

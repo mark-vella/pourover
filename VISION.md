@@ -10,10 +10,9 @@ It runs on PlanetScale Postgres through Hyperdrive (`tmp/ARCHITECTURE_PLAN.md`,
 Onboarding Worker's Durable Objects are created in the `eu` jurisdiction
 (`README.md`). Not every service's region is known:
 `docs/guides/personal-data.md` section 4 lists each processor and its region.
-Every `www-*` app is built on Foldkit's Blocks and Effect Layers canary
-(`AGENTS.md`, "Foldkit web apps"). The account-case retention values are
-engineering defaults agreed with the owner on 2026-11-05, not legal deadlines
-(`docs/guides/account-case-retention.md`).
+Every `www-*` app is built on Effect UI (`AGENTS.md`, "Effect UI web apps"). The
+account-case retention values are engineering defaults agreed with the owner on
+2026-11-05, not legal deadlines (`docs/guides/account-case-retention.md`).
 
 ## Who it is for
 
@@ -80,7 +79,7 @@ Other rules an agent keeps:
 - An edit under `repos/` is a subtree update, unless explicitly asked
   (`AGENTS.md`, "Vendored Repositories").
 - The Workers' compatibility date moves only on purpose, in its own change
-  (`AGENTS.md`, the `compatibility` bullet under "Foldkit web apps").
+  (`AGENTS.md`, the `compatibility` bullet under "Effect UI web apps").
 - Never bypass a git hook, with `--no-verify` or `LEFTHOOK=0` (`AGENTS.md`,
   "Linting and formatting").
 - Never ask the owner for a token in chat (`AGENTS.md`, "Pull requests").
