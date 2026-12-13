@@ -6,9 +6,11 @@ import { UserId } from "../UserId.ts";
 import { AccountCaseSeq, ErasedThrough } from "./AccountCase.ts";
 import { Generation } from "./Generation.ts";
 
-export const CaseErasureMode = Schema.Literals(["unresolved", "resolved"]);
-
+/** Mode describing whether an erased account case expired unresolved or after onboarding completed. */
 export type CaseErasureMode = typeof CaseErasureMode.Type;
+
+/** Schema for whether an erased account case expired unresolved or after onboarding completed. */
+export const CaseErasureMode = Schema.Literals(["unresolved", "resolved"]);
 
 const erasure = { userId: UserId, through: ErasedThrough };
 
@@ -24,8 +26,14 @@ const caseErasure = {
 };
 
 /**
- * One erase of a client's history: an expired account case, a deleted account or an expired workflow. A case is
- * encoded without its `_tag`, so a request without one is a case.
+ * Request describing one erase of a client's history: an expired account case, a deleted account or an expired
+ * workflow.
+ */
+export type CaseErasureRequest = typeof CaseErasureRequest.Type;
+
+/**
+ * Schema for one erase of a client's history: an expired account case, a deleted account or an expired workflow. A
+ * case is encoded without its `_tag`, so a request without one is a case.
  */
 export const CaseErasureRequest = Schema.Union([
   // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- wire contract: a case row is encoded without its `_tag` (Schema.tagDefaultOmit), so ledger rows stored before the kinds still decode as cases; Schema.TaggedStruct would always encode the tag
@@ -34,11 +42,13 @@ export const CaseErasureRequest = Schema.Union([
   Schema.TaggedStruct("Churn", churnErasure),
 ]).pipe(Schema.toTaggedUnion("_tag"));
 
-export type CaseErasureRequest = typeof CaseErasureRequest.Type;
-
+/** Schema for a non-negative integer count of erased rows or stream versions. */
 export const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-/** What one erase deleted from the workflow and from every other policy's inbox. */
+/** Row counts deleted by one erase from the workflow and every other policy's inbox. */
+export type ErasureCounts = typeof ErasureCounts.Type;
+
+/** Schema for what one erase deleted from the workflow and from every other policy's inbox. */
 export const ErasureCounts = Schema.Struct({
   events: Count,
   receipts: Count,
@@ -47,15 +57,15 @@ export const ErasureCounts = Schema.Struct({
   inbox: Count,
 });
 
-export type ErasureCounts = typeof ErasureCounts.Type;
+/** Outcome of an erase request: either deleted row counts or that the stored workflow is behind. */
+export type CaseErasureResult = typeof CaseErasureResult.Type;
 
+/** Schema for the outcome of a CaseStore erase operation. */
 export const CaseErasureResult = Schema.TaggedUnion({
   Erased: { counts: ErasureCounts },
   /** The stored workflow is older than the erase asks for, so nothing was erased. */
   Behind: { version: Count },
 });
-
-export type CaseErasureResult = typeof CaseErasureResult.Type;
 
 /** The case may be erased if tried again later. */
 export class CaseStoreUnavailable extends Schema.TaggedError<CaseStoreUnavailable, { readonly brand: unique symbol }>()(

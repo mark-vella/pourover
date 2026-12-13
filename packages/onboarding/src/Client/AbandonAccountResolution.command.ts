@@ -7,6 +7,7 @@ import { AccountResolutionDisabled } from "./AccountResolutionDisabled.rejection
 import { AccountResolutionGate } from "./AccountResolutionGate.middleware.ts";
 import { AccountResolutionRequestId, AccountWriteAttempt } from "./AccountWriteOutcome.ts";
 
+/** Event recording that an account write awaiting resolution will no longer be retried. */
 export class AccountWriteAbandoned extends Domain.Event(
   "AccountWriteAbandoned",
   {
@@ -17,6 +18,7 @@ export class AccountWriteAbandoned extends Domain.Event(
   { description: "The account write of `attempt`, which required resolution, is no longer tried." },
 ) {}
 
+/** Command that abandons an account write awaiting resolution while its case remains open. */
 export class AbandonAccountResolution extends Domain.Command(
   "AbandonAccountResolution",
   {

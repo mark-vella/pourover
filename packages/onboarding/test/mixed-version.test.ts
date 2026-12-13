@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -9,20 +10,13 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { AbandonAccountResolution, AccountWriteAbandoned } from "../src/Client/AbandonAccountResolution.command.ts";
 import { AcceptTerms, TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCase, AccountCaseSeq, ErasedThrough, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import {
   type AccountResolution,
   AccountResolutionAuthority,
 } from "../src/Client/AccountResolutionAuthority.context.ts";
 import type { AccountResolutionDisabled } from "../src/Client/AccountResolutionDisabled.rejection.ts";
-import {
-  AccountResolutionRequestId,
-  AccountWriteOutcome,
-  StoredAccountWriteOutcome,
-  firstAttempt,
-  nextAttempt,
-  pendingFirstAttempt,
-} from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { ChurnClient, Churned as ChurnedEvent } from "../src/Client/ChurnClient.command.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { ClientOnboardingState, toProgress } from "../src/Client/ClientOnboardingState.ts";
@@ -44,7 +38,7 @@ import { AccountCaseReviewDue, ReviewAccountCase } from "../src/Client/ReviewAcc
 import { ProfileSaved, SaveProfile } from "../src/Client/SaveProfile.command.ts";
 import { OnboardingStarted, StartOnboarding } from "../src/Client/StartOnboarding.command.ts";
 import { RemindersStopped, StopReminders } from "../src/Client/StopReminders.command.ts";
-import { OnboardingSubmitted, SubmissionRepeated, Submit } from "../src/Client/Submit.command.ts";
+import * as Submit from "../src/Client/Submit.command.ts";
 import { diagnose } from "../src/ClientMaintenanceInspection.ts";
 import { CurrentActor } from "../src/CurrentActor.context.ts";
 import type { OnboardingForbidden } from "../src/OnboardingForbidden.rejection.ts";
@@ -66,10 +60,7 @@ import preDisplayNameLimit from "./fixtures/pre-display-name-limit/fixtures.json
 import preReminderMail from "./fixtures/pre-reminder-mail/fixtures.json" with { type: "json" };
 import preReminders from "./fixtures/pre-reminders/fixtures.json" with { type: "json" };
 import preStartOnboarding from "./fixtures/pre-start-onboarding/fixtures.json" with { type: "json" };
-import { decodeCommands, decodeEvents, decodeReplies, decodeStates, refuseCommands } from "./ReleaseFixtures.ts";
-
-const { Churned, Completed, Finishing, NeedsProfile, NeedsTerms, NotStarted, ReadyToSubmit } =
-  ClientOnboardingState.cases;
+import * as ReleaseFixtures from "./ReleaseFixtures.ts";
 
 type DecideContext = Parameters<typeof ClientOnboarding.definition.decide.RemindClient>[2];
 
@@ -123,42 +114,51 @@ const decidedWith =
 describe("pre-start-onboarding fixtures, decoded with the current schemas", () => {
   it.effect("decode every stored state", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preStartOnboarding);
+      const states = yield* ReleaseFixtures.decodeStates(preStartOnboarding);
 
       expect(states).toEqual({
-        NotStarted: NotStarted.make({ reminders: "active" }),
-        NeedsTerms: NeedsTerms.make({ profile, generation: noGeneration, reminders: "active" }),
-        ReadyToSubmit: ReadyToSubmit.make({ profile, termsAcceptedAt, generation: noGeneration, reminders: "active" }),
-        Finishing: Finishing.make({
+        NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
+        NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({
+          profile,
+          generation: noGeneration,
+          reminders: "active",
+        }),
+        ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
+          profile,
+          termsAcceptedAt,
+          generation: noGeneration,
+          reminders: "active",
+        }),
+        Finishing: ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: pendingFirstAttempt,
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
         }),
-        Completed: Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
+        Completed: ClientOnboardingState.cases.Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
       });
     }),
   );
 
   it.effect("decode every stored event", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preStartOnboarding);
+      const events = yield* ReleaseFixtures.decodeEvents(preStartOnboarding);
 
       expect(events).toStrictEqual([
         ProfileSaved.make({ profile }),
         TermsAccepted.make({ at: termsAcceptedAt }),
-        OnboardingSubmitted.make({ at: submittedAt }),
-        SubmissionRepeated.make({ at: repeatedAt, attempt: firstAttempt }),
+        Submit.OnboardingSubmitted.make({ at: submittedAt }),
+        Submit.SubmissionRepeated.make({ at: repeatedAt, attempt: AccountWriteOutcome.firstAttempt }),
         OnboardingCompleted.make({ at: completedAt }),
-        AccountWriteRechecked.make({ at: recheckedAt, attempt: firstAttempt }),
+        AccountWriteRechecked.make({ at: recheckedAt, attempt: AccountWriteOutcome.firstAttempt }),
       ]);
     }),
   );
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preStartOnboarding);
+      const replies = yield* ReleaseFixtures.decodeReplies(preStartOnboarding);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -174,28 +174,41 @@ describe("pre-start-onboarding fixtures, decoded with the current schemas", () =
 describe("pre-reminders fixtures, decoded with the current schemas", () => {
   it.effect("decode every stored state, giving an incomplete one generation 0", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preReminders);
+      const states = yield* ReleaseFixtures.decodeStates(preReminders);
 
       expect(states).toEqual({
-        NotStarted: NotStarted.make({ reminders: "active" }),
-        NeedsProfile: NeedsProfile.make({ startedAt, generation: noGeneration, reminders: "active" }),
-        NeedsTerms: NeedsTerms.make({ profile, generation: noGeneration, reminders: "active" }),
-        ReadyToSubmit: ReadyToSubmit.make({ profile, termsAcceptedAt, generation: noGeneration, reminders: "active" }),
-        Finishing: Finishing.make({
+        NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
+        NeedsProfile: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt,
+          generation: noGeneration,
+          reminders: "active",
+        }),
+        NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({
+          profile,
+          generation: noGeneration,
+          reminders: "active",
+        }),
+        ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
+          profile,
+          termsAcceptedAt,
+          generation: noGeneration,
+          reminders: "active",
+        }),
+        Finishing: ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: pendingFirstAttempt,
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
         }),
-        Completed: Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
+        Completed: ClientOnboardingState.cases.Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
       });
     }),
   );
 
   it.effect("remind no stored state when the first generation's timer fires", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preReminders);
+      const states = yield* ReleaseFixtures.decodeStates(preReminders);
 
       const remind = RemindClient.make({ userId: target, stage: "12h", generation: Generation.make(1) });
       const context = decideAt(completedAt);
@@ -217,23 +230,23 @@ describe("pre-reminders fixtures, decoded with the current schemas", () => {
 
   it.effect("decode every stored event", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preReminders);
+      const events = yield* ReleaseFixtures.decodeEvents(preReminders);
 
       expect(events).toStrictEqual([
         OnboardingStarted.make({ at: startedAt }),
         ProfileSaved.make({ profile }),
         TermsAccepted.make({ at: termsAcceptedAt }),
-        OnboardingSubmitted.make({ at: submittedAt }),
-        SubmissionRepeated.make({ at: repeatedAt, attempt: firstAttempt }),
+        Submit.OnboardingSubmitted.make({ at: submittedAt }),
+        Submit.SubmissionRepeated.make({ at: repeatedAt, attempt: AccountWriteOutcome.firstAttempt }),
         OnboardingCompleted.make({ at: completedAt }),
-        AccountWriteRechecked.make({ at: recheckedAt, attempt: firstAttempt }),
+        AccountWriteRechecked.make({ at: recheckedAt, attempt: AccountWriteOutcome.firstAttempt }),
       ]);
     }),
   );
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preReminders);
+      const replies = yield* ReleaseFixtures.decodeReplies(preReminders);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -250,24 +263,33 @@ describe("pre-reminders fixtures, decoded with the current schemas", () => {
 describe("pre-reminder-mail fixtures, decoded with the current schemas", () => {
   it.effect("decode every stored state, giving each one that can be reminded active reminders", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preReminderMail);
+      const states = yield* ReleaseFixtures.decodeStates(preReminderMail);
 
       expect(states).toEqual({
-        NotStarted: NotStarted.make({ reminders: "active" }),
-        NeedsProfile: NeedsProfile.make({ startedAt, generation: second, reminders: "active" }),
-        NeedsTerms: NeedsTerms.make({ profile, generation: second, reminders: "active" }),
-        ReadyToSubmit: ReadyToSubmit.make({ profile, termsAcceptedAt, generation: second, reminders: "active" }),
-        Finishing: Finishing.make({
+        NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
+        NeedsProfile: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt,
+          generation: second,
+          reminders: "active",
+        }),
+        NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "active" }),
+        ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
+          profile,
+          termsAcceptedAt,
+          generation: second,
+          reminders: "active",
+        }),
+        Finishing: ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: pendingFirstAttempt,
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
         }),
-        Completed: Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
-        Churned: Churned.make({
+        Completed: ClientOnboardingState.cases.Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
+        Churned: ClientOnboardingState.cases.Churned.make({
           churnedAt,
-          resume: NeedsTerms.make({ profile, generation: second, reminders: "active" }),
+          resume: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "active" }),
         }),
       });
     }),
@@ -275,12 +297,12 @@ describe("pre-reminder-mail fixtures, decoded with the current schemas", () => {
 
   it.effect("remind and churn each stored incomplete state for its own generation", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preReminderMail);
+      const states = yield* ReleaseFixtures.decodeStates(preReminderMail);
 
       const remind = RemindClient.make({ userId: target, stage: "1w", generation: second });
       const churn = ChurnClient.make({ userId: target, generation: second });
       const context = decideAt(churnedAt);
-      const decide = ClientOnboarding.definition.decide;
+      const { decide } = ClientOnboarding.definition;
 
       const outcomes = Record.map(states, (state) => ({
         remind: decide.RemindClient(state, remind, context),
@@ -304,17 +326,17 @@ describe("pre-reminder-mail fixtures, decoded with the current schemas", () => {
 
   it.effect("decode every stored event", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preReminderMail);
+      const events = yield* ReleaseFixtures.decodeEvents(preReminderMail);
 
       expect(events).toStrictEqual([
         OnboardingStarted.make({ at: startedAt }),
         OnboardingResumed.make({ at: resumedAt }),
         ProfileSaved.make({ profile }),
         TermsAccepted.make({ at: termsAcceptedAt }),
-        OnboardingSubmitted.make({ at: submittedAt }),
-        SubmissionRepeated.make({ at: repeatedAt, attempt: firstAttempt }),
+        Submit.OnboardingSubmitted.make({ at: submittedAt }),
+        Submit.SubmissionRepeated.make({ at: repeatedAt, attempt: AccountWriteOutcome.firstAttempt }),
         OnboardingCompleted.make({ at: completedAt }),
-        AccountWriteRechecked.make({ at: recheckedAt, attempt: firstAttempt }),
+        AccountWriteRechecked.make({ at: recheckedAt, attempt: AccountWriteOutcome.firstAttempt }),
         ReminderDue.make({ stage: "1w", generation: second }),
         ChurnedEvent.make({ at: churnedAt }),
       ]);
@@ -323,7 +345,7 @@ describe("pre-reminder-mail fixtures, decoded with the current schemas", () => {
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preReminderMail);
+      const replies = yield* ReleaseFixtures.decodeReplies(preReminderMail);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -344,36 +366,45 @@ describe("pre-display-name-limit fixtures, decoded with the current schemas", ()
     countryCode: "MT",
   };
 
-  const resume = NeedsTerms.make({ profile: longProfile, generation: second, reminders: "active" });
+  const resume = ClientOnboardingState.cases.NeedsTerms.make({
+    profile: longProfile,
+    generation: second,
+    reminders: "active",
+  });
 
   it.effect("decode every stored state with a display name longer than new input may be", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preDisplayNameLimit);
+      const states = yield* ReleaseFixtures.decodeStates(preDisplayNameLimit);
 
       expect(states).toEqual({
         NeedsTerms: resume,
-        ReadyToSubmit: ReadyToSubmit.make({
+        ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
           profile: longProfile,
           termsAcceptedAt,
           generation: second,
           reminders: "active",
         }),
-        Finishing: Finishing.make({
+        Finishing: ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile: longProfile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: pendingFirstAttempt,
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
         }),
-        Completed: Completed.make({ profile: longProfile, termsAcceptedAt, submittedAt, completedAt }),
-        Churned: Churned.make({ churnedAt, resume }),
+        Completed: ClientOnboardingState.cases.Completed.make({
+          profile: longProfile,
+          termsAcceptedAt,
+          submittedAt,
+          completedAt,
+        }),
+        Churned: ClientOnboardingState.cases.Churned.make({ churnedAt, resume }),
       });
     }),
   );
 
   it.effect("decode the stored ProfileSaved event", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preDisplayNameLimit);
+      const events = yield* ReleaseFixtures.decodeEvents(preDisplayNameLimit);
 
       expect(events).toStrictEqual([ProfileSaved.make({ profile: longProfile })]);
     }),
@@ -381,7 +412,7 @@ describe("pre-display-name-limit fixtures, decoded with the current schemas", ()
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preDisplayNameLimit);
+      const replies = yield* ReleaseFixtures.decodeReplies(preDisplayNameLimit);
 
       expect(replies).toEqual({
         NeedsTerms: { state: "in-progress", profile: longProfile, next: ["profile", "terms"] },
@@ -400,7 +431,7 @@ describe("pre-display-name-limit fixtures, decoded with the current schemas", ()
 
   it.effect("refuse the stored display name as a new SaveProfile input", () =>
     Effect.gen(function* () {
-      const failure = yield* Effect.flip(Schema.decodeEffect(ProfileInput)(longProfile));
+      const failure = yield* Function.pipe(longProfile, Schema.decodeEffect(ProfileInput), Effect.flip);
 
       expect(failure.message).toBe('Expected a string with at most 64 code points\n  at ["displayName"]');
     }),
@@ -409,26 +440,33 @@ describe("pre-display-name-limit fixtures, decoded with the current schemas", ()
 
 const ProgressBeforeReminders = Schema.Struct({
   state: Schema.Literals(["not-started", "in-progress", "finishing", "completed"]),
-  profile: Schema.optionalKey(Profile),
-  termsAcceptedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  submittedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  profile: Profile.pipe(Schema.optionalKey),
+  termsAcceptedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
+  submittedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
   next: Schema.Array(Step),
 });
 
 describe("a client built before reminders reading a churned reply", () => {
   it.effect("cannot decode it, so its call fails instead of showing a state it does not know", () =>
     Effect.gen(function* () {
-      const churned = Churned.make({
+      const churned = ClientOnboardingState.cases.Churned.make({
         churnedAt: completedAt,
-        resume: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+        resume: ClientOnboardingState.cases.NeedsTerms.make({
+          profile,
+          generation: Generation.make(1),
+          reminders: "active",
+        }),
       });
 
-      const sent = yield* Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString))(
+      const sent = yield* Function.pipe(
         toProgress(churned),
+        Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString)),
       );
 
-      const failure = yield* Effect.flip(
-        Schema.decodeEffect(ProgressBeforeReminders.pipe(Schema.toCodecJson, Schema.fromJsonString))(sent),
+      const failure = yield* Function.pipe(
+        sent,
+        Schema.decodeEffect(ProgressBeforeReminders.pipe(Schema.toCodecJson, Schema.fromJsonString)),
+        Effect.flip,
       );
 
       expect({ sent, failure: failure.message }).toStrictEqual({
@@ -444,24 +482,33 @@ const stoppedAt = DateTime.makeUnsafe("2026-10-27T08:45:00Z");
 describe("pre-account-resolution fixtures, decoded with the current schemas", () => {
   it.effect("decode every stored state, giving Finishing a pending first account write", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preAccountResolution);
+      const states = yield* ReleaseFixtures.decodeStates(preAccountResolution);
 
       expect(states).toEqual({
-        NotStarted: NotStarted.make({ reminders: "stopped" }),
-        NeedsProfile: NeedsProfile.make({ startedAt, generation: second, reminders: "active" }),
-        NeedsTerms: NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
-        ReadyToSubmit: ReadyToSubmit.make({ profile, termsAcceptedAt, generation: second, reminders: "active" }),
-        Finishing: Finishing.make({
+        NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
+        NeedsProfile: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt,
+          generation: second,
+          reminders: "active",
+        }),
+        NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
+        ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
+          profile,
+          termsAcceptedAt,
+          generation: second,
+          reminders: "active",
+        }),
+        Finishing: ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: pendingFirstAttempt,
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
         }),
-        Completed: Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
-        Churned: Churned.make({
+        Completed: ClientOnboardingState.cases.Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt }),
+        Churned: ClientOnboardingState.cases.Churned.make({
           churnedAt,
-          resume: NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
+          resume: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
         }),
       });
     }),
@@ -469,7 +516,7 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
 
   it.effect("decode every stored event, giving each account-write trigger the first attempt", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preAccountResolution);
+      const events = yield* ReleaseFixtures.decodeEvents(preAccountResolution);
 
       expect(events).toStrictEqual([
         OnboardingStarted.make({ at: startedAt }),
@@ -477,10 +524,10 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
         OnboardingResumed.make({ at: resumedAt }),
         ProfileSaved.make({ profile }),
         TermsAccepted.make({ at: termsAcceptedAt }),
-        OnboardingSubmitted.make({ at: submittedAt }),
-        SubmissionRepeated.make({ at: repeatedAt, attempt: firstAttempt }),
+        Submit.OnboardingSubmitted.make({ at: submittedAt }),
+        Submit.SubmissionRepeated.make({ at: repeatedAt, attempt: AccountWriteOutcome.firstAttempt }),
         OnboardingCompleted.make({ at: completedAt }),
-        AccountWriteRechecked.make({ at: recheckedAt, attempt: firstAttempt }),
+        AccountWriteRechecked.make({ at: recheckedAt, attempt: AccountWriteOutcome.firstAttempt }),
         ReminderDue.make({ stage: "1w", generation: second }),
         ChurnedEvent.make({ at: churnedAt }),
       ]);
@@ -489,7 +536,7 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preAccountResolution);
+      const replies = yield* ReleaseFixtures.decodeReplies(preAccountResolution);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -505,17 +552,22 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
 
   it.effect("resolve or complete a stored Finishing state as its first attempt", () =>
     Effect.gen(function* () {
-      const stored = yield* Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState))(
+      const stored = yield* Function.pipe(
         preAccountResolution.states.Finishing,
+        Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState)),
       );
 
       const context = decideAt(recheckedAt);
-      const decide = ClientOnboarding.definition.decide;
+      const { decide } = ClientOnboarding.definition;
 
       const resolve = yield* decidedWith("record")(
         decide.RequireAccountResolution(
           stored,
-          RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }),
+          RequireAccountResolution.make({
+            userId: target,
+            attempt: AccountWriteOutcome.firstAttempt,
+            reason: "missing-user",
+          }),
           context,
         ),
       );
@@ -524,11 +576,17 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
         resolve,
         complete: decide.CompleteOnboarding(
           stored,
-          CompleteOnboarding.make({ userId: target, attempt: firstAttempt }),
+          CompleteOnboarding.make({ userId: target, attempt: AccountWriteOutcome.firstAttempt }),
           context,
         ),
       }).toStrictEqual({
-        resolve: [AccountResolutionRequired.make({ at: recheckedAt, attempt: firstAttempt, reason: "missing-user" })],
+        resolve: [
+          AccountResolutionRequired.make({
+            at: recheckedAt,
+            attempt: AccountWriteOutcome.firstAttempt,
+            reason: "missing-user",
+          }),
+        ],
         complete: [OnboardingCompleted.make({ at: recheckedAt })],
       });
     }),
@@ -537,9 +595,9 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
 
 const ProgressBeforeAccountResolution = Schema.Struct({
   state: Schema.Literals(["not-started", "in-progress", "churned", "finishing", "completed"]),
-  profile: Schema.optionalKey(Profile),
-  termsAcceptedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  submittedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  profile: Profile.pipe(Schema.optionalKey),
+  termsAcceptedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
+  submittedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
   next: Schema.Array(Step),
 });
 
@@ -550,13 +608,13 @@ const FinishingBeforeAccountResolution = Schema.TaggedStruct("Finishing", {
 });
 
 describe("a client built before account-write outcomes", () => {
-  const unwritable = Finishing.make({
+  const unwritable = ClientOnboardingState.cases.Finishing.make({
     reminders: "active",
     profile,
     termsAcceptedAt,
     submittedAt,
-    accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
-      attempt: firstAttempt,
+    accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+      attempt: AccountWriteOutcome.firstAttempt,
       reason: "missing-user",
       at: recheckedAt,
     }),
@@ -564,13 +622,15 @@ describe("a client built before account-write outcomes", () => {
 
   it.effect("decodes a reply for an account that needs resolution as finishing, with no step to take", () =>
     Effect.gen(function* () {
-      const sent = yield* Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString))(
+      const sent = yield* Function.pipe(
         toProgress(unwritable),
+        Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString)),
       );
 
-      const decoded = yield* Schema.decodeEffect(
-        ProgressBeforeAccountResolution.pipe(Schema.toCodecJson, Schema.fromJsonString),
-      )(sent);
+      const decoded = yield* Function.pipe(
+        sent,
+        Schema.decodeEffect(ProgressBeforeAccountResolution.pipe(Schema.toCodecJson, Schema.fromJsonString)),
+      );
 
       expect({ sent, decoded }).toStrictEqual({
         sent:
@@ -584,13 +644,15 @@ describe("a client built before account-write outcomes", () => {
 
   it.effect("decodes a watched state for an account that needs resolution as its Finishing state", () =>
     Effect.gen(function* () {
-      const sent = yield* Schema.encodeEffect(ClientOnboardingState.pipe(Schema.toCodecJson, Schema.fromJsonString))(
+      const sent = yield* Function.pipe(
         unwritable,
+        Schema.encodeEffect(ClientOnboardingState.pipe(Schema.toCodecJson, Schema.fromJsonString)),
       );
 
-      const decoded = yield* Schema.decodeEffect(
-        FinishingBeforeAccountResolution.pipe(Schema.toCodecJson, Schema.fromJsonString),
-      )(sent);
+      const decoded = yield* Function.pipe(
+        sent,
+        Schema.decodeEffect(FinishingBeforeAccountResolution.pipe(Schema.toCodecJson, Schema.fromJsonString)),
+      );
 
       expect(decoded).toStrictEqual(FinishingBeforeAccountResolution.make({ profile, termsAcceptedAt, submittedAt }));
     }),
@@ -598,35 +660,41 @@ describe("a client built before account-write outcomes", () => {
 });
 
 describe("records a writer-enabled release stores, decoded by the same release with ACCOUNT_RESOLUTION unset", () => {
-  const secondAttempt = nextAttempt(firstAttempt);
+  const secondAttempt = AccountWriteOutcome.nextAttempt(AccountWriteOutcome.firstAttempt);
   const requiredAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
   const retriedAt = DateTime.makeUnsafe("2026-10-28T09:00:00Z");
   const abandonedAt = DateTime.makeUnsafe("2026-10-29T09:00:00Z");
 
-  const finishing = (accountWrite: AccountWriteOutcome) =>
-    Finishing.make({ reminders: "active", profile, termsAcceptedAt, submittedAt, accountWrite });
+  const finishing = (accountWrite: AccountWriteOutcome.AccountWriteOutcome) =>
+    ClientOnboardingState.cases.Finishing.make({
+      reminders: "active",
+      profile,
+      termsAcceptedAt,
+      submittedAt,
+      accountWrite,
+    });
 
   const finishingReply = { state: "finishing", profile, termsAcceptedAt, submittedAt } as const;
 
   it.effect("decode every stored state, event and reply", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(accountResolution);
-      const events = yield* decodeEvents(accountResolution);
-      const replies = yield* decodeReplies(accountResolution);
+      const states = yield* ReleaseFixtures.decodeStates(accountResolution);
+      const events = yield* ReleaseFixtures.decodeEvents(accountResolution);
+      const replies = yield* ReleaseFixtures.decodeReplies(accountResolution);
       const decoded = { states, events, replies };
 
       expect(decoded).toStrictEqual({
         states: {
           ResolutionRequired: finishing(
-            AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
+            AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+              attempt: AccountWriteOutcome.firstAttempt,
               reason: "missing-user",
               at: requiredAt,
             }),
           ),
-          Retried: finishing(AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt })),
+          Retried: finishing(AccountWriteOutcome.AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt })),
           Abandoned: finishing(
-            AccountWriteOutcome.cases.Abandoned.make({
+            AccountWriteOutcome.AccountWriteOutcome.cases.Abandoned.make({
               attempt: secondAttempt,
               reason: "disallowed-status",
               at: abandonedAt,
@@ -634,19 +702,23 @@ describe("records a writer-enabled release stores, decoded by the same release w
           ),
         },
         events: [
-          AccountResolutionRequired.make({ at: requiredAt, attempt: firstAttempt, reason: "missing-user" }),
+          AccountResolutionRequired.make({
+            at: requiredAt,
+            attempt: AccountWriteOutcome.firstAttempt,
+            reason: "missing-user",
+          }),
           AccountWriteRetried.make({
             at: retriedAt,
             attempt: secondAttempt,
-            requestId: AccountResolutionRequestId.make("retry-1"),
+            requestId: AccountWriteOutcome.AccountResolutionRequestId.make("retry-1"),
           }),
-          SubmissionRepeated.make({ at: retriedAt, attempt: secondAttempt }),
+          Submit.SubmissionRepeated.make({ at: retriedAt, attempt: secondAttempt }),
           AccountWriteRechecked.make({ at: retriedAt, attempt: secondAttempt }),
           AccountResolutionRequired.make({ at: retriedAt, attempt: secondAttempt, reason: "disallowed-status" }),
           AccountWriteAbandoned.make({
             at: abandonedAt,
             attempt: secondAttempt,
-            requestId: AccountResolutionRequestId.make("abandon-1"),
+            requestId: AccountWriteOutcome.AccountResolutionRequestId.make("abandon-1"),
           }),
           OnboardingCompleted.make({ at: abandonedAt }),
         ],
@@ -666,44 +738,42 @@ describe("records a writer-enabled release stores, decoded by the same release w
       const retried = yield* decodeState(accountResolution.states.Retried);
       const abandoned = yield* decodeState(accountResolution.states.Abandoned);
       const context = decideAt(abandonedAt);
-      const decide = ClientOnboarding.definition.decide;
-      const requestId = AccountResolutionRequestId.make("operator-1");
+      const { decide } = ClientOnboarding.definition;
+      const requestId = AccountWriteOutcome.AccountResolutionRequestId.make("operator-1");
 
       const refusals = yield* Effect.forEach(
         [required, retried, abandoned],
         (state) =>
           Effect.all(
             [
-              Effect.flip(
-                decidedWith("retry")(
-                  decide.RequireAccountResolution(
-                    state,
-                    RequireAccountResolution.make({ userId: target, attempt: secondAttempt, reason: "missing-user" }),
-                    context,
-                  ),
+              decidedWith("retry")(
+                decide.RequireAccountResolution(
+                  state,
+                  RequireAccountResolution.make({ userId: target, attempt: secondAttempt, reason: "missing-user" }),
+                  context,
                 ),
-              ),
-              Effect.flip(
-                decidedWith("retry")(
-                  decide.RetryAccountResolution(
-                    state,
-                    RetryAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
-                    context,
-                  ),
+              ).pipe(Effect.flip),
+              decidedWith("retry")(
+                decide.RetryAccountResolution(
+                  state,
+                  RetryAccountResolution.make({ userId: target, attempt: AccountWriteOutcome.firstAttempt, requestId }),
+                  context,
                 ),
-              ),
-              Effect.flip(
-                decidedWith("retry")(
-                  decide.AbandonAccountResolution(
-                    state,
-                    AbandonAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
-                    context,
-                  ),
+              ).pipe(Effect.flip),
+              decidedWith("retry")(
+                decide.AbandonAccountResolution(
+                  state,
+                  AbandonAccountResolution.make({
+                    userId: target,
+                    attempt: AccountWriteOutcome.firstAttempt,
+                    requestId,
+                  }),
+                  context,
                 ),
-              ),
+              ).pipe(Effect.flip),
             ],
             { concurrency: 1 },
-          ).pipe(Effect.map((refusedBy) => Array.map(refusedBy, ({ _tag }) => _tag))),
+          ).pipe(Effect.map((refusedBy) => Array.map(refusedBy, (error) => error._tag))),
         { concurrency: 1 },
       );
 
@@ -715,8 +785,9 @@ describe("records a writer-enabled release stores, decoded by the same release w
 
   it.effect("record a maintenance retry or abandonment as the stored events, with their wire fields", () =>
     Effect.gen(function* () {
-      const required = yield* Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState))(
+      const required = yield* Function.pipe(
         accountResolution.states.ResolutionRequired,
+        Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState)),
       );
 
       const requestId = MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
@@ -725,7 +796,12 @@ describe("records a writer-enabled release stores, decoded by the same release w
       const resolve = (action: "retry" | "abandon") => {
         const decision = ClientOnboarding.definition.decide.ResolveAccountResolution(
           required,
-          ResolveAccountResolution.make({ userId: target, action, attempt: firstAttempt, requestId }),
+          ResolveAccountResolution.make({
+            userId: target,
+            action,
+            attempt: AccountWriteOutcome.firstAttempt,
+            requestId,
+          }),
           context,
         );
 
@@ -742,7 +818,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
         concurrency: 1,
       });
 
-      const decoded = yield* decodeEvents({ ...accountResolution, events: encoded });
+      const decoded = yield* ReleaseFixtures.decodeEvents({ ...accountResolution, events: encoded });
 
       const [, storedRetry, , , , storedAbandonment] = accountResolution.events;
 
@@ -758,7 +834,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
         ],
         decoded: [
           AccountWriteRetried.make({ at: retriedAt, attempt: secondAttempt, requestId }),
-          AccountWriteAbandoned.make({ at: retriedAt, attempt: firstAttempt, requestId }),
+          AccountWriteAbandoned.make({ at: retriedAt, attempt: AccountWriteOutcome.firstAttempt, requestId }),
         ],
       });
     }),
@@ -766,21 +842,27 @@ describe("records a writer-enabled release stores, decoded by the same release w
 });
 
 describe("pre-account-case-retention fixtures, decoded with the current schemas", () => {
-  const secondAttempt = nextAttempt(firstAttempt);
+  const secondAttempt = AccountWriteOutcome.nextAttempt(AccountWriteOutcome.firstAttempt);
   const requiredAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
   const retriedAt = DateTime.makeUnsafe("2026-10-28T09:00:00Z");
   const failedAgainAt = DateTime.makeUnsafe("2026-10-28T09:00:05Z");
   const abandonedAt = DateTime.makeUnsafe("2026-10-29T09:00:00Z");
   const closedAt = DateTime.makeUnsafe("2026-10-29T10:00:00Z");
 
-  const finishing = (accountWrite: AccountWriteOutcome) =>
-    Finishing.make({ reminders: "active", profile, termsAcceptedAt, submittedAt, accountWrite });
+  const finishing = (accountWrite: AccountWriteOutcome.AccountWriteOutcome) =>
+    ClientOnboardingState.cases.Finishing.make({
+      reminders: "active",
+      profile,
+      termsAcceptedAt,
+      submittedAt,
+      accountWrite,
+    });
 
   const finishingReply = { state: "finishing", profile, termsAcceptedAt, submittedAt } as const;
 
   it.effect("decode every stored state, with no account case on Finishing or Completed", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preAccountCaseRetention);
+      const states = yield* ReleaseFixtures.decodeStates(preAccountCaseRetention);
 
       expect({
         states,
@@ -790,30 +872,44 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
         ),
       }).toStrictEqual({
         states: {
-          NotStarted: NotStarted.make({ reminders: "stopped" }),
-          NeedsProfile: NeedsProfile.make({ startedAt, generation: second, reminders: "active" }),
-          NeedsTerms: NeedsTerms.make({ profile, generation: second, reminders: "active" }),
-          ReadyToSubmit: ReadyToSubmit.make({ profile, termsAcceptedAt, generation: second, reminders: "active" }),
-          Pending: finishing(pendingFirstAttempt),
+          NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
+          NeedsProfile: ClientOnboardingState.cases.NeedsProfile.make({
+            startedAt,
+            generation: second,
+            reminders: "active",
+          }),
+          NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "active" }),
+          ReadyToSubmit: ClientOnboardingState.cases.ReadyToSubmit.make({
+            profile,
+            termsAcceptedAt,
+            generation: second,
+            reminders: "active",
+          }),
+          Pending: finishing(AccountWriteOutcome.pendingFirstAttempt),
           ResolutionRequired: finishing(
-            AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
+            AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+              attempt: AccountWriteOutcome.firstAttempt,
               reason: "missing-user",
               at: requiredAt,
             }),
           ),
-          Retried: finishing(AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt })),
+          Retried: finishing(AccountWriteOutcome.AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt })),
           Abandoned: finishing(
-            AccountWriteOutcome.cases.Abandoned.make({
+            AccountWriteOutcome.AccountWriteOutcome.cases.Abandoned.make({
               attempt: secondAttempt,
               reason: "disallowed-status",
               at: abandonedAt,
             }),
           ),
-          Completed: Completed.make({ profile, termsAcceptedAt, submittedAt, completedAt: closedAt }),
-          Churned: Churned.make({
+          Completed: ClientOnboardingState.cases.Completed.make({
+            profile,
+            termsAcceptedAt,
+            submittedAt,
+            completedAt: closedAt,
+          }),
+          Churned: ClientOnboardingState.cases.Churned.make({
             churnedAt,
-            resume: NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
+            resume: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: second, reminders: "stopped" }),
           }),
         },
         cases: [false, false, false, false, false],
@@ -823,27 +919,31 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
 
   it.effect("decode every stored event", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preAccountCaseRetention);
+      const events = yield* ReleaseFixtures.decodeEvents(preAccountCaseRetention);
 
       expect(events).toStrictEqual([
         OnboardingStarted.make({ at: startedAt }),
         RemindersStopped.make({ at: stoppedAt }),
         ProfileSaved.make({ profile }),
         TermsAccepted.make({ at: termsAcceptedAt }),
-        OnboardingSubmitted.make({ at: submittedAt }),
-        AccountResolutionRequired.make({ at: requiredAt, attempt: firstAttempt, reason: "missing-user" }),
+        Submit.OnboardingSubmitted.make({ at: submittedAt }),
+        AccountResolutionRequired.make({
+          at: requiredAt,
+          attempt: AccountWriteOutcome.firstAttempt,
+          reason: "missing-user",
+        }),
         AccountWriteRetried.make({
           at: retriedAt,
           attempt: secondAttempt,
-          requestId: AccountResolutionRequestId.make("retry-1"),
+          requestId: AccountWriteOutcome.AccountResolutionRequestId.make("retry-1"),
         }),
-        SubmissionRepeated.make({ at: repeatedAt, attempt: secondAttempt }),
+        Submit.SubmissionRepeated.make({ at: repeatedAt, attempt: secondAttempt }),
         AccountWriteRechecked.make({ at: recheckedAt, attempt: secondAttempt }),
         AccountResolutionRequired.make({ at: failedAgainAt, attempt: secondAttempt, reason: "disallowed-status" }),
         AccountWriteAbandoned.make({
           at: abandonedAt,
           attempt: secondAttempt,
-          requestId: AccountResolutionRequestId.make("abandon-1"),
+          requestId: AccountWriteOutcome.AccountResolutionRequestId.make("abandon-1"),
         }),
         OnboardingCompleted.make({ at: closedAt }),
         ReminderDue.make({ stage: "1w", generation: second }),
@@ -855,7 +955,7 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preAccountCaseRetention);
+      const replies = yield* ReleaseFixtures.decodeReplies(preAccountCaseRetention);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -874,8 +974,9 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
 
   it.effect("open the account case at the next permanent failure of a stored Finishing state that has none", () =>
     Effect.gen(function* () {
-      const retried = yield* Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState))(
+      const retried = yield* Function.pipe(
         preAccountCaseRetention.states.Retried,
+        Schema.decodeEffect(Schema.toCodecJson(ClientOnboardingState)),
       );
 
       const failed = ClientOnboarding.definition.evolve.AccountResolutionRequired(
@@ -892,17 +993,20 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
       );
 
       expect(failed).toStrictEqual(
-        Finishing.make({
+        ClientOnboardingState.cases.Finishing.make({
           reminders: "active",
           profile,
           termsAcceptedAt,
           submittedAt,
-          accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
+          accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
             attempt: secondAttempt,
             reason: "disallowed-status",
             at: failedAgainAt,
           }),
-          case: AccountCase.make({ openedAt: failedAgainAt, openedSeq: AccountCaseSeq.make(9) }),
+          case: AccountCase.AccountCase.make({
+            openedAt: failedAgainAt,
+            openedSeq: AccountCase.AccountCaseSeq.make(9),
+          }),
         }),
       );
     }),
@@ -911,23 +1015,23 @@ describe("pre-account-case-retention fixtures, decoded with the current schemas"
 
 const ProgressBeforeRetention = Schema.Struct({
   state: Schema.Literals(["not-started", "in-progress", "churned", "finishing", "completed"]),
-  profile: Schema.optionalKey(Profile),
-  termsAcceptedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  submittedAt: Schema.optionalKey(Schema.DateTimeUtc),
-  accountWrite: Schema.optionalKey(Schema.Literals(["pending", "resolution-required", "abandoned"])),
+  profile: Profile.pipe(Schema.optionalKey),
+  termsAcceptedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
+  submittedAt: Schema.DateTimeUtc.pipe(Schema.optionalKey),
+  accountWrite: Schema.Literals(["pending", "resolution-required", "abandoned"]).pipe(Schema.optionalKey),
   next: Schema.Array(Step),
 });
 
 const StateBeforeRetention = Schema.Union([
-  NotStarted,
-  NeedsProfile,
-  NeedsTerms,
-  ReadyToSubmit,
+  ClientOnboardingState.cases.NotStarted,
+  ClientOnboardingState.cases.NeedsProfile,
+  ClientOnboardingState.cases.NeedsTerms,
+  ClientOnboardingState.cases.ReadyToSubmit,
   Schema.TaggedStruct("Finishing", {
     profile: Profile,
     termsAcceptedAt: Schema.DateTimeUtc,
     submittedAt: Schema.DateTimeUtc,
-    accountWrite: StoredAccountWriteOutcome,
+    accountWrite: AccountWriteOutcome.StoredAccountWriteOutcome,
   }),
   Schema.TaggedStruct("Completed", {
     profile: Profile,
@@ -935,7 +1039,7 @@ const StateBeforeRetention = Schema.Union([
     submittedAt: Schema.DateTimeUtc,
     completedAt: Schema.DateTimeUtc,
   }),
-  Churned,
+  ClientOnboardingState.cases.Churned,
 ]);
 
 type ClientStepRejection = StepNotAllowed | OnboardingForbidden;
@@ -952,18 +1056,18 @@ describe("an Expired state a writer release stores, read by this release", () =>
     reminders: "active",
     expiredAt: DateTime.makeUnsafe("2026-11-26T10:00:05Z"),
     caseOpenedAt: DateTime.makeUnsafe("2026-10-27T10:00:05Z"),
-    erasedThrough: ErasedThrough.make(12),
+    erasedThrough: AccountCase.ErasedThrough.make(12),
   });
 
   it.effect("decodes with no profile, replies not-started with no step to take, and inspects as Expired", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(accountCaseRetention);
-      const replies = yield* decodeReplies(accountCaseRetention);
+      const states = yield* ReleaseFixtures.decodeStates(accountCaseRetention);
+      const replies = yield* ReleaseFixtures.decodeReplies(accountCaseRetention);
 
       expect({
         states,
         replies,
-        diagnosis: Record.map(states, (state) => diagnose(state, accountCaseTimings)._tag),
+        diagnosis: Record.map(states, (state) => diagnose(state, AccountCase.accountCaseTimings)._tag),
       }).toStrictEqual({
         states: { Expired: expired },
         replies: { Expired: { state: "not-started", next: [] } },
@@ -974,13 +1078,15 @@ describe("an Expired state a writer release stores, read by this release", () =>
 
   it.effect("is replied to a client built before retention as not-started", () =>
     Effect.gen(function* () {
-      const sent = yield* Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString))(
+      const sent = yield* Function.pipe(
         toProgress(expired),
+        Schema.encodeEffect(Progress.pipe(Schema.toCodecJson, Schema.fromJsonString)),
       );
 
-      const decoded = yield* Schema.decodeEffect(
-        ProgressBeforeRetention.pipe(Schema.toCodecJson, Schema.fromJsonString),
-      )(sent);
+      const decoded = yield* Function.pipe(
+        sent,
+        Schema.decodeEffect(ProgressBeforeRetention.pipe(Schema.toCodecJson, Schema.fromJsonString)),
+      );
 
       expect({ sent, decoded }).toStrictEqual({
         sent: '{"state":"not-started","next":[]}',
@@ -993,10 +1099,10 @@ describe("an Expired state a writer release stores, read by this release", () =>
     "fails the state decode of a Worker or a watching tab built before retention, so rollback stops here and this www-app deploys before any release stores Expired",
     () =>
       Effect.gen(function* () {
-        const failure = yield* Effect.flip(
-          Schema.decodeEffect(Schema.toCodecJson(StateBeforeRetention))(accountCaseRetention.states.Expired, {
-            reportInput: true,
-          }),
+        const failure = yield* Function.pipe(
+          accountCaseRetention.states.Expired,
+          Schema.decodeEffect(Schema.toCodecJson(StateBeforeRetention), { reportInput: true }),
+          Effect.flip,
         );
 
         const { input } = failure.issue;
@@ -1010,20 +1116,20 @@ describe("an Expired state a writer release stores, read by this release", () =>
 
   it.effect("refuses each step that would change progress, records a stop, and nothing for any other command", () =>
     Effect.gen(function* () {
-      const decide = ClientOnboarding.definition.decide;
+      const { decide } = ClientOnboarding.definition;
       const context = decideAt(resumedAt);
-      const requestId = AccountResolutionRequestId.make("operator-1");
+      const requestId = AccountWriteOutcome.AccountResolutionRequestId.make("operator-1");
       const refusal = (step: Step) => StepNotAllowed.make({ step, progress: { state: "not-started", next: [] } });
 
       const steps = yield* Effect.all(
         {
           start: asSam(decide.StartOnboarding(expired, StartOnboarding.make({ userId: target }), context)),
           stop: asSam(decide.StopReminders(expired, StopReminders.make({ userId: target }), context)),
-          profile: Effect.flip(
-            asSam(decide.SaveProfile(expired, SaveProfile.make({ userId: target, profile }), context)),
+          profile: asSam(decide.SaveProfile(expired, SaveProfile.make({ userId: target, profile }), context)).pipe(
+            Effect.flip,
           ),
-          terms: Effect.flip(asSam(decide.AcceptTerms(expired, AcceptTerms.make({ userId: target }), context))),
-          submit: Effect.flip(asSam(decide.Submit(expired, Submit.make({ userId: target }), context))),
+          terms: asSam(decide.AcceptTerms(expired, AcceptTerms.make({ userId: target }), context)).pipe(Effect.flip),
+          submit: asSam(decide.Submit(expired, Submit.Submit.make({ userId: target }), context)).pipe(Effect.flip),
         },
         { concurrency: 1 },
       );
@@ -1033,21 +1139,25 @@ describe("an Expired state a writer release stores, read by this release", () =>
           require: decidedWith("record")(
             decide.RequireAccountResolution(
               expired,
-              RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }),
+              RequireAccountResolution.make({
+                userId: target,
+                attempt: AccountWriteOutcome.firstAttempt,
+                reason: "missing-user",
+              }),
               context,
             ),
           ),
           retry: decidedWith("record")(
             decide.RetryAccountResolution(
               expired,
-              RetryAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
+              RetryAccountResolution.make({ userId: target, attempt: AccountWriteOutcome.firstAttempt, requestId }),
               context,
             ),
           ),
           abandon: decidedWith("record")(
             decide.AbandonAccountResolution(
               expired,
-              AbandonAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
+              AbandonAccountResolution.make({ userId: target, attempt: AccountWriteOutcome.firstAttempt, requestId }),
               context,
             ),
           ),
@@ -1060,17 +1170,17 @@ describe("an Expired state a writer release stores, read by this release", () =>
         ResolveAccountResolution.make({
           userId: target,
           action: "retry",
-          attempt: firstAttempt,
+          attempt: AccountWriteOutcome.firstAttempt,
           requestId: MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"),
         }),
         context,
       );
 
-      const refusedMaintenance = yield* Effect.flip(
+      const refusedMaintenance = yield* (
         Effect.isEffect(maintenance)
           ? Effect.provideService(maintenance, AccountResolutionAuthority, "record")
-          : Effect.die("ResolveAccountResolution decided without an Effect"),
-      );
+          : Effect.die("ResolveAccountResolution decided without an Effect")
+      ).pipe(Effect.flip);
 
       expect({
         steps,
@@ -1078,7 +1188,7 @@ describe("an Expired state a writer release stores, read by this release", () =>
         scheduled: {
           complete: decide.CompleteOnboarding(
             expired,
-            CompleteOnboarding.make({ userId: target, attempt: firstAttempt }),
+            CompleteOnboarding.make({ userId: target, attempt: AccountWriteOutcome.firstAttempt }),
             context,
           ),
           recheck: decide.RecheckAccountWrite(expired, RecheckAccountWrite.make({ userId: target }), context),
@@ -1108,62 +1218,64 @@ describe("an Expired state a writer release stores, read by this release", () =>
 
 describe("account case timer events a writer release stores", () => {
   const openedAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
-  const openedSeq = AccountCaseSeq.make(4);
+  const openedSeq = AccountCase.AccountCaseSeq.make(4);
   const expiredAt = DateTime.makeUnsafe("2026-11-26T10:00:05Z");
 
   it.effect("decode with this release", () =>
-    Effect.gen(function* () {
-      const events = yield* decodeEvents(accountCaseTimers);
-
-      expect(events).toStrictEqual([
-        AccountCaseReviewDue.make({ stage: "review", openedSeq, openedAt }),
-        AccountCaseReviewDue.make({ stage: "final-notice", openedSeq, openedAt }),
-        AccountCaseExpired.make({ at: expiredAt, openedSeq, openedAt, outcome: "unresolved" }),
-        AccountCaseExpired.make({ at: expiredAt, openedSeq, openedAt, outcome: "resolved" }),
-      ]);
-    }),
+    ReleaseFixtures.decodeEvents(accountCaseTimers).pipe(
+      Effect.map((events) => {
+        expect(events).toStrictEqual([
+          AccountCaseReviewDue.make({ stage: "review", openedSeq, openedAt }),
+          AccountCaseReviewDue.make({ stage: "final-notice", openedSeq, openedAt }),
+          AccountCaseExpired.make({ at: expiredAt, openedSeq, openedAt, outcome: "unresolved" }),
+          AccountCaseExpired.make({ at: expiredAt, openedSeq, openedAt, outcome: "resolved" }),
+        ]);
+      }),
+    ),
   );
 
   it.effect("leave stored review and expiry jobs that this release refuses, because they name no userId", () =>
-    Effect.gen(function* () {
-      const refused = yield* refuseCommands(accountCaseTimers);
-
-      expect(refused).toStrictEqual([
-        { refused: "ReviewAccountCase", message: missingUserId },
-        { refused: "ReviewAccountCase", message: missingUserId },
-        { refused: "ExpireAccountCase", message: missingUserId },
-      ]);
-    }),
+    ReleaseFixtures.refuseCommands(accountCaseTimers).pipe(
+      Effect.map((refused) => {
+        expect(refused).toStrictEqual([
+          { refused: "ReviewAccountCase", message: missingUserId },
+          { refused: "ReviewAccountCase", message: missingUserId },
+          { refused: "ExpireAccountCase", message: missingUserId },
+        ]);
+      }),
+    ),
   );
 
   it.effect("fail the event decode of a release built before the timers, so rollback stops at this release", () =>
-    Effect.gen(function* () {
-      const EventBeforeTimers = Schema.Union(
-        Array.filter(
-          ClientOnboarding.definition.events,
-          (event) => event !== AccountCaseReviewDue && event !== AccountCaseExpired,
+    Effect.forEach(
+      accountCaseTimers.events,
+      (event) =>
+        Function.pipe(
+          event,
+          Schema.decodeEffect(
+            Schema.toCodecJson(
+              Schema.Union(
+                Array.filter(
+                  ClientOnboarding.definition.events,
+                  (member) => member !== AccountCaseReviewDue && member !== AccountCaseExpired,
+                ),
+              ),
+            ),
+            { reportInput: true },
+          ),
+          Effect.flip,
         ),
-      );
-
-      const refused = yield* Effect.forEach(
-        accountCaseTimers.events,
-        (event) =>
-          Effect.flip(Schema.decodeEffect(Schema.toCodecJson(EventBeforeTimers))(event, { reportInput: true })),
-        { concurrency: 1 },
-      );
-
-      expect(
-        Array.map(refused, ({ issue }) => ({
-          issue: issue._tag,
-          refused: Predicate.hasProperty(issue.input, "_tag") ? issue.input._tag : issue.input,
-        })),
-      ).toStrictEqual([
-        { issue: "AnyOf", refused: "AccountCaseReviewDue" },
-        { issue: "AnyOf", refused: "AccountCaseReviewDue" },
-        { issue: "AnyOf", refused: "AccountCaseExpired" },
-        { issue: "AnyOf", refused: "AccountCaseExpired" },
-      ]);
-    }),
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map((refused) => {
+        expect(refusedTags(refused)).toStrictEqual([
+          { issue: "AnyOf", refused: "AccountCaseReviewDue" },
+          { issue: "AnyOf", refused: "AccountCaseReviewDue" },
+          { issue: "AnyOf", refused: "AccountCaseExpired" },
+          { issue: "AnyOf", refused: "AccountCaseExpired" },
+        ]);
+      }),
+    ),
   );
 });
 
@@ -1171,28 +1283,28 @@ describe("case erasure records a writer release stores", () => {
   const openedAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
   const expiredAt = DateTime.makeUnsafe("2026-11-26T10:00:05Z");
   const erasedAt = DateTime.makeUnsafe("2026-11-26T10:00:06Z");
-  const through = ErasedThrough.make(8);
+  const through = AccountCase.ErasedThrough.make(8);
 
   it.effect(
     "decode with this release, keeping a stopped reminder preference on Finishing and Expired, but not the job",
     () =>
       Effect.gen(function* () {
-        const states = yield* decodeStates(caseErasure);
-        const events = yield* decodeEvents(caseErasure);
-        const commands = yield* refuseCommands(caseErasure);
+        const states = yield* ReleaseFixtures.decodeStates(caseErasure);
+        const events = yield* ReleaseFixtures.decodeEvents(caseErasure);
+        const commands = yield* ReleaseFixtures.refuseCommands(caseErasure);
 
         expect({ states, events, commands }).toStrictEqual({
           states: {
-            Finishing: Finishing.make({
+            Finishing: ClientOnboardingState.cases.Finishing.make({
               profile,
               termsAcceptedAt,
               submittedAt,
-              accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
-                attempt: firstAttempt,
+              accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+                attempt: AccountWriteOutcome.firstAttempt,
                 reason: "missing-user",
                 at: openedAt,
               }),
-              case: AccountCase.make({ openedAt, openedSeq: AccountCaseSeq.make(5) }),
+              case: AccountCase.AccountCase.make({ openedAt, openedSeq: AccountCase.AccountCaseSeq.make(5) }),
               reminders: "stopped",
             }),
             Expired: ClientOnboardingState.cases.Expired.make({
@@ -1210,12 +1322,12 @@ describe("case erasure records a writer release stores", () => {
 
   it.effect("start the stored Expired workflow over with its stopped preference once its erase is confirmed", () =>
     Effect.gen(function* () {
-      const { Expired: expired } = yield* decodeStates(caseErasure);
-      const [erased] = yield* decodeEvents(caseErasure);
+      const { Expired } = yield* ReleaseFixtures.decodeStates(caseErasure);
+      const [erased] = yield* ReleaseFixtures.decodeEvents(caseErasure);
 
       const restarted =
-        expired !== undefined && Predicate.isTagged(erased, "CaseErased")
-          ? ClientOnboarding.definition.evolve.CaseErased(expired, erased, {
+        Expired !== undefined && Predicate.isTagged(erased, "CaseErased")
+          ? ClientOnboarding.definition.evolve.CaseErased(Expired, erased, {
               id: UserId.make("u-sam"),
               stream: "ClientOnboarding/u-sam",
               seq: 9,
@@ -1225,52 +1337,58 @@ describe("case erasure records a writer release stores", () => {
             })
           : undefined;
 
-      expect(restarted).toStrictEqual(NotStarted.make({ reminders: "stopped" }));
+      expect(restarted).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }));
     }),
   );
 
   it.effect("fail the event decode of a release built before the erasure, so rollback stops at this release", () =>
-    Effect.gen(function* () {
-      const EventBeforeErasure = Schema.Union(
-        Array.filter(ClientOnboarding.definition.events, (event) => event !== CaseErased),
-      );
-
-      const refused = yield* Effect.forEach(
-        caseErasure.events,
-        (event) =>
-          Effect.flip(Schema.decodeEffect(Schema.toCodecJson(EventBeforeErasure))(event, { reportInput: true })),
-        { concurrency: 1 },
-      );
-
-      expect(
-        Array.map(refused, ({ issue }) => ({
-          issue: issue._tag,
-          refused: Predicate.hasProperty(issue.input, "_tag") ? issue.input._tag : issue.input,
-        })),
-      ).toStrictEqual([{ issue: "AnyOf", refused: "CaseErased" }]);
-    }),
+    Effect.forEach(
+      caseErasure.events,
+      (event) =>
+        Function.pipe(
+          event,
+          Schema.decodeEffect(
+            Schema.toCodecJson(
+              Schema.Union(Array.filter(ClientOnboarding.definition.events, (member) => member !== CaseErased)),
+            ),
+            { reportInput: true },
+          ),
+          Effect.flip,
+        ),
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map((refused) => {
+        expect(refusedTags(refused)).toStrictEqual([{ issue: "AnyOf", refused: "CaseErased" }]);
+      }),
+    ),
   );
 });
 
 const refusedTags = (failures: ReadonlyArray<Schema.SchemaError>) =>
-  Array.map(failures, ({ issue }) => ({
-    issue: issue._tag,
-    refused: Predicate.hasProperty(issue.input, "_tag") ? issue.input._tag : issue.input,
+  Array.map(failures, (failure) => ({
+    issue: failure.issue._tag,
+    refused: Predicate.hasProperty(failure.issue.input, "_tag") ? failure.issue.input._tag : failure.issue.input,
   }));
 
 describe("pre-account-deletion fixtures, decoded with the current schemas", () => {
   const generation = Generation.make(4);
-  const openedSeq = AccountCaseSeq.make(6);
+  const openedSeq = AccountCase.AccountCaseSeq.make(6);
   const openedAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
   const closedAt = DateTime.makeUnsafe("2026-10-29T10:00:00Z");
   const expiredAt = DateTime.makeUnsafe("2026-11-26T10:00:05Z");
   const deletedAt = DateTime.makeUnsafe("2026-12-02T09:00:00Z");
-  const accountCase = AccountCase.make({ openedAt, openedSeq });
-  const secondAttempt = nextAttempt(firstAttempt);
+  const accountCase = AccountCase.AccountCase.make({ openedAt, openedSeq });
+  const secondAttempt = AccountWriteOutcome.nextAttempt(AccountWriteOutcome.firstAttempt);
   const finished = { profile, termsAcceptedAt, submittedAt };
   const finishedReply = { state: "finishing", profile, termsAcceptedAt, submittedAt } as const;
   const completedReply = { state: "completed", profile, termsAcceptedAt, submittedAt, next: [] } as const;
-  const readyToSubmit = ReadyToSubmit.make({ profile, termsAcceptedAt, generation, reminders: "stopped" });
+
+  const readyToSubmit = ClientOnboardingState.cases.ReadyToSubmit.make({
+    profile,
+    termsAcceptedAt,
+    generation,
+    reminders: "stopped",
+  });
 
   const envelope = (seq: number) => ({
     id: UserId.make("u-sam"),
@@ -1283,17 +1401,21 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
 
   it.effect("decode every stored state", () =>
     Effect.gen(function* () {
-      const states = yield* decodeStates(preAccountDeletion);
+      const states = yield* ReleaseFixtures.decodeStates(preAccountDeletion);
 
       expect(states).toStrictEqual({
-        NotStarted: NotStarted.make({ reminders: "stopped" }),
-        NeedsProfile: NeedsProfile.make({ startedAt, generation, reminders: "active" }),
-        NeedsTerms: NeedsTerms.make({ profile, generation, reminders: "active" }),
+        NotStarted: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
+        NeedsProfile: ClientOnboardingState.cases.NeedsProfile.make({ startedAt, generation, reminders: "active" }),
+        NeedsTerms: ClientOnboardingState.cases.NeedsTerms.make({ profile, generation, reminders: "active" }),
         ReadyToSubmit: readyToSubmit,
-        Pending: Finishing.make({ ...finished, accountWrite: pendingFirstAttempt, reminders: "active" }),
-        ResolutionRequired: Finishing.make({
+        Pending: ClientOnboardingState.cases.Finishing.make({
           ...finished,
-          accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
+          accountWrite: AccountWriteOutcome.pendingFirstAttempt,
+          reminders: "active",
+        }),
+        ResolutionRequired: ClientOnboardingState.cases.Finishing.make({
+          ...finished,
+          accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
             attempt: secondAttempt,
             reason: "missing-user",
             at: openedAt,
@@ -1301,9 +1423,9 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
           case: accountCase,
           reminders: "stopped",
         }),
-        Abandoned: Finishing.make({
+        Abandoned: ClientOnboardingState.cases.Finishing.make({
           ...finished,
-          accountWrite: AccountWriteOutcome.cases.Abandoned.make({
+          accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.Abandoned.make({
             attempt: secondAttempt,
             reason: "disallowed-status",
             at: openedAt,
@@ -1311,13 +1433,17 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
           case: accountCase,
           reminders: "active",
         }),
-        Completed: Completed.make({ ...finished, completedAt: closedAt }),
-        CompletedWithCase: Completed.make({ ...finished, completedAt: closedAt, case: accountCase }),
-        Churned: Churned.make({ churnedAt, resume: readyToSubmit }),
+        Completed: ClientOnboardingState.cases.Completed.make({ ...finished, completedAt: closedAt }),
+        CompletedWithCase: ClientOnboardingState.cases.Completed.make({
+          ...finished,
+          completedAt: closedAt,
+          case: accountCase,
+        }),
+        Churned: ClientOnboardingState.cases.Churned.make({ churnedAt, resume: readyToSubmit }),
         Expired: ClientOnboardingState.cases.Expired.make({
           expiredAt,
           caseOpenedAt: openedAt,
-          erasedThrough: ErasedThrough.make(9),
+          erasedThrough: AccountCase.ErasedThrough.make(9),
           reminders: "stopped",
         }),
       });
@@ -1326,27 +1452,31 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
 
   it.effect("decode every stored event, and refuse every scheduled job, which names no userId", () =>
     Effect.gen(function* () {
-      const events = yield* decodeEvents(preAccountDeletion);
-      const commands = yield* refuseCommands(preAccountDeletion);
+      const events = yield* ReleaseFixtures.decodeEvents(preAccountDeletion);
+      const commands = yield* ReleaseFixtures.refuseCommands(preAccountDeletion);
 
       expect({ events, commands }).toStrictEqual({
         events: [
           OnboardingStarted.make({ at: startedAt }),
           ProfileSaved.make({ profile }),
           TermsAccepted.make({ at: termsAcceptedAt }),
-          OnboardingSubmitted.make({ at: submittedAt }),
-          SubmissionRepeated.make({ at: submittedAt, attempt: firstAttempt }),
-          AccountWriteRechecked.make({ at: submittedAt, attempt: firstAttempt }),
-          AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
+          Submit.OnboardingSubmitted.make({ at: submittedAt }),
+          Submit.SubmissionRepeated.make({ at: submittedAt, attempt: AccountWriteOutcome.firstAttempt }),
+          AccountWriteRechecked.make({ at: submittedAt, attempt: AccountWriteOutcome.firstAttempt }),
+          AccountResolutionRequired.make({
+            at: openedAt,
+            attempt: AccountWriteOutcome.firstAttempt,
+            reason: "missing-user",
+          }),
           AccountWriteRetried.make({
             at: openedAt,
             attempt: secondAttempt,
-            requestId: AccountResolutionRequestId.make("retry-1"),
+            requestId: AccountWriteOutcome.AccountResolutionRequestId.make("retry-1"),
           }),
           AccountWriteAbandoned.make({
             at: openedAt,
             attempt: secondAttempt,
-            requestId: AccountResolutionRequestId.make("abandon-1"),
+            requestId: AccountWriteOutcome.AccountResolutionRequestId.make("abandon-1"),
           }),
           OnboardingCompleted.make({ at: closedAt }),
           ReminderDue.make({ stage: "1m", generation }),
@@ -1355,7 +1485,7 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
           RemindersStopped.make({ at: churnedAt }),
           AccountCaseReviewDue.make({ stage: "final-notice", openedSeq, openedAt }),
           AccountCaseExpired.make({ at: expiredAt, openedSeq, openedAt, outcome: "unresolved" }),
-          CaseErased.make({ at: expiredAt, through: ErasedThrough.make(9) }),
+          CaseErased.make({ at: expiredAt, through: AccountCase.ErasedThrough.make(9) }),
         ],
         commands: [
           { refused: "RecheckAccountWrite", message: missingUserId },
@@ -1370,7 +1500,7 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
 
   it.effect("decode the Progress reply of every state", () =>
     Effect.gen(function* () {
-      const replies = yield* decodeReplies(preAccountDeletion);
+      const replies = yield* ReleaseFixtures.decodeReplies(preAccountDeletion);
 
       expect(replies).toEqual({
         NotStarted: { state: "not-started", next: ["profile"] },
@@ -1392,32 +1522,33 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
     "delete every stored state, and expire each stored incomplete or churned one, to a state without a profile",
     () =>
       Effect.gen(function* () {
-        const states = yield* decodeStates(preAccountDeletion);
+        const states = yield* ReleaseFixtures.decodeStates(preAccountDeletion);
         const { evolve } = ClientOnboarding.definition;
 
         const deleted = Record.map(states, (state) =>
           evolve.AccountDeletionRequested(state, AccountDeletionRequested.make({ at: deletedAt }), envelope(12)),
         );
 
-        const expired = Record.map(
-          Record.filter(states, (state) =>
-            ["NeedsProfile", "NeedsTerms", "ReadyToSubmit", "Churned"].includes(state._tag),
+        const expired = Function.pipe(
+          states,
+          Record.filter(ClientOnboardingState.isAnyOf(["NeedsProfile", "NeedsTerms", "ReadyToSubmit", "Churned"])),
+          Record.map((state) =>
+            evolve.WorkflowExpired(state, WorkflowExpired.make({ generation, at: deletedAt }), envelope(12)),
           ),
-          (state) => evolve.WorkflowExpired(state, WorkflowExpired.make({ generation, at: deletedAt }), envelope(12)),
         );
 
         const tombstone = ClientOnboardingState.cases.Deleted.make({
           requestedAt: deletedAt,
-          erasedThrough: ErasedThrough.make(12),
+          erasedThrough: AccountCase.ErasedThrough.make(12),
         });
 
         expect({ deleted, expired }).toStrictEqual({
           deleted: Record.map(states, () => tombstone),
           expired: {
-            NeedsProfile: NotStarted.make({ reminders: "active" }),
-            NeedsTerms: NotStarted.make({ reminders: "active" }),
-            ReadyToSubmit: NotStarted.make({ reminders: "stopped" }),
-            Churned: NotStarted.make({ reminders: "stopped" }),
+            NeedsProfile: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
+            NeedsTerms: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
+            ReadyToSubmit: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
+            Churned: ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" }),
           },
         });
       }),
@@ -1432,10 +1563,10 @@ describe("account deletion and workflow expiry records a writer release stores",
     "decode with this release but the job, reply not-started with no step to take, and inspect as Deleted",
     () =>
       Effect.gen(function* () {
-        const states = yield* decodeStates(accountDeletion);
-        const events = yield* decodeEvents(accountDeletion);
-        const commands = yield* refuseCommands(accountDeletion);
-        const replies = yield* decodeReplies(accountDeletion);
+        const states = yield* ReleaseFixtures.decodeStates(accountDeletion);
+        const events = yield* ReleaseFixtures.decodeEvents(accountDeletion);
+        const commands = yield* ReleaseFixtures.refuseCommands(accountDeletion);
+        const replies = yield* ReleaseFixtures.decodeReplies(accountDeletion);
 
         expect({
           states,
@@ -1443,10 +1574,13 @@ describe("account deletion and workflow expiry records a writer release stores",
           commands,
           replies,
           progress: Record.map(states, toProgress),
-          diagnosis: Record.map(states, (state) => diagnose(state, accountCaseTimings)._tag),
+          diagnosis: Record.map(states, (state) => diagnose(state, AccountCase.accountCaseTimings)._tag),
         }).toStrictEqual({
           states: {
-            Deleted: ClientOnboardingState.cases.Deleted.make({ requestedAt, erasedThrough: ErasedThrough.make(7) }),
+            Deleted: ClientOnboardingState.cases.Deleted.make({
+              requestedAt,
+              erasedThrough: AccountCase.ErasedThrough.make(7),
+            }),
           },
           events: [
             AccountDeletionRequested.make({ at: requestedAt }),
@@ -1464,45 +1598,66 @@ describe("account deletion and workflow expiry records a writer release stores",
     "fail the state, event and job decode of a release built before them, so rollback stops at this release and this www-app and CLI deploy before any release stores them",
     () =>
       Effect.gen(function* () {
-        const StateBeforeDeletion = Schema.Union(
-          Array.filter(
-            Record.values(ClientOnboardingState.cases),
-            (member) => member !== ClientOnboardingState.cases.Deleted,
-          ),
-        );
-
-        const EventBeforeDeletion = Schema.Union(
-          Array.filter(
-            ClientOnboarding.definition.events,
-            (event) => event !== AccountDeletionRequested && event !== WorkflowExpired,
-          ),
-        );
-
-        const CommandBeforeDeletion = Schema.Union(
-          Array.filter(
-            ClientOnboarding.definition.commands,
-            (command) => command !== ExpireWorkflow && command !== DeleteAccount,
-          ),
-        );
-
         const states = yield* Effect.forEach(
           Record.values(accountDeletion.states),
           (state) =>
-            Effect.flip(Schema.decodeEffect(Schema.toCodecJson(StateBeforeDeletion))(state, { reportInput: true })),
+            Function.pipe(
+              state,
+              Schema.decodeEffect(
+                Schema.toCodecJson(
+                  Schema.Union(
+                    Array.filter(
+                      Record.values(ClientOnboardingState.cases),
+                      (member) => member !== ClientOnboardingState.cases.Deleted,
+                    ),
+                  ),
+                ),
+                { reportInput: true },
+              ),
+              Effect.flip,
+            ),
           { concurrency: 1 },
         );
 
         const events = yield* Effect.forEach(
           accountDeletion.events,
           (event) =>
-            Effect.flip(Schema.decodeEffect(Schema.toCodecJson(EventBeforeDeletion))(event, { reportInput: true })),
+            Function.pipe(
+              event,
+              Schema.decodeEffect(
+                Schema.toCodecJson(
+                  Schema.Union(
+                    Array.filter(
+                      ClientOnboarding.definition.events,
+                      (member) => member !== AccountDeletionRequested && member !== WorkflowExpired,
+                    ),
+                  ),
+                ),
+                { reportInput: true },
+              ),
+              Effect.flip,
+            ),
           { concurrency: 1 },
         );
 
         const commands = yield* Effect.forEach(
           accountDeletion.commands,
           (command) =>
-            Effect.flip(Schema.decodeEffect(Schema.toCodecJson(CommandBeforeDeletion))(command, { reportInput: true })),
+            Function.pipe(
+              command,
+              Schema.decodeEffect(
+                Schema.toCodecJson(
+                  Schema.Union(
+                    Array.filter(
+                      ClientOnboarding.definition.commands,
+                      (member) => member !== ExpireWorkflow && member !== DeleteAccount,
+                    ),
+                  ),
+                ),
+                { reportInput: true },
+              ),
+              Effect.flip,
+            ),
           { concurrency: 1 },
         );
 
@@ -1524,20 +1679,20 @@ describe("account deletion and workflow expiry records a writer release stores",
 
 describe("scheduled jobs a beta.88 release stores", () => {
   const generation = Generation.make(4);
-  const openedSeq = AccountCaseSeq.make(6);
+  const openedSeq = AccountCase.AccountCaseSeq.make(6);
 
   it.effect("decode with this release, each naming its workflow in userId", () =>
-    Effect.gen(function* () {
-      const commands = yield* decodeCommands(keyedCommands);
-
-      expect(commands).toStrictEqual([
-        RecheckAccountWrite.make({ userId: target }),
-        RemindClient.make({ userId: target, stage: "12h", generation }),
-        ChurnClient.make({ userId: target, generation }),
-        ExpireWorkflow.make({ userId: target, generation }),
-        ReviewAccountCase.make({ userId: target, stage: "review", openedSeq }),
-        ExpireAccountCase.make({ userId: target, openedSeq }),
-      ]);
-    }),
+    ReleaseFixtures.decodeCommands(keyedCommands).pipe(
+      Effect.map((commands) => {
+        expect(commands).toStrictEqual([
+          RecheckAccountWrite.make({ userId: target }),
+          RemindClient.make({ userId: target, stage: "12h", generation }),
+          ChurnClient.make({ userId: target, generation }),
+          ExpireWorkflow.make({ userId: target, generation }),
+          ReviewAccountCase.make({ userId: target, stage: "review", openedSeq }),
+          ExpireAccountCase.make({ userId: target, openedSeq }),
+        ]);
+      }),
+    ),
   );
 });

@@ -51,7 +51,7 @@ const refuse: Server = (request) =>
 const observe = Effect.fnUntraced(function* (server: Server) {
   const { spans, tracer } = recordingTracer();
   const logs: globalThis.Array<unknown> = [];
-  const logger = Logger.make(({ message }) => logs.push(message));
+  const logger = Logger.make((options) => logs.push(options.message));
 
   const exit = yield* probeAt(
     "https://probe.example",
@@ -69,10 +69,10 @@ const observe = Effect.fnUntraced(function* (server: Server) {
   const serialized = yield* encodeJsonWithBigInts({
     failure: Exit.isFailure(exit) ? exit : null,
     logs,
-    spans: Array.map(spans, ({ name, attributes, status }) => ({
-      name,
-      attributes: Record.fromEntries(attributes),
-      status,
+    spans: Array.map(spans, (span) => ({
+      name: span.name,
+      attributes: Record.fromEntries(span.attributes),
+      status: span.status,
     })),
   });
 
@@ -127,7 +127,7 @@ describe("rotation fixture probe requests", () => {
         .pipe(Effect.provideService(Tracer.Tracer, tracer));
 
       expect(normal.status).toBe(200);
-      expect(Array.filter(spans, ({ name }) => name === "GET")).toHaveLength(1);
+      expect(Array.filter(spans, (span) => span.name === "GET")).toHaveLength(1);
       expect(spansNamed(spans, "Rotation.probe")).toStrictEqual([{ attributes: {}, ended: "succeeded" }]);
     }),
   );

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -7,17 +8,18 @@ import * as String from "effect/String";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
 
+/** One recorded Durable Object namespace lookup observed by the local erasure probe. */
 export interface NamespaceCall {
   readonly namespace: string;
   readonly name: string;
 }
 
 interface GetOptions {
-  readonly locationHint?: string;
+  readonly locationHint?: string | undefined;
 }
 
 interface UniqueOptions {
-  readonly jurisdiction?: string;
+  readonly jurisdiction?: string | undefined;
 }
 
 interface ObjectId {
@@ -57,14 +59,14 @@ const isNamespace = (value: unknown): value is Namespace =>
 // Every object of a model lives in its one class, `<Model>.Domain`, named `<Model>.<Route>/<key>`, such as
 // `Erasures.DomainDirectory/node:Ledger:a3` (`multiplexedName` in @alchemy.run/domain src/DurableObjects.ts).
 const routeOf = (name: string) =>
-  Option.match(String.indexOf("/")(name), {
-    onNone: () => Option.none<{ readonly route: string; readonly key: string }>(),
-    onSome: (slash) => Option.some({ route: String.slice(0, slash)(name), key: String.slice(slash + 1)(name) }),
-  });
+  Option.map(Function.pipe(name, String.indexOf("/")), (slash) => ({
+    route: Function.pipe(name, String.slice(0, slash)),
+    key: Function.pipe(name, String.slice(slash + 1)),
+  }));
 
-const isDirectoryRoute = (route: string) => String.endsWith(".DomainDirectory")(route);
+const isDirectoryRoute = (route: string) => Function.pipe(route, String.endsWith(".DomainDirectory"));
 
-// `stored-fail` lets the node store the row, then answers that it died, as a call whose answer is lost does.
+/** Outcome chosen when releasing a held directory listing (`stored-fail` writes then reports a defect). */
 export type ListingOutcome = "list" | "fail" | "stored-fail";
 
 type HoldState = "armed" | "waiting" | ListingOutcome;
@@ -94,10 +96,12 @@ export class ListingHolds {
 
   private readonly failingUnlists = new Set<string>();
 
+  /** Arms an instance id so its next directory `register` blocks until released. */
   arm(id: string) {
     this.states.set(id, "armed");
   }
 
+  /** Returns the current hold state for `id`, or `"none"` when unarmed. */
   stateOf(id: string) {
     return this.states.get(id) ?? "none";
   }
@@ -107,11 +111,12 @@ export class ListingHolds {
     this.failingUnlists.add(`${ref.source} ${ref.id}`);
   }
 
-  /** How many directory nodes were asked to take back an object's row: each walk asks its leaf first. */
+  /** Returns how many directory nodes were asked to take back an object's row; each walk asks its leaf first. */
   unlistsOf(ref: SourceRef) {
     return this.unlists.get(`${ref.source} ${ref.id}`) ?? 0;
   }
 
+  /** Releases a waiting `register` call for `id` with `outcome` and returns whether one was waiting. */
   release(id: string, outcome: ListingOutcome) {
     const waiting = this.states.get(id) === "waiting";
 
@@ -122,6 +127,7 @@ export class ListingHolds {
     return waiting;
   }
 
+  /** Polls until `id` is released or `HOLD_LIMIT_MS` elapses, returning the outcome for its directory `register`. */
   // oxlint-disable-next-line effecttsgo/async-function -- the DirectoryNode stub's register returns a Promise, and lint forbids Effect.runPromise under test/ to bridge an Effect into it
   async outcomeFor(id: string, waited = 0): Promise<ListingOutcome> {
     const state = this.states.get(id);
@@ -172,38 +178,40 @@ export class ListingHolds {
 
 /**
  * Records each object a call addresses as its route and key, `{ namespace: "Erasures.LedgerAggregate@eu", name: "h-1" }`.
+ *
  * Local workerd cannot restrict a namespace, so a restricted one is the unrestricted namespace under a recorded name.
  */
-const record = (
-  calls: Array<NamespaceCall>,
-  binding: string,
-  placed: string,
-  real: Namespace,
-  holds: ListingHolds,
-): Namespace => ({
+const record = (input: {
+  readonly calls: Array<NamespaceCall>;
+  readonly binding: string;
+  readonly placed: string;
+  readonly real: Namespace;
+  readonly holds: ListingHolds;
+}): Namespace => ({
   getByName: (name, options) => {
-    const stub = real.getByName(name, options);
+    const stub = input.real.getByName(name, options);
 
     return Option.match(routeOf(name), {
       onNone: () => {
-        calls.push({ namespace: `${binding}${placed}`, name });
+        input.calls.push({ namespace: `${input.binding}${input.placed}`, name });
 
         return stub;
       },
-      onSome: ({ route, key }) => {
-        calls.push({ namespace: `${route}${placed}`, name: key });
+      onSome: (parsed) => {
+        input.calls.push({ namespace: `${parsed.route}${input.placed}`, name: parsed.key });
 
-        return isDirectoryRoute(route) ? holds.hold(stub) : stub;
+        return isDirectoryRoute(parsed.route) ? input.holds.hold(stub) : stub;
       },
     });
   },
-  get: (id, options) => real.get(id, options),
-  idFromName: (name) => real.idFromName(name),
-  idFromString: (id) => real.idFromString(id),
-  newUniqueId: (options) => real.newUniqueId(options),
-  jurisdiction: (jurisdiction) => record(calls, binding, `${placed}@${jurisdiction}`, real, holds),
+  get: (id, options) => input.real.get(id, options),
+  idFromName: (name) => input.real.idFromName(name),
+  idFromString: (id) => input.real.idFromString(id),
+  newUniqueId: (options) => input.real.newUniqueId(options),
+  jurisdiction: (jurisdiction) => record({ ...input, placed: `${input.placed}@${jurisdiction}` }),
 });
 
+/** Wraps WorkerEnvironment Durable Object namespaces so every lookup is recorded and directory listings can be held. */
 export const recordingEnvironment = (calls: Array<NamespaceCall>, holds: ListingHolds) =>
   Layer.effect(
     Cloudflare.Workers.WorkerEnvironment,
@@ -211,6 +219,8 @@ export const recordingEnvironment = (calls: Array<NamespaceCall>, holds: Listing
     Effect.map(Cloudflare.Workers.WorkerEnvironment, (env) =>
       env === undefined
         ? env
-        : Record.map(env, (value, name) => (isNamespace(value) ? record(calls, name, "", value, holds) : value)),
+        : Record.map(env, (value, name) =>
+            isNamespace(value) ? record({ calls, binding: name, placed: "", real: value, holds }) : value,
+          ),
     ),
   );

@@ -9,10 +9,15 @@ import {
   OnboardingLogCauses,
 } from "@pourover/backend/onboarding/OnboardingTelemetry";
 
-import { probe } from "./telemetry.ts";
+import * as Telemetry from "./telemetry.ts";
 
+/** Local probe Worker running with the Onboarding event tracer, redacted log causes, and DO failure logging. */
 export default class OwnerTelemetryProbe extends Cloudflare.Worker<OwnerTelemetryProbe>()(
   "OnboardingTelemetryOwner",
   { main: import.meta.url, compatibility },
-  probe(OnboardingEventTracer, (capture) => OnboardingLogCauses.pipe(Layer.provide(capture)), LogDomainObjectFailures),
+  Telemetry.probe({
+    tracer: OnboardingEventTracer,
+    wrapConsole: (capture) => OnboardingLogCauses.pipe(Layer.provide(capture)),
+    decoratePlatform: LogDomainObjectFailures,
+  }),
 ) {}

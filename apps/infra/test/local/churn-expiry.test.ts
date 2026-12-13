@@ -1,6 +1,7 @@
 import * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
@@ -53,15 +54,13 @@ const HostErased = Schema.TaggedStruct("Erased", {
   counts: Schema.Struct({ events: Schema.Int, receipts: Schema.Int, outbox: Schema.Int, scheduled: Schema.Int }),
 });
 
-const Erasures = Schema.Array(Schema.Struct({ call: Schema.String, result: Schema.Json }));
+type StoredSnapshot = typeof StoredSnapshot.Type;
 
-const Stored = Schema.Array(
-  Schema.Struct({
-    command: Schema.String,
-    entries: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
-    scheduled: Schema.Array(Schema.String),
-  }),
-);
+const StoredSnapshot = Schema.Struct({
+  command: Schema.String,
+  entries: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  scheduled: Schema.Array(Schema.String),
+});
 
 const getJson = <S extends Schema.Top>(url: string, schema: S) =>
   HttpClient.get(url).pipe(
@@ -91,37 +90,39 @@ const untilTagged = <A, E, R>(read: Effect.Effect<A, E, R>, tag: string) =>
     Effect.timeout("75 seconds"),
   );
 
-const viewSnapshot = ({ entries, scheduled }: (typeof Stored.Type)[number]) => ({
-  events: Array.filter(
-    Array.map(entries, ([key]) => key),
-    (key) => String.startsWith("event:")(key),
+const viewSnapshot = (snapshot: StoredSnapshot) => ({
+  events: Function.pipe(
+    snapshot.entries,
+    Array.map(([key]) => key),
+    Array.filter((key) => Function.pipe(key, String.startsWith("event:"))),
   ),
-  holdsProfile: Array.some(entries, ([, value]) => String.includes(displayName)(value)),
-  scheduled,
+  holdsProfile: Array.some(snapshot.entries, ([, value]) => Function.pipe(value, String.includes(displayName))),
+  scheduled: snapshot.scheduled,
 });
 
-type Snapshots = typeof Stored.Type;
-
-const lastBefore = (snapshots: Snapshots, command: string) =>
-  Option.map(
-    Array.findLast(snapshots, (snapshot) => snapshot.command === command),
-    viewSnapshot,
+const lastBefore = (snapshots: ReadonlyArray<StoredSnapshot>, command: string) =>
+  Function.pipe(
+    snapshots,
+    Array.findLast((snapshot) => snapshot.command === command),
+    Option.map(viewSnapshot),
   );
 
-const StoredMeta = Schema.Struct({ state: ClientOnboardingState }).pipe(Schema.toCodecJson, Schema.fromJsonString);
+const decodeStoredMeta = Schema.decodeEffect(
+  Schema.Struct({ state: ClientOnboardingState }).pipe(Schema.toCodecJson, Schema.fromJsonString),
+);
 
 // The aggregate's stored state as the snapshot's command began, before it decided.
-const storedState = Effect.fnUntraced(function* ({ entries }: Snapshots[number]) {
-  const meta = yield* Effect.fromOption(Array.findFirst(entries, ([key]) => key === "meta"));
+const storedState = Effect.fnUntraced(function* (snapshot: StoredSnapshot) {
+  const meta = yield* Effect.fromOption(Array.findFirst(snapshot.entries, ([key]) => key === "meta"));
 
-  const { state } = yield* Schema.decodeEffect(StoredMeta)(meta[1]);
+  const { state } = yield* decodeStoredMeta(meta[1]);
 
   return state;
 });
 
 // The snapshots before the client's restart, and the first one after it. The restarted workflow churns 4 seconds after
 // its start and expires 2 seconds later, so its state is read from the first command after the restart, which lasts.
-const aroundRestart = Effect.fnUntraced(function* (snapshots: Snapshots) {
+const aroundRestart = Effect.fnUntraced(function* (snapshots: ReadonlyArray<StoredSnapshot>) {
   const restart = yield* Effect.fromOption(
     Array.findLastIndex(snapshots, (snapshot) => snapshot.command === "StartOnboarding"),
   );
@@ -132,7 +133,7 @@ const aroundRestart = Effect.fnUntraced(function* (snapshots: Snapshots) {
 });
 
 const untilAfterRestart = (url: string, userId: string) =>
-  getJson(`${url}/stored/${userId}`, Stored).pipe(
+  getJson(`${url}/stored/${userId}`, Schema.Array(StoredSnapshot)).pipe(
     Effect.flatMap(aroundRestart),
     Effect.retry({ schedule: Schedule.spaced("250 millis") }),
     Effect.timeout("30 seconds"),
@@ -161,7 +162,10 @@ test(
     // from storage below. The View reads null until it applies the profile, so NotStarted follows the expiry.
     const expired = yield* untilTagged(client.ClientProgress.get(target), "NotStarted");
 
-    const erasures = yield* getJson(`${url}/erasures/${userId}`, Erasures).pipe(
+    const erasures = yield* getJson(
+      `${url}/erasures/${userId}`,
+      Schema.Array(Schema.Struct({ call: Schema.String, result: Schema.Json })),
+    ).pipe(
       Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (erased) => erased.length >= 6 }),
       Effect.timeout("60 seconds"),
     );
@@ -180,8 +184,11 @@ test(
       churned: Predicate.isTagged(churned, "Churned") ? churned.resume : churned,
       expired,
       erasures,
-      expiryBeforeChurn: Option.map(lastBefore(beforeRestart, "ChurnClient"), ({ scheduled }) =>
-        Array.filter(scheduled, (id) => String.startsWith("expire:")(id)),
+      expiryBeforeChurn: Function.pipe(
+        lastBefore(beforeRestart, "ChurnClient"),
+        Option.map((snapshot) =>
+          Array.filter(snapshot.scheduled, (id) => Function.pipe(id, String.startsWith("expire:"))),
+        ),
       ),
       beforeExpiry: lastBefore(beforeRestart, "ExpireWorkflow"),
       atRestart: lastBefore(beforeRestart, "StartOnboarding"),

@@ -15,13 +15,13 @@ import * as Stream from "effect/Stream";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import { AlchemyProfileCredentials, CommitSha, PrNumber, UploadHttpClient, publish } from "./PrMedia.ts";
+import * as PrMedia from "./PrMedia.ts";
 
 const prMedia = Command.make(
   "pr-media",
   {
-    pr: Flag.Int("pr").pipe(Flag.withSchema(PrNumber), Flag.withDescription("Pull request number")),
-    sha: Flag.String("sha").pipe(Flag.withSchema(CommitSha), Flag.withDescription("Commit the media shows")),
+    pr: Flag.Int("pr").pipe(Flag.withSchema(PrMedia.PrNumber), Flag.withDescription("Pull request number")),
+    sha: Flag.String("sha").pipe(Flag.withSchema(PrMedia.CommitSha), Flag.withDescription("Commit the media shows")),
     dryRun: Flag.Boolean("dry-run").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Print the keys and the Markdown without uploading"),
@@ -37,9 +37,9 @@ const prMedia = Command.make(
     const configProvider = yield* ConfigProvider.ConfigProvider;
     const profileSelection = Auth.withProfileOverride(configProvider, Option.getOrUndefined(options.profile));
 
-    const lines = yield* publish(options).pipe(
+    const lines = yield* PrMedia.publish(options).pipe(
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this module is the CLI's entry point, and the profile layer must be built after --profile is parsed.
-      Effect.provide(AlchemyProfileCredentials),
+      Effect.provide(PrMedia.AlchemyProfileCredentials),
       Effect.provideService(ConfigProvider.ConfigProvider, profileSelection),
       Effect.mapError((error) => CliError.UserError.make({ cause: error, userMessage: error.message })),
     );
@@ -55,6 +55,6 @@ const logToStderr = (current: Console.Console): Console.Console =>
 
 Command.run(prMedia, { version: "0.0.0" }).pipe(
   Effect.updateService(Console.Console, logToStderr),
-  Effect.provide([NodeServices.layer, SecureRandom.layerWebCrypto, UploadHttpClient]),
+  Effect.provide([NodeServices.layer, SecureRandom.layerWebCrypto, PrMedia.UploadHttpClient]),
   NodeRuntime.runMain,
 );

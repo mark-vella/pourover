@@ -36,6 +36,7 @@
     "pg": "catalog:runtime"
   },
   "devDependencies": {
+    "@effect/ai-openrouter": "catalog:development",
     "@effect/tsgo": "catalog:development",
     "@types/node": "catalog:development",
     "@types/pg": "catalog:development",
@@ -44,6 +45,7 @@
     "lefthook": "catalog:development",
     "oxfmt": "catalog:development",
     "oxlint": "catalog:development",
+    "traits": "catalog:development",
     "tsrs": "catalog:development",
     "turbo": "catalog:development",
     "vite": "catalog:development"

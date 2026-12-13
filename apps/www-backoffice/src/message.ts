@@ -3,17 +3,29 @@ import * as UiSchema from "effect/ui/UiSchema";
 
 import { BackofficeIdentity, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
 
+/** Failure variants returned when checking the backoffice owner's session. */
+export type IdentityProblem = typeof IdentityProblem.Type;
+
+/** Schema for failure variants returned when checking the backoffice owner's session. */
 export const IdentityProblem = UiSchema.TaggedEnum({
   SignedOut: {},
   Denied: {},
   Unavailable: {},
 });
 
+/** Failure variants returned when requesting a backoffice sign-in magic link. */
+export type LoginProblem = typeof LoginProblem.Type;
+
+/** Schema for failure variants returned when requesting a backoffice sign-in magic link. */
 export const LoginProblem = UiSchema.TaggedEnum({
   Refused: {},
   Unavailable: {},
 });
 
+/** Failure variants returned when creating an employee account from the backoffice. */
+export type CreationProblem = typeof CreationProblem.Type;
+
+/** Schema for failure variants returned when creating an employee account from the backoffice. */
 export const CreationProblem = UiSchema.TaggedEnum({
   Duplicate: { userId: Schema.String },
   Rejected: {},
@@ -22,6 +34,10 @@ export const CreationProblem = UiSchema.TaggedEnum({
   Denied: {},
 });
 
+/** Message union dispatched to the backoffice root component's `update` function. */
+export type Message = typeof Message.Type;
+
+/** Schema for messages dispatched to the backoffice root component's `update` function. */
 export const Message = UiSchema.TaggedEnum({
   SucceededLoadIdentity: { identity: BackofficeIdentity },
   FailedLoadIdentity: { problem: IdentityProblem },
@@ -39,5 +55,3 @@ export const Message = UiSchema.TaggedEnum({
   SucceededSignOut: {},
   FailedSignOut: {},
 });
-
-export type Message = typeof Message.Type;

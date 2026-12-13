@@ -13,6 +13,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -43,20 +44,26 @@ import { evaluated } from "../support/evaluated.ts";
 
 const inMemoryState = () => Layer.succeed(State, InMemoryService());
 
-const compiled = <A>(stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>, stage: string) =>
+type EvaluatedStack<A> = StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>;
+
+const compiled = <A>(stack: EvaluatedStack<A>, stage: string) =>
   evaluated(stack, stage, (declared) => Effect.succeed(declared.bindings));
 
 const outputWithFakeUrls = <A>(declared: CompiledStack<A>) =>
   Output.evaluate(
     declared.output,
-    Record.fromEntries(
-      Array.map(Record.values(declared.resources), ({ FQN }) => [FQN, { url: `https://${FQN}.example.test` }]),
+    Function.pipe(
+      Record.values(declared.resources),
+      Array.map((resource) => [resource.FQN, { url: `https://${resource.FQN}.example.test` }] as const),
+      Record.fromEntries,
     ),
   );
 
 const boundAs = (bindings: CompiledStack["bindings"], names: ReadonlyArray<string>) =>
   Array.flatMap(Record.toEntries(bindings), ([worker, declared]) =>
-    Array.flatMap(declared, ({ sid, data }) => (names.includes(sid) ? [{ worker, sid, data }] : [])),
+    Array.flatMap(declared, (binding) =>
+      names.includes(binding.sid) ? [{ worker, sid: binding.sid, data: binding.data }] : [],
+    ),
   );
 
 const composedWith = (settings: ComposeAuthSettings) =>
@@ -103,14 +110,17 @@ it.effect.each(Record.keys(stageSettings) satisfies ReadonlyArray<DeployStage>)(
       const maintenanceSwitch = Option.isSome(clientMaintenance) ? ["CLIENT_MAINTENANCE_KEY"] : [];
       const expected = [...resolutionSwitch, ...maintenanceSwitch];
 
-      const bound = Array.map(boundAs(bindings, switches), ({ worker, sid }) => `${worker}:${sid}`);
+      const bound = Array.map(boundAs(bindings, switches), (binding) => `${binding.worker}:${binding.sid}`);
 
       expect(Array.sort(bound, Order.String)).toEqual(Array.map(expected, (sid) => `Onboarding:${sid}`));
     }),
 );
 
 const rateLimitOf = (bindings: CompiledStack["bindings"]) =>
-  Array.map(boundAs(bindings, [AUTH_RATE_LIMIT, AUTH_NETWORK_RATE_LIMIT]), ({ worker, data }) => ({ worker, data }));
+  Array.map(boundAs(bindings, [AUTH_RATE_LIMIT, AUTH_NETWORK_RATE_LIMIT]), (binding) => ({
+    worker: binding.worker,
+    data: binding.data,
+  }));
 
 const decodeRateLimit = Schema.decodeUnknownEffect(
   Schema.Struct({ bindings: Schema.Tuple([Schema.Struct({ namespaceId: Schema.String })]) }),
@@ -123,9 +133,9 @@ const boundLimit = (name: string, simple: Simple) => ({
   data: { bindings: [{ type: "ratelimit", name, namespaceId: expect.stringMatching(/^[1-9]\d*$/u), simple }] },
 });
 
-const limitedAt = ({ client, network }: { readonly client: Simple; readonly network: Simple }) => [
-  boundLimit(AUTH_RATE_LIMIT, client),
-  boundLimit(AUTH_NETWORK_RATE_LIMIT, network),
+const limitedAt = (limits: { readonly client: Simple; readonly network: Simple }) => [
+  boundLimit(AUTH_RATE_LIMIT, limits.client),
+  boundLimit(AUTH_NETWORK_RATE_LIMIT, limits.network),
 ];
 
 it.effect.each(Record.keys(stageSettings) satisfies ReadonlyArray<DeployStage>)(
@@ -147,9 +157,9 @@ it.effect("gives each stage and each of its two limits its own rate limit counte
       (stage) =>
         compiled(Pourover, stage).pipe(
           Effect.flatMap((bindings) =>
-            Effect.forEach(rateLimitOf(bindings), ({ data }) => decodeRateLimit(data), { concurrency: 1 }),
+            Effect.forEach(rateLimitOf(bindings), (entry) => decodeRateLimit(entry.data), { concurrency: 1 }),
           ),
-          Effect.map(Array.map(({ bindings: [{ namespaceId }] }) => namespaceId)),
+          Effect.map(Array.map((decoded) => decoded.bindings[0].namespaceId)),
         ),
       { concurrency: 1 },
     );
@@ -186,7 +196,11 @@ it.effect("lets only a test stack's own settings raise the auth limits or turn t
 // The stack's own services hold its providers while it is read (`alchemy/src/EvalStack.ts:73-80`), and a deploy fails
 // on a declared type none of them registers (`alchemy/src/Plan.ts:545-551`).
 const providerCoverage = <A>(declared: CompiledStack<A>) => {
-  const types = Array.dedupe(Array.map(Record.values(declared.resources), ({ Type }) => Type));
+  const types = Function.pipe(
+    Record.values(declared.resources),
+    Array.map((resource) => resource.Type),
+    Array.dedupe,
+  );
 
   return Effect.filter(types, (type) => Effect.map(tryFindProviderRegistrationByType(type), Option.isNone)).pipe(
     Effect.map((unprovided) => ({ declaresBackfill: types.includes("Cloudflare.Domain.Backfill"), unprovided })),
@@ -251,10 +265,10 @@ const hasRuntimeExports = (
   readonly exports: Effect.Effect<globalThis.Record<string, unknown>>;
 } => Predicate.hasProperty(resource, "exports") && Effect.isEffect(resource.exports);
 
-const domainExportOf = Effect.fnUntraced(function* <A>(
-  stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>,
-) {
-  const exported = yield* evaluated(
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
+const domainExportOf = <A>(stack: EvaluatedStack<A>) =>
+  evaluated(
     stack,
     "dev",
     Effect.fnUntraced(function* (declared) {
@@ -268,27 +282,24 @@ const domainExportOf = Effect.fnUntraced(function* <A>(
 
       return exportsRecord["Onboarding.Domain"];
     }),
+  ).pipe(
+    Effect.filterOrElse(isDurableObjectExport, () =>
+      Effect.die(new Error("Onboarding.Domain export is not a DurableObjectExport")),
+    ),
   );
 
-  if (!isDurableObjectExport(exported)) {
-    return yield* Effect.die(new Error("Onboarding.Domain export is not a DurableObjectExport"));
-  }
+type NativeFakeState = ReturnType<typeof fakeDurableObjectState>["native"];
 
-  return exported;
-});
-
-const retainCheckFor = Effect.fnUntraced(function* <A>(
-  stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>,
-) {
+const retainCheckFor = Effect.fnUntraced(function* <A>(stack: EvaluatedStack<A>) {
   const domainClass = yield* domainExportOf(stack);
   const context = yield* Effect.context<Scope.Scope>();
   const userId = UserId.make("u-retention-pin");
   const thirtyTwoDays = Duration.toMillis(Duration.days(32));
 
   class FakeBase {
-    readonly ctx: ReturnType<typeof fakeDurableObjectState>["native"];
+    readonly ctx: NativeFakeState;
     readonly env: globalThis.Record<string, unknown>;
-    constructor(state: ReturnType<typeof fakeDurableObjectState>["native"], env: globalThis.Record<string, unknown>) {
+    constructor(state: NativeFakeState, env: globalThis.Record<string, unknown>) {
       this.ctx = state;
       this.env = env;
     }
@@ -356,9 +367,7 @@ const retainCheckFor = Effect.fnUntraced(function* <A>(
 
   const aggregate = yield* makeInstance(`Onboarding.ClientOnboardingAggregate/${userId}`);
 
-  const oldReceipt = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
-    '{"_tag":"Accepted","stored":{"version":1,"count":1,"reply":null}}',
-  );
+  const oldReceipt = yield* decodeJson('{"_tag":"Accepted","stored":{"version":1,"count":1,"reply":null}}');
 
   aggregate.fake.poke("registered", true);
   aggregate.fake.poke("aged-scan:receipts", "done");
@@ -367,9 +376,7 @@ const retainCheckFor = Effect.fnUntraced(function* <A>(
 
   yield* TestClock.setTime(thirtyTwoDays);
 
-  const startCommand = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
-    `{"_tag":"StartOnboarding","userId":"${userId}"}`,
-  );
+  const startCommand = yield* decodeJson(`{"_tag":"StartOnboarding","userId":"${userId}"}`);
 
   yield* Effect.promise(() =>
     aggregate.instance.send(userId, startCommand, {
@@ -384,7 +391,7 @@ const retainCheckFor = Effect.fnUntraced(function* <A>(
   policy.fake.poke(`seen:ClientOnboarding/${userId}:1`, true);
   policy.fake.poke(`aged:deliveries:0000000000000000:seen:ClientOnboarding/${userId}:1`, true);
 
-  const delivery = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+  const delivery = yield* decodeJson(
     `{"target":{"kind":"policy","name":"Reminders"},"key":"ClientOnboarding/${userId}","source":"ClientOnboarding/${userId}","seq":2,"origin":"ClientOnboarding","tag":"OnboardingStarted","event":{"_tag":"OnboardingStarted","at":"2026-12-08T00:00:00.000Z"},"envelope":{"id":"${userId}","stream":"ClientOnboarding/${userId}","seq":2,"at":${thirtyTwoDays},"commandId":"${userId}:new"}}`,
   );
 

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -12,15 +13,17 @@ import { Button } from "@pourover/ui-www/Button";
 import { NotFound } from "./components/NotFound.ts";
 import { AccountPage } from "./pages/account/AccountPage.ts";
 import { OnboardingPage } from "./pages/onboarding/OnboardingPage.ts";
-import { ApplicationRoute, LoggedInRoute, notFoundPath } from "./routes.ts";
+import * as Routes from "./routes.ts";
 import { AuthSession } from "./service/AuthSession.ts";
 import { Onboarding, type OnboardingService } from "./service/Onboarding.ts";
 
-/**
- * The route the shell shows, the address the Router held when the shell last took a route from it, which each page is
- * first placed with, and who is signed in.
- */
-const LoggedInProps = Schema.Struct({ route: LoggedInRoute, address: ApplicationRoute, actor: Actor });
+const LoggedInProps = Schema.Struct({
+  route: Routes.LoggedInRoute,
+  address: Routes.ApplicationRoute,
+  actor: Actor,
+});
+
+type Logout = typeof Logout.Type;
 
 const Logout = UiSchema.TaggedEnum({
   Idle: {},
@@ -28,19 +31,16 @@ const Logout = UiSchema.TaggedEnum({
   Failed: {},
 });
 
-type Logout = typeof Logout.Type;
+// Each page keeps the address it was first placed with so its props stay stable while the other page is shown.
+type LoggedInModel = typeof LoggedInModel.Type;
 
-/**
- * The sign-out, and the address each page was first placed with, or `null` while it has not been shown. A page starts
- * the first time its address is set and keeps it, so its props stay as it started.
- */
 const LoggedInModel = Schema.Struct({
   logout: Logout,
-  onboardingAt: Schema.NullOr(ApplicationRoute),
-  accountAt: Schema.NullOr(ApplicationRoute),
+  maybeOnboardingAt: Schema.Option(Routes.ApplicationRoute),
+  maybeAccountAt: Schema.Option(Routes.ApplicationRoute),
 });
 
-type LoggedInModel = typeof LoggedInModel.Type;
+type LoggedInMessage = typeof LoggedInMessage.Type;
 
 const LoggedInMessage = UiSchema.TaggedEnum({
   ClickedLogout: {},
@@ -51,18 +51,16 @@ const LoggedInMessage = UiSchema.TaggedEnum({
   DeletedAccountOnboardingPage: {},
   LostSessionAccountPage: {},
   DeletedAccountAccountPage: {},
-  ChangedRoute: { route: LoggedInRoute, address: ApplicationRoute },
+  ChangedRoute: { route: Routes.LoggedInRoute, address: Routes.ApplicationRoute },
 });
 
-type LoggedInMessage = typeof LoggedInMessage.Type;
+type LoggedInEvents = typeof LoggedInEvents.Type;
 
 const LoggedInEvents = UiSchema.TaggedEnum({
   SignedOut: {},
   LostSession: {},
   DeletedAccount: {},
 });
-
-type LoggedInEvents = typeof LoggedInEvents.Type;
 
 class SignOut extends Command.Service<SignOut>()("@pourover/www-app/LoggedIn/SignOut", {
   success: LoggedInMessage,
@@ -82,11 +80,8 @@ class SignOut extends Command.Service<SignOut>()("@pourover/www-app/LoggedIn/Sig
 
 type StartFailure = Effect.Error<ReturnType<OnboardingService["start"]>>;
 
-/**
- * Starts or resumes the workflow for a client who lands on a page other than onboarding, as the onboarding page does
- * when it is first placed; a repeated start records nothing. Only a lost session is told, so the shell can leave;
- * every other failure is logged and dropped, because the onboarding page starts again and shows it.
- */
+// Starts or resumes the workflow when landing off the onboarding route; non-session failures are logged and dropped
+// because the onboarding page starts again and renders them when opened.
 class StartOnboarding extends Command.Service<StartOnboarding>()("@pourover/www-app/LoggedIn/StartOnboarding", {
   args: { userId: UserId },
   success: Schema.Union([LoggedInMessage, Component.Noop]),
@@ -95,14 +90,14 @@ class StartOnboarding extends Command.Service<StartOnboarding>()("@pourover/www-
     Effect.gen(function* () {
       const onboarding = yield* Onboarding;
 
-      return ({ userId }) => {
+      return (args) => {
         const dropped = (log: (message: string) => Effect.Effect<void>) => (error: StartFailure) =>
           log("Onboarding start failed").pipe(
-            Effect.annotateLogs({ userId, error: error._tag }),
+            Effect.annotateLogs({ userId: args.userId, error: error._tag }),
             Effect.as(Component.noop),
           );
 
-        return onboarding.start({ userId }).pipe(
+        return onboarding.start({ userId: args.userId }).pipe(
           Effect.as(Component.noop),
           Effect.catchTags({
             Unauthorized: () => Effect.succeed(LoggedInMessage.FailedStartOnboarding()),
@@ -138,11 +133,17 @@ const SignOutFailure = (h: H, logout: Logout) =>
         )
     : null;
 
-/** The model with the page `route` shows first placed at `address`, unless that page was placed before. */
-const opened = (model: LoggedInModel, route: LoggedInRoute, address: ApplicationRoute): LoggedInModel => ({
+const opened = (
+  model: LoggedInModel,
+  next: { readonly route: Routes.LoggedInRoute; readonly address: Routes.ApplicationRoute },
+): LoggedInModel => ({
   ...model,
-  onboardingAt: model.onboardingAt ?? (LoggedInRoute.guards.Onboarding(route) ? address : null),
-  accountAt: model.accountAt ?? (LoggedInRoute.guards.Account(route) ? address : null),
+  maybeOnboardingAt: Option.orElse(model.maybeOnboardingAt, () =>
+    Routes.LoggedInRoute.guards.Onboarding(next.route) ? Option.some(next.address) : Option.none(),
+  ),
+  maybeAccountAt: Option.orElse(model.maybeAccountAt, () =>
+    Routes.LoggedInRoute.guards.Account(next.route) ? Option.some(next.address) : Option.none(),
+  ),
 });
 
 const navLinkClass = "hover:bg-blue-700 font-medium px-3 py-1 rounded transition";
@@ -150,9 +151,9 @@ const navLinkClass = "hover:bg-blue-700 font-medium px-3 py-1 rounded transition
 const Navigation = (h: H, logout: Logout) =>
   h.nav.class("bg-blue-600 text-white p-4").children(
     h.div.class("max-w-4xl mx-auto flex justify-between items-center").children(
-      h.a.attr("href", ApplicationRoute.Onboarding.href()).class(navLinkClass).children("Pourover"),
+      h.a.attr("href", Routes.ApplicationRoute.Onboarding.href()).class(navLinkClass).children("Pourover"),
       h.div.class("flex items-center gap-2").children(
-        h.a.attr("href", ApplicationRoute.Account.href()).class(navLinkClass).children("Account"),
+        h.a.attr("href", Routes.ApplicationRoute.Account.href()).class(navLinkClass).children("Account"),
         Button(h, { isDisabled: Logout.guards.SigningOut(logout), onClick: LoggedInMessage.ClickedLogout() })
           .class("px-4 py-1 bg-blue-700 rounded font-medium hover:bg-blue-800 transition cursor-pointer")
           .children(signOutLabel(logout)),
@@ -160,11 +161,6 @@ const Navigation = (h: H, logout: Logout) =>
     ),
   );
 
-/**
- * The signed-in shell: the navigation with sign-out, and the onboarding and account pages. Each page is a bound child,
- * kept while the client is on the other, and bound the first time its route is shown, so it starts then and not with
- * the shell; signing out or a lost session ends both.
- */
 const LoggedInNoDeps = Html.component({
   name: "LoggedIn",
   props: LoggedInProps,
@@ -177,18 +173,18 @@ const LoggedInNoDeps = Html.component({
 
     return {
       onboarding:
-        $.model.onboardingAt !== null &&
+        Option.isSome($.model.maybeOnboardingAt) &&
         Component.child(OnboardingPage, {
-          props: { initialRoute: $.model.onboardingAt, userId },
+          props: { initialRoute: $.model.maybeOnboardingAt.value, userId },
           onEmit: {
             LostSession: (): LoggedInMessage => LoggedInMessage.LostSessionOnboardingPage(),
             DeletedAccount: (): LoggedInMessage => LoggedInMessage.DeletedAccountOnboardingPage(),
           },
         }),
       account:
-        $.model.accountAt !== null &&
+        Option.isSome($.model.maybeAccountAt) &&
         Component.child(AccountPage, {
-          props: { initialRoute: $.model.accountAt, userId },
+          props: { initialRoute: $.model.maybeAccountAt.value, userId },
           onEmit: {
             LostSession: (): LoggedInMessage => LoggedInMessage.LostSessionAccountPage(),
             DeletedAccount: (): LoggedInMessage => LoggedInMessage.DeletedAccountAccountPage(),
@@ -200,20 +196,19 @@ const LoggedInNoDeps = Html.component({
   // A sign-in starts or resumes the workflow, whichever page it lands on; the onboarding page starts its own.
   init: ($) => {
     const model = opened(
-      { logout: Logout.Idle(), onboardingAt: null, accountAt: null },
-      $.props.route,
-      $.props.address,
+      { logout: Logout.Idle(), maybeOnboardingAt: Option.none(), maybeAccountAt: Option.none() },
+      { route: $.props.route, address: $.props.address },
     );
 
-    return ApplicationRoute.guards.Onboarding($.props.route)
+    return Routes.ApplicationRoute.guards.Onboarding($.props.route)
       ? model
       : $.set(model).run(StartOnboarding.make({ userId: UserId.make($.props.actor.userId) }));
   },
   // Delivered before the shell renders the new route, so the page it shows is bound by then.
-  onPropsChange: ({ route, address }) => LoggedInMessage.ChangedRoute({ route, address }),
+  onPropsChange: (props) => LoggedInMessage.ChangedRoute({ route: props.route, address: props.address }),
   update: ($, message) =>
     LoggedInMessage.match(message, {
-      ChangedRoute: ({ route, address }) => opened($.model, route, address),
+      ChangedRoute: (changed) => opened($.model, { route: changed.route, address: changed.address }),
       ClickedLogout: () =>
         Logout.guards.SigningOut($.model.logout)
           ? $.model
@@ -233,13 +228,13 @@ const LoggedInNoDeps = Html.component({
       Navigation(h, model.logout),
       SignOutFailure(h, model.logout),
       h.main.class("py-8").children(
-        LoggedInRoute.match(route, {
+        Routes.LoggedInRoute.match(route, {
           Onboarding: () => h.children.onboarding(),
           Account: () => h.children.account(),
           NotFound: (notFound) =>
             NotFound(h, {
-              path: notFoundPath(notFound),
-              backHref: ApplicationRoute.Onboarding.href(),
+              path: Routes.notFoundPath(notFound),
+              backHref: Routes.ApplicationRoute.Onboarding.href(),
               backText: "Go to onboarding",
             }),
         }),
@@ -248,4 +243,8 @@ const LoggedInNoDeps = Html.component({
   },
 });
 
+/**
+ * Component that hosts the signed-in shell with navigation, sign-out, and lazily bound onboarding and account pages
+ * kept alive while the client switches between them.
+ */
 export const LoggedIn = LoggedInNoDeps.pipe(Component.provide([SignOut.layer, StartOnboarding.layer]));

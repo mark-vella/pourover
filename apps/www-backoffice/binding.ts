@@ -1,12 +1,13 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 
-// Exported so the local tests serve the client build with these same settings (`builtWebsite`).
+/** Static site settings shared between the deployed backoffice Website and local `builtWebsite` tests. */
 export const wwwBackofficeSite = {
   rootDir: import.meta.dirname,
   main: "src/worker.ts",
   assets: { notFoundHandling: "single-page-application", runWorkerFirst: ["/api", "/api/*"] },
 } satisfies { readonly rootDir: string; readonly main: string; readonly assets: Cloudflare.AssetsConfig };
 
+/** Declares the Access-protected backoffice Website Worker bound to `gateway` with `compatibility`. */
 export const WwwBackoffice = (
   gateway: Cloudflare.Worker,
   compatibility: { readonly date: string },

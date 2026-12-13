@@ -15,6 +15,7 @@ import * as String from "effect/String";
 
 type PinSource = "runtime" | "development" | "overrides";
 
+/** Descriptor mapping one vendored package manifest under `repos/` to its pin in `pnpm-workspace.yaml`. */
 export type VendoredPackage = {
   readonly repo: string;
   readonly packageJson: string;
@@ -22,6 +23,7 @@ export type VendoredPackage = {
   readonly name: string;
 };
 
+/** List of all vendored packages tracked against `pnpm-workspace.yaml` pins. */
 export const vendoredPackages: ReadonlyArray<VendoredPackage> = [
   { repo: "alchemy", packageJson: "packages/alchemy/package.json", pinnedIn: "runtime", name: "alchemy" },
   {
@@ -98,6 +100,7 @@ const Workspace = Schema.Struct({
   overrides: PinRecord.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
+/** Map of pin source tables (`runtime`, `development`, `overrides`) to package version pins. */
 export type Pins = Record.ReadonlyRecord<PinSource, Record.ReadonlyRecord<string, string>>;
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
@@ -106,29 +109,50 @@ const decodeWorkspace = Schema.decodeUnknownEffect(Workspace);
 
 const decodePackageJson = Schema.decodeUnknownEffect(PackageJson);
 
+/** Failure raised when `pnpm-workspace.yaml` cannot be parsed as YAML. */
 export class WorkspaceYamlInvalid extends Schema.TaggedError<WorkspaceYamlInvalid, { readonly brand: unique symbol }>()(
   "WorkspaceYamlInvalid",
   { workspace: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message() {
+    return `Could not parse ${this.workspace} as YAML. Fix the YAML syntax in ${this.workspace} and try again.`;
+  }
+}
 
+/** Failure raised when a vendored `package.json` fails schema decoding. */
 export class VendoredPackageJsonInvalid extends Schema.TaggedError<
   VendoredPackageJsonInvalid,
   { readonly brand: unique symbol }
->()("VendoredPackageJsonInvalid", { packageJson: Schema.String, cause: Schema.Defect() }) {}
+>()("VendoredPackageJsonInvalid", { packageJson: Schema.String, cause: Schema.Defect() }) {
+  override get message() {
+    return `Could not decode ${this.packageJson} as a package manifest with name and version. Repair ${this.packageJson} and try again.`;
+  }
+}
 
+/** Failure raised when git history has no `git-subtree-split` trailer for a commit-pinned vendored repo. */
 export class SubtreeHistoryMissing extends Schema.TaggedError<
   SubtreeHistoryMissing,
   { readonly brand: unique symbol }
->()("SubtreeHistoryMissing", { repo: Schema.String, root: Schema.String, message: Schema.String }) {}
+>()("SubtreeHistoryMissing", { repo: Schema.String, root: Schema.String }) {
+  override get message() {
+    return `No git-subtree-split trailer for repos/${this.repo} in the git history of ${this.root}. Fetch full git history (for example \`git fetch --unshallow\`) and try again.`;
+  }
+}
 
+/** Failure raised when a `git` subprocess exits with a non-zero status. */
 export class GitCommandFailed extends Schema.TaggedError<GitCommandFailed, { readonly brand: unique symbol }>()(
   "GitCommandFailed",
   { root: Schema.String, args: Schema.Array(Schema.String), exitCode: Schema.Int, stderr: Schema.String },
-) {}
+) {
+  override get message() {
+    return `git ${Array.join(this.args, " ")} in ${this.root} exited ${this.exitCode}: ${String.trim(this.stderr)}. Check the repository state and try again.`;
+  }
+}
 
+/** Record describing a mismatch between a package's workspace pin and its vendored copy. */
 export type Drift = {
   readonly name: string;
-  readonly pinned: string | undefined;
+  readonly pinned: Option.Option<string>;
   readonly vendored: string;
 };
 
@@ -136,29 +160,37 @@ const snapshotCommit = /-([0-9a-f]{7,40})$/u;
 
 type Expected = {
   readonly version: string;
-  readonly commit: Option.Option<string>;
+  readonly maybeCommit: Option.Option<string>;
 };
 
 // What a pin says the vendored package.json holds: a release version or `<version>-<sha>`.
 const expectedOf = (pin: string): Expected => ({
-  version: String.replace(snapshotCommit, "")(pin),
-  commit: Function.pipe(
-    String.match(snapshotCommit)(pin),
-    Option.flatMap((match) => Array.get(match, 1)),
-  ),
+  version: String.replace(pin, snapshotCommit, ""),
+  maybeCommit: Function.pipe(pin, String.match(snapshotCommit), Option.flatMap(Array.get(1))),
 });
 
 const overrideTarget = (selector: string) => {
-  const start = Option.match(String.lastIndexOf(">")(selector), { onNone: () => 0, onSome: (index) => index + 1 });
-  const target = String.slice(start)(selector);
+  const start = Function.pipe(
+    selector,
+    String.lastIndexOf(">"),
+    Option.match({ onNone: () => 0, onSome: (index) => index + 1 }),
+  );
+
+  const target = String.slice(selector, start);
 
   // The version's `@` is searched from the second character, so a scope's leading `@` is not taken for it.
-  return Option.match(String.indexOf("@")(String.slice(1)(target)), {
-    onNone: () => target,
-    onSome: (versionAt) => String.slice(0, versionAt + 1)(target),
-  });
+  return Function.pipe(
+    target,
+    String.slice(1),
+    String.indexOf("@"),
+    Option.match({
+      onNone: () => target,
+      onSome: (versionAt) => String.slice(target, 0, versionAt + 1),
+    }),
+  );
 };
 
+/** Reads and decodes runtime, development, and override dependency pins from `pnpm-workspace.yaml` under `root`. */
 export const readPins = Effect.fn("VendoredRepos.readPins")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -192,6 +224,7 @@ const repositoryLocalEnvironment = {
   GIT_COMMON_DIR: undefined,
 };
 
+/** Runs `git` with `args` scoped strictly to `root`, clearing inherited worktree hook variables. */
 export const runGit = Effect.fn("VendoredRepos.runGit")(function* (root: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
@@ -202,8 +235,8 @@ export const runGit = Effect.fn("VendoredRepos.runGit")(function* (root: string,
     extendEnv: true,
   });
 
-  const [stdout, stderr, exitCode] = yield* Effect.scoped(
-    Effect.flatMap(spawner.spawn(command), (handle) =>
+  return yield* spawner.spawn(command).pipe(
+    Effect.flatMap((handle) =>
       Effect.all(
         [
           handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -213,36 +246,30 @@ export const runGit = Effect.fn("VendoredRepos.runGit")(function* (root: string,
         { concurrency: "unbounded" },
       ),
     ),
+    Effect.scoped,
+    Effect.filterOrFail(
+      (result) => result[2] === 0,
+      ([, stderr, exitCode]) => GitCommandFailed.make({ root, args, exitCode, stderr }),
+    ),
+    Effect.map(([stdout]) => stdout),
   );
-
-  if (exitCode !== 0) {
-    return yield* GitCommandFailed.make({ root, args, exitCode, stderr });
-  }
-
-  return stdout;
 });
 
-const subtreeSplit = Effect.fn("VendoredRepos.subtreeSplit")(function* (root: string, repo: string) {
-  const output = yield* runGit(root, [
+const subtreeSplit = (root: string, repo: string) =>
+  runGit(root, [
     "log",
     "-1",
     "--format=%(trailers:key=git-subtree-split,valueonly)",
     `--grep=^git-subtree-dir: repos/${repo}/*$`,
-  ]);
+  ]).pipe(
+    Effect.map(String.trim),
+    Effect.filterOrFail(
+      (split) => split !== "",
+      () => SubtreeHistoryMissing.make({ repo, root }),
+    ),
+  );
 
-  const split = String.trim(output);
-
-  if (split === "") {
-    return yield* SubtreeHistoryMissing.make({
-      repo,
-      root,
-      message: `No git-subtree-split trailer for repos/${repo} in the git history of ${root}. A commit snapshot pin, <version>-<sha>, is checked against the latest subtree squash commit, so a shallow clone that ends before that commit cannot pass.`,
-    });
-  }
-
-  return split;
-});
-
+/** Compares each vendored package manifest under `root` against `pins` and returns every drift entry. */
 export const findDrift = Effect.fn("VendoredRepos.findDrift")(function* (
   root: string,
   pins: Pins,
@@ -251,7 +278,7 @@ export const findDrift = Effect.fn("VendoredRepos.findDrift")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const compared = yield* Effect.forEach(
+  return yield* Effect.forEach(
     packages,
     (entry) =>
       Effect.gen(function* () {
@@ -262,57 +289,61 @@ export const findDrift = Effect.fn("VendoredRepos.findDrift")(function* (
           Effect.mapError((cause) => VendoredPackageJsonInvalid.make({ packageJson, cause })),
         );
 
-        const pinned = pins[entry.pinnedIn][entry.name];
+        const maybePinned = Record.get(pins[entry.pinnedIn], entry.name);
         const label = `${vendored.name}@${vendored.version}`;
 
-        if (pinned === undefined) {
-          return Option.some<Drift>({ name: entry.name, pinned, vendored: label });
+        if (Option.isNone(maybePinned)) {
+          return Option.some<Drift>({ name: entry.name, pinned: maybePinned, vendored: label });
         }
 
+        const pinned = maybePinned.value;
         const expected = expectedOf(pinned);
-
         const sameRelease = vendored.name === entry.name && expected.version === vendored.version;
 
-        if (Option.isNone(expected.commit)) {
-          return sameRelease ? Option.none<Drift>() : Option.some<Drift>({ name: entry.name, pinned, vendored: label });
+        if (Option.isNone(expected.maybeCommit)) {
+          return sameRelease
+            ? Option.none<Drift>()
+            : Option.some<Drift>({ name: entry.name, pinned: maybePinned, vendored: label });
         }
 
-        const snapshot = expected.commit.value;
+        const commit = expected.maybeCommit.value;
         const split = yield* subtreeSplit(root, entry.repo);
 
-        return sameRelease && String.startsWith(snapshot)(split)
+        return sameRelease && String.startsWith(split, commit)
           ? Option.none<Drift>()
-          : Option.some<Drift>({ name: entry.name, pinned, vendored: `${label} at ${split}` });
+          : Option.some<Drift>({ name: entry.name, pinned: maybePinned, vendored: `${label} at ${split}` });
       }),
     { concurrency: 1 },
-  );
-
-  return Array.getSomes(compared);
+  ).pipe(Effect.map(Array.getSomes));
 });
 
 // A backticked path that ends in `/`, such as `.agents/skills/effect-program-design/`.
 const namedFolder = /`(?<folder>[\w.@-][\w.@/-]*)\/`/g;
 
-// A folder copied from another repository holds an `UPSTREAM.md`, or an `UPSTREAM.md` names it by its path from the
-// repository root. Each must carry its upstream's `LICENSE`. Answers the folders that do not, sorted.
+/** Finds folders outside `repos/` holding or named by an `UPSTREAM.md` that are missing an upstream `LICENSE`, sorted. */
 export const findUnlicensedCopies = Effect.fn("VendoredRepos.findUnlicensedCopies")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const listed = yield* runGit(root, ["ls-files", "-z", "--", "*UPSTREAM.md"]);
 
-  const records = Array.filter(
-    String.split("\0")(listed),
-    (file) => !String.isEmpty(file) && !String.startsWith("repos/")(file),
+  const records = Function.pipe(
+    listed,
+    String.split("\0"),
+    Array.filter((file) => !String.isEmpty(file) && !String.startsWith(file, "repos/")),
   );
 
   const named = yield* Effect.forEach(
     records,
     (record) =>
-      Effect.map(fs.readFileString(path.join(root, record)), (text) =>
-        Array.getSomes(
-          Array.map(Array.fromIterable(String.matchAll(namedFolder)(text)), (match) =>
-            Option.fromNullishOr(match.groups?.folder),
+      fs.readFileString(path.join(root, record)).pipe(
+        Effect.map((text) =>
+          Function.pipe(
+            text,
+            String.matchAll(namedFolder),
+            Array.fromIterable,
+            Array.map((match) => Option.fromNullishOr(match.groups?.folder)),
+            Array.getSomes,
           ),
         ),
       ),
@@ -326,12 +357,9 @@ export const findUnlicensedCopies = Effect.fn("VendoredRepos.findUnlicensedCopie
     );
 
   const candidates = Array.dedupe([...Array.map(records, (record) => path.dirname(record)), ...Array.flatten(named)]);
+  const folders = yield* Effect.filter(candidates, isFolder);
 
-  const folders = yield* Effect.filter(candidates, (folder: string) => isFolder(folder));
-
-  const unlicensed = yield* Effect.filter(folders, (folder: string) =>
-    Effect.map(fs.exists(path.join(root, folder, "LICENSE")), (exists) => !exists),
-  );
-
-  return Array.sort(unlicensed, Order.String);
+  return yield* Effect.filter(folders, (folder: string) =>
+    fs.exists(path.join(root, folder, "LICENSE")).pipe(Effect.map((exists) => !exists)),
+  ).pipe(Effect.map(Array.sort(Order.String)));
 });

@@ -31,20 +31,24 @@ import { RecordedReminder } from "@pourover/backend/onboarding/ReminderRecorder"
 import { ClientOnboarding } from "@pourover/onboarding/Client/ClientOnboarding.aggregate";
 import { toProgress } from "@pourover/onboarding/Client/ClientOnboardingState";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
-import type { Progress } from "@pourover/onboarding/Progress";
+import type { Progress, Step } from "@pourover/onboarding/Progress";
 import type { UserId } from "@pourover/onboarding/UserId";
 import { Onboarding, type OnboardingService } from "@pourover/www-app/service/Onboarding";
 
+/** Default password used by deployed scenario test accounts. */
 export const password = "correct-horse-battery-staple";
 
+/** Name of the Better Auth session cookie expected on deployed origins. */
 export const sessionCookie = "__Secure-better-auth.session_token";
 
 const recorderPollBudget = "90 seconds";
 
+/** Duration string bounding a deployed scenario or watch wait in seconds. */
 export type ScenarioBudget = `${number} seconds`;
 
 const scenarioBudget: ScenarioBudget = "240 seconds";
 
+/** Runs the stack destroy effect unless `NO_DESTROY` is set in the environment. */
 export const destroyUnlessKept = Effect.fnUntraced(function* <A, E, R>(destroy: Effect.Effect<A, E, R>) {
   const keep = yield* Config.String("NO_DESTROY").pipe(Config.withDefault(""));
 
@@ -53,16 +57,19 @@ export const destroyUnlessKept = Effect.fnUntraced(function* <A, E, R>(destroy: 
   }
 });
 
+/** Error raised when a deployed scenario step receives an unexpected response or fails to complete. */
 export class ScenarioStepFailed extends Schema.TaggedError<ScenarioStepFailed, { readonly brand: unique symbol }>()(
   "ScenarioStepFailed",
-  { step: Schema.String, status: Schema.NullOr(Schema.Int), guidance: Schema.String },
+  { step: Schema.String, status: Schema.Int.pipe(Schema.NullOr), guidance: Schema.String },
 ) {}
 
+/** Error raised when a deployed test stack exposes no gateway URL for scenarios to call. */
 export class GatewayWithoutUrl extends Schema.TaggedError<GatewayWithoutUrl, { readonly brand: unique symbol }>()(
   "GatewayWithoutUrl",
   { message: Schema.String },
 ) {}
 
+/** Captured HTTP response fields from a scenario browser request. */
 export type Observed = {
   readonly status: number;
   readonly location: string | undefined;
@@ -73,11 +80,11 @@ export type Observed = {
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
 
 const redactToken = (search: URLSearchParams) =>
-  UrlParams.fromInput(
-    Array.map(
-      Array.fromIterable(search),
-      ([name, value]) => [name, name === "token" ? Redacted.make(value) : value] as const,
-    ),
+  Function.pipe(
+    search,
+    Array.fromIterable,
+    Array.map(([name, value]) => [name, name === "token" ? Redacted.make(value) : value] as const),
+    UrlParams.fromInput,
   );
 
 const safeLocation = (location: string | undefined) => {
@@ -92,18 +99,21 @@ const safeLocation = (location: string | undefined) => {
   return names.length === 0 ? target : `${target}?${Array.join(names, "&")}`;
 };
 
+/** Shared configuration and mail recorder handle for a deployed scenario run. */
 export type RunContext = {
   readonly origin: string;
   readonly runId: string;
   readonly records: Cloudflare.KV.ReadNamespaceClient;
 };
 
+/** Run context augmented with a ref tracking the currently executing step label. */
 export type ScenarioContext = RunContext & { readonly currentStep: Ref.Ref<string> };
 
-export const openBrowser = Effect.fn("openBrowser")(function* ({
-  origin,
-  currentStep,
-}: Pick<ScenarioContext, "origin" | "currentStep">) {
+/** Opens a cookie-jarred HTTP client scoped to a scenario origin that tracks each step. */
+export const openBrowser = Effect.fn("openBrowser")(function* (
+  context: Pick<ScenarioContext, "origin" | "currentStep">,
+) {
+  const { origin, currentStep } = context;
   const jar = yield* Ref.make<ReadonlyArray<Cookies.Cookie>>([]);
 
   const httpClient = yield* HttpClient.HttpClient;
@@ -126,21 +136,19 @@ export const openBrowser = Effect.fn("openBrowser")(function* ({
       return {
         status: response.status,
         location: response.headers["location"],
-        setCookies: Array.map(response.cookies.cookies, ({ name }) => name),
+        setCookies: Array.map(response.cookies.cookies, (cookie) => cookie.name),
         body: Option.getOrElse(decodeJson(text), () => text),
       } satisfies Observed;
     },
     (effect, step) =>
       Effect.catchTag(effect, "HttpClientError", (error) =>
-        Effect.fail(
-          ScenarioStepFailed.make({
-            step,
-            status: null,
-            guidance:
-              `The request ended with ${error.reason._tag} before the gateway answered. ` +
-              `Check that the gateway Worker at ${origin} is deployed and reachable, then run test:deployed again.`,
-          }),
-        ),
+        ScenarioStepFailed.make({
+          step,
+          status: null,
+          guidance:
+            `The request ended with ${error.reason._tag} before the gateway answered. ` +
+            `Check that the gateway Worker at ${origin} is deployed and reachable, then run test:deployed again.`,
+        }),
       ),
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, "token"]),
@@ -163,6 +171,7 @@ export const openBrowser = Effect.fn("openBrowser")(function* ({
   };
 });
 
+/** Cookie-jarred scenario browser handle returned by `openBrowser`. */
 export type Browser = Effect.Success<ReturnType<typeof openBrowser>>;
 
 const handshakeFrom = (browser: Browser) =>
@@ -182,14 +191,17 @@ const handshakeFrom = (browser: Browser) =>
 const transportOf = (browser: Browser) =>
   Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, browser.session), handshakeFrom(browser));
 
+/** Opens a WebSocket `ClientOnboardingApi` client authenticated with the browser's cookies. */
 export const openOnboarding = Effect.fn("openOnboarding")(function* (browser: Browser) {
-  const protocol = yield* Layer.build(
-    Domain.protocolWebSocket(`${browser.origin}/api/onboarding/client`).pipe(Layer.provide(transportOf(browser))),
+  const protocol = yield* Domain.protocolWebSocket(`${browser.origin}/api/onboarding/client`).pipe(
+    Layer.provide(transportOf(browser)),
+    Layer.build,
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
 });
 
+/** Attaches a live `watch` stream to a www-app `OnboardingService` using its Domain client. */
 export const withProgressWatch = (
   onboarding: OnboardingService,
   client: typeof ClientOnboardingApi.Client.Service,
@@ -197,23 +209,31 @@ export const withProgressWatch = (
   ...onboarding,
   watch: (userId: UserId) =>
     client.ClientProgress.watch(userId).pipe(
-      Stream.map(({ state }) => toProgress(state ?? ClientOnboarding.definition.initial)),
+      Stream.map((frame) => toProgress(frame.state ?? ClientOnboarding.definition.initial)),
     ),
 });
 
+/** App onboarding service handle augmented with a live `watch` stream. */
 export type AppOnboarding = ReturnType<typeof withProgressWatch>;
 
+/** Opens the www-app `Onboarding` service with live progress watching over the browser session. */
 export const openAppOnboarding = Effect.fn("openAppOnboarding")(function* (browser: Browser) {
-  const context = yield* Layer.build(Onboarding.layerAt(browser.origin).pipe(Layer.provide(transportOf(browser))));
-
-  return withProgressWatch(Context.get(context, Onboarding), Context.get(context, ClientOnboardingApi.Client));
+  return yield* Onboarding.layerAt(browser.origin).pipe(
+    Layer.provide(transportOf(browser)),
+    Layer.build,
+    Effect.map((context) =>
+      withProgressWatch(Context.get(context, Onboarding), Context.get(context, ClientOnboardingApi.Client)),
+    ),
+  );
 });
 
+/** Compact tuple of onboarding state and remaining steps for scenario assertions. */
 export type ProgressSummary = readonly [Progress["state"], Progress["next"]];
 
-export const progressSummary = ({ state, next }: Progress): ProgressSummary => [state, next];
+/** Projects a `Progress` value to its `[state, next]` summary tuple. */
+export const progressSummary = (progress: Progress): ProgressSummary => [progress.state, progress.next];
 
-const sameNext = Array.makeEquivalence(Equivalence.strictEqual<Progress["next"][number]>());
+const sameNext = Array.makeEquivalence(Equivalence.strictEqual<Step>());
 
 const sameSummary = ([state, next]: ProgressSummary, [otherState, otherNext]: ProgressSummary) =>
   state === otherState && sameNext(next, otherNext);
@@ -225,10 +245,12 @@ const describeSummaries = (summaries: ReadonlyArray<ProgressSummary>) =>
     Array.join(", "),
   );
 
+/** Forks a scoped progress-stream collector and returns helpers to await expected transitions. */
 export const watchProgress = Effect.fn("watchProgress")(function* <E>(
-  { currentStep }: Pick<ScenarioContext, "currentStep">,
+  context: Pick<ScenarioContext, "currentStep">,
   progress: Stream.Stream<Progress, E>,
 ) {
+  const { currentStep } = context;
   const raw = yield* Ref.make<ReadonlyArray<ProgressSummary>>([]);
   const transitions = yield* Ref.make<ReadonlyArray<ProgressSummary>>([]);
 
@@ -241,39 +263,42 @@ export const watchProgress = Effect.fn("watchProgress")(function* <E>(
   );
 
   const reached = (step: string, expected: ProgressSummary, budget: ScenarioBudget) =>
-    Ref.set(currentStep, step).pipe(
-      Effect.andThen(
-        Ref.get(transitions).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("200 millis"),
-            until: (seen) => Array.containsWith(sameSummary)(seen, expected),
-          }),
-        ),
-      ),
+    Effect.gen(function* () {
+      yield* Ref.set(currentStep, step);
+
+      return yield* Ref.get(transitions).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("200 millis"),
+          until: (seen) => Array.some(seen, (item) => sameSummary(item, expected)),
+        }),
+      );
+    }).pipe(
       Effect.timeoutOrElse({
         duration: budget,
-        orElse: () =>
-          Effect.flatMap(Effect.all([Ref.get(transitions), Ref.get(raw)], { concurrency: 1 }), ([seen, frames]) =>
-            Effect.fail(
-              ScenarioStepFailed.make({
-                step,
-                status: null,
-                guidance:
-                  `The live read did not reach ${describeSummaries([expected])} within ${budget}. It moved through ` +
-                  `${describeSummaries(seen)} in ${frames.length} frames. ClientProgress.watch upgrades GET ` +
-                  "/api/onboarding/client to a WebSocket; check that the www-app Worker and the gateway's " +
-                  "OnboardingRoutes pass the upgrade through (apps/backend/src/api/Forward.ts).",
-              }),
-            ),
-          ),
+        orElse: Effect.fnUntraced(function* () {
+          const seen = yield* Ref.get(transitions);
+          const frames = yield* Ref.get(raw);
+
+          return yield* ScenarioStepFailed.make({
+            step,
+            status: null,
+            guidance:
+              `The live read did not reach ${describeSummaries([expected])} within ${budget}. It moved through ` +
+              `${describeSummaries(seen)} in ${frames.length} frames. ClientProgress.watch upgrades GET ` +
+              "/api/onboarding/client to a WebSocket; check that the www-app Worker and the gateway's " +
+              "OnboardingRoutes pass the upgrade through (apps/backend/src/api/Forward.ts).",
+          });
+        }),
       }),
     );
 
   return { reached, raw: Ref.get(raw) };
 });
 
+/** Parsed auth email link with its kind and URL. */
 export type Link = { readonly kind: RecordedLink["kind"]; readonly url: URL };
 
+/** Redacted summary of a recorded auth link safe for scenario assertions. */
 export type LinkView = {
   readonly kind: RecordedLink["kind"];
   readonly origin: string;
@@ -281,18 +306,21 @@ export type LinkView = {
   readonly callbackURL: string | null;
 };
 
-export const viewLink = ({ kind, url }: Link): LinkView => ({
-  kind,
-  origin: url.origin,
-  pathname: url.pathname,
-  callbackURL: url.searchParams.get("callbackURL"),
+/** Projects a parsed `Link` to its redacted `LinkView` without token query parameters. */
+export const viewLink = (link: Link): LinkView => ({
+  kind: link.kind,
+  origin: link.url.origin,
+  pathname: link.url.pathname,
+  callbackURL: link.url.searchParams.get("callbackURL"),
 });
 
+/** Formats a human-readable description of a redacted `LinkView` for assertion failures. */
 export const describeLink = (link: LinkView) =>
   `the ${link.kind} link to ${link.origin}${link.pathname} with callbackURL ${link.callbackURL}`;
 
 const decodeRecordedLink = Schema.decodeEffect(RecordedLink);
 
+/** Polls the mail recorder KV namespace until a matching auth link appears for `to`. */
 export const awaitRecordedLink = Effect.fn("awaitRecordedLink")(function* (
   context: ScenarioContext,
   to: string,
@@ -303,7 +331,7 @@ export const awaitRecordedLink = Effect.fn("awaitRecordedLink")(function* (
 
   yield* Ref.set(context.currentStep, step);
 
-  const failed = (guidance: string) => Effect.fail(ScenarioStepFailed.make({ step, status: null, guidance }));
+  const failed = (guidance: string) => ScenarioStepFailed.make({ step, status: null, guidance });
 
   const parseUrl = (record: RecordedLink) =>
     Effect.try({
@@ -357,6 +385,7 @@ export const awaitRecordedLink = Effect.fn("awaitRecordedLink")(function* (
 
 const decodeRecordedReminder = Schema.decodeEffect(RecordedReminder);
 
+/** Polls the reminder recorder KV namespace until at least `atLeast` reminders exist for `to`. */
 export const awaitRecordedReminders = Effect.fn("awaitRecordedReminders")(function* (
   context: ScenarioContext,
   reminders: Cloudflare.KV.ReadNamespaceClient,
@@ -367,13 +396,13 @@ export const awaitRecordedReminders = Effect.fn("awaitRecordedReminders")(functi
 
   yield* Ref.set(context.currentStep, step);
 
-  const failed = (guidance: string) => Effect.fail(ScenarioStepFailed.make({ step, status: null, guidance }));
+  const failed = (guidance: string) => ScenarioStepFailed.make({ step, status: null, guidance });
 
   const read = (key: string) =>
     reminders.get(key).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.flatMap(decodeRecordedReminder));
 
   return yield* reminders.list({ prefix: `${to}/` }).pipe(
-    Effect.flatMap(({ keys }) => Effect.forEach(keys, ({ name }) => read(name), { concurrency: 1 })),
+    Effect.flatMap((listed) => Effect.forEach(listed.keys, (entry) => read(entry.name), { concurrency: 1 })),
     Effect.filterOrFail((recorded) => recorded.length >= atLeast),
     Effect.retry({
       while: Cause.isNoSuchElementError,
@@ -404,14 +433,17 @@ export const awaitRecordedReminders = Effect.fn("awaitRecordedReminders")(functi
   );
 });
 
+/** Decodes an observed HTTP response body with `schema`, turning parse failures into `ScenarioStepFailed`. */
 export const decodeBody = <S extends Schema.Top & { readonly DecodingServices: never }>(
   schema: S,
   step: string,
   observed: Observed,
 ) =>
-  Schema.decodeUnknownEffect(schema)(observed.body).pipe(
+  Function.pipe(
+    observed.body,
+    Schema.decodeUnknownEffect(schema),
     Effect.mapError(() => {
-      const error = authError(observed).error;
+      const { error } = authError(observed);
 
       return ScenarioStepFailed.make({
         step,
@@ -425,17 +457,20 @@ export const decodeBody = <S extends Schema.Top & { readonly DecodingServices: n
     }),
   );
 
+/** Schema for the Better Auth email sign-up response body. */
 export const SignedUp = Schema.Struct({
   token: Schema.Unknown,
   user: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String, emailVerified: Schema.Boolean }),
 });
 
+/** Decodes the `user` fields from a `/api/auth/get-session` response body. */
 export const decodeSessionUser = Schema.decodeUnknownOption(
   Schema.Struct({ user: Schema.Struct({ id: Schema.String, email: Schema.String }) }),
 );
 
 const decodeAuthError = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String, message: Schema.String }));
 
+/** Extracts the HTTP status and optional Better Auth `{ code, message }` error from an observed response. */
 export const authError = (observed: Observed) => ({
   status: observed.status,
   error: Option.getOrNull(decodeAuthError(observed.body)),
@@ -449,42 +484,57 @@ const decodeMeBody = Schema.decodeUnknownOption(
   ]),
 );
 
+/** Builds a password sign-up payload for `email` using the shared scenario password. */
 export const passwordUser = (email: string) => ({ name: "Auth test", email, password });
 
+/** Posts a password sign-up request to `/api/auth/sign-up/email`. */
 export const signUp = (browser: Browser, body: Schema.JsonObject) =>
   browser.post("sign up", "/api/auth/sign-up/email", body);
 
+/** Posts a password sign-in request to `/api/auth/sign-in/email`. */
 export const signIn = (browser: Browser, step: string, body: Schema.JsonObject) =>
   browser.post(step, "/api/auth/sign-in/email", body);
 
-export const openLink = (browser: Browser, step: string, { url }: Link) =>
-  browser.get(step, `${url.pathname}${url.search}`);
+/** Opens a recorded auth link through the scenario browser. */
+export const openLink = (browser: Browser, step: string, link: Link) =>
+  browser.get(step, `${link.url.pathname}${link.url.search}`);
 
+/** Extracts the redirect status, redacted location, and session-cookie presence from an observed response. */
 export const signedInRedirect = (observed: Observed) => ({
   status: observed.status,
   location: safeLocation(observed.location),
   sessionCookieSet: observed.setCookies.includes(sessionCookie),
 });
 
+/** Requests `GET /api/me` through the scenario browser and decodes the body shape. */
 export const meAs = (browser: Browser, step: string) =>
   browser
     .get(step, "/api/me")
-    .pipe(Effect.map(({ status, body }) => ({ status, body: Option.getOrNull(decodeMeBody(body)) })));
+    .pipe(Effect.map((observed) => ({ status: observed.status, body: Option.getOrNull(decodeMeBody(observed.body)) })));
 
+/** Result of running a deployed scenario, capturing either its observation or a structured step failure. */
 export type Outcome<A> =
   | { readonly outcome: "observed"; readonly observation: A }
   | { readonly outcome: "failed"; readonly step: string; readonly status: number | null; readonly guidance: string };
 
+/** Captures a `ScenarioStepFailed` failure into a serializable `Outcome` value. */
 export const outcome = <A, R>(scenario: Effect.Effect<A, ScenarioStepFailed, R>) =>
-  Effect.result(scenario).pipe(
-    Effect.map(
-      Result.match({
-        onSuccess: (observation): Outcome<A> => ({ outcome: "observed", observation }),
-        onFailure: ({ step, status, guidance }): Outcome<A> => ({ outcome: "failed", step, status, guidance }),
+  scenario.pipe(
+    Effect.result,
+    Effect.map((result): Outcome<A> =>
+      Result.match(result, {
+        onSuccess: (observation) => ({ outcome: "observed", observation }),
+        onFailure: (failure) => ({
+          outcome: "failed",
+          step: failure.step,
+          status: failure.status,
+          guidance: failure.guidance,
+        }),
       }),
     ),
   );
 
+/** Signs up a password user, awaits their verification link, and opens it to establish a verified session. */
 export const signUpVerified = Effect.fn("signUpVerified")(function* (
   context: ScenarioContext,
   email: string,
@@ -504,6 +554,7 @@ export const signUpVerified = Effect.fn("signUpVerified")(function* (
   };
 });
 
+/** Runs a deployed scenario within `budget`, recording its active step and capturing failures as an `Outcome`. */
 export const runScenario = Effect.fnUntraced(function* <A, R>(
   run: RunContext,
   scenario: (context: ScenarioContext) => Effect.Effect<A, ScenarioStepFailed, R>,
@@ -511,24 +562,25 @@ export const runScenario = Effect.fnUntraced(function* <A, R>(
 ) {
   const currentStep = yield* Ref.make("start the scenario");
 
-  const interrupted = Effect.flatMap(Ref.get(currentStep), (step) =>
-    Effect.fail(
-      ScenarioStepFailed.make({
-        step,
-        status: null,
-        guidance:
-          `The scenario was still running after ${budget}, so the runner interrupted it during this step. ` +
-          "The gateway, a Worker behind it or Cloudflare's KV API stopped answering. Search the gateway, auth " +
-          "and onboarding Worker logs for this request, then run test:deployed again.",
-      }),
-    ),
-  );
+  const interrupted = Effect.gen(function* () {
+    const step = yield* Ref.get(currentStep);
+
+    return yield* ScenarioStepFailed.make({
+      step,
+      status: null,
+      guidance:
+        `The scenario was still running after ${budget}, so the runner interrupted it during this step. ` +
+        "The gateway, a Worker behind it or Cloudflare's KV API stopped answering. Search the gateway, auth " +
+        "and onboarding Worker logs for this request, then run test:deployed again.",
+    });
+  });
 
   return yield* outcome(
     scenario({ ...run, currentStep }).pipe(Effect.timeoutOrElse({ duration: budget, orElse: () => interrupted })),
   );
 });
 
+/** Unwraps an `Outcome`, failing the test assertion with the step guidance if the scenario failed. */
 export const observed = <A>(name: string, scenario: Outcome<A>, cause = "") => {
   if (scenario.outcome === "failed") {
     const status = scenario.status === null ? "" : ` with status ${scenario.status}`;
@@ -539,5 +591,6 @@ export const observed = <A>(name: string, scenario: Outcome<A>, cause = "") => {
   return scenario.observation;
 };
 
+/** Expected 401 unauthorized response body returned by the gateway. */
 // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- the gateway's 401 wire body as decoded JSON; nothing is constructed from it.
 export const unauthorized = { status: 401, body: { _tag: "Unauthorized" } };

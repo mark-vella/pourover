@@ -12,26 +12,26 @@ import { assert, describe, expect, it } from "@effect/vitest";
 
 import { GrantSqlFailed } from "@pourover/backend/auth/GrantSql";
 
-import { StatementObserved, attemptRolledBack, pooledSession } from "../../auth-hyperdrive-rotation/Sql.ts";
-import { type Answer, recordingTracer, scriptedPg, secretCanary, spansNamed } from "./ScriptedPg.ts";
+import * as Sql from "../../auth-hyperdrive-rotation/Sql.ts";
+import * as ScriptedPg from "./ScriptedPg.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const answering =
-  (statement: Answer, rollback: Answer) =>
-  (text: string): Answer =>
+  (statement: ScriptedPg.Answer, rollback: ScriptedPg.Answer) =>
+  (text: string): ScriptedPg.Answer =>
     Match.value(text).pipe(
       Match.when("rollback", () => rollback),
       Match.when("begin", () => ({ rows: [] })),
       Match.orElse(() => statement),
     );
 
-const attempt = (statement: Answer, rollback: Answer) =>
+const attempt = (statement: ScriptedPg.Answer, rollback: ScriptedPg.Answer) =>
   Effect.exit(
-    attemptRolledBack(
-      pooledSession(scriptedPg(answering(statement, rollback)).client),
+    Sql.attemptRolledBack(
+      Sql.pooledSession(ScriptedPg.scriptedPg(answering(statement, rollback)).client),
       "unrelated select",
-      sql`select count(*) from g2a_synthetic.unrelated where note = ${secretCanary}`,
+      sql`select count(*) from g2a_synthetic.unrelated where note = ${ScriptedPg.secretCanary}`,
     ),
   );
 
@@ -62,9 +62,9 @@ describe("rotation fixture rolled-back statement", () => {
         Function.pipe(
           settled.cause.reasons,
           Array.filter(Cause.isFailReason),
-          Array.map(({ error }) => error),
+          Array.map((reason) => reason.error),
         ),
-      ).toStrictEqual([StatementObserved.make({ step: "unrelated select", outcome: "ran" }), rollbackFailed]);
+      ).toStrictEqual([Sql.StatementObserved.make({ step: "unrelated select", outcome: "ran" }), rollbackFailed]);
     }),
   );
 
@@ -77,27 +77,27 @@ describe("rotation fixture rolled-back statement", () => {
         Function.pipe(
           settled.cause.reasons,
           Array.filter(Cause.isFailReason),
-          Array.map(({ error }) => error),
+          Array.map((reason) => reason.error),
         ),
-      ).toStrictEqual([StatementObserved.make({ step: "unrelated select", outcome: "42501" }), rollbackFailed]);
+      ).toStrictEqual([Sql.StatementObserved.make({ step: "unrelated select", outcome: "42501" }), rollbackFailed]);
     }),
   );
 
   it.effect("traces each pooled query and rollback by its step, without SQL or secret values", () =>
     Effect.gen(function* () {
-      const { spans, tracer } = recordingTracer();
+      const { spans, tracer } = ScriptedPg.recordingTracer();
 
       yield* attempt({ sqlstate: "42501" }, { sqlstate: "08006" }).pipe(Effect.provideService(Tracer.Tracer, tracer));
 
-      const traced = spansNamed(spans, "Rotation.pooledSql");
+      const traced = ScriptedPg.spansNamed(spans, "Rotation.pooledSql");
       const serialized = yield* encodeJson(traced);
 
-      expect(Array.map(traced, ({ attributes }) => attributes)).toStrictEqual([
+      expect(Array.map(traced, (span) => span.attributes)).toStrictEqual([
         { step: "begin" },
         { step: "unrelated select" },
         { step: "rollback" },
       ]);
-      expect(Array.map(traced, ({ ended }) => ended)).toStrictEqual([
+      expect(Array.map(traced, (span) => span.ended)).toStrictEqual([
         "succeeded",
         {
           failed: GrantSqlFailed.make({
@@ -109,7 +109,7 @@ describe("rotation fixture rolled-back statement", () => {
         },
         { failed: rollbackFailed },
       ]);
-      expect(serialized).not.toContain(secretCanary);
+      expect(serialized).not.toContain(ScriptedPg.secretCanary);
       expect(serialized).not.toContain("g2a_synthetic");
     }),
   );

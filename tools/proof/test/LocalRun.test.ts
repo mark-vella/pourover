@@ -23,22 +23,13 @@ import { assert, describe, expect, it, vi } from "@effect/vitest";
 
 import { gitLine, runGit } from "../src/Git.ts";
 import { holdHeavyRunLock } from "../src/HeavyRunLock.ts";
-import {
-  DirtyTree,
-  HeadUnlogged,
-  type Suite,
-  SuiteCannotRun,
-  SuiteFailed,
-  TreeMoved,
-  localSuites,
-  runLocal,
-} from "../src/LocalRun.ts";
+import * as LocalRun from "../src/LocalRun.ts";
 import { DockerUnavailable } from "../src/ProofPostgres.ts";
 import { findReceipt } from "../src/Receipt.ts";
 import { keyOf } from "../src/ReceiptKey.ts";
 import { readRecords } from "../src/RunRecord.ts";
 import { noPostgres, recordingPostgres } from "./support/fakePostgres.ts";
-import { commitFiles, makeRepo, writeFiles } from "./support/gitRepo.ts";
+import * as GitRepo from "./support/gitRepo.ts";
 import { isAlive, killGroup } from "./support/processes.ts";
 
 const timings = { staleAfter: Duration.seconds(30), poll: Duration.millis(100) };
@@ -57,7 +48,7 @@ const vitestSuite = Effect.fnUntraced(function* (requires: ReadonlyArray<string>
     stopWithin: Duration.seconds(5),
     requires,
     setup: "Set the fixture variable.",
-  } satisfies Suite;
+  } satisfies LocalRun.Suite;
 });
 
 // Vitest keeps its cache under node_modules, which a real checkout ignores too.
@@ -68,17 +59,17 @@ const passing = {
 
 // Each file waits for the other to start, so the suite passes only when Vitest runs the two side by side. The marks
 // go under node_modules, which the fixture ignores, so the tree stays clean.
-const meeting = (own: string, other: string) =>
+const meeting = (pair: { readonly own: string; readonly other: string }) =>
   Array.join(
     [
       "import { existsSync, mkdirSync, writeFileSync } from 'node:fs';",
       "const marks = 'node_modules/.meeting';",
       "test('meets the other file', async () => {",
       "  mkdirSync(marks, { recursive: true });",
-      `  writeFileSync(\`\${marks}/${own}\`, '');`,
+      `  writeFileSync(\`\${marks}/${pair.own}\`, '');`,
       "  const until = Date.now() + 10_000;",
-      `  while (!existsSync(\`\${marks}/${other}\`) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 50));`,
-      `  expect(existsSync(\`\${marks}/${other}\`)).toBe(true);`,
+      `  while (!existsSync(\`\${marks}/${pair.other}\`) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 50));`,
+      `  expect(existsSync(\`\${marks}/${pair.other}\`)).toBe(true);`,
       "}, 20_000);",
       "",
     ],
@@ -86,24 +77,24 @@ const meeting = (own: string, other: string) =>
   );
 
 const meetingFiles = {
-  "suite/a.test.ts": meeting("a", "b"),
-  "suite/b.test.ts": meeting("b", "a"),
+  "suite/a.test.ts": meeting({ own: "a", other: "b" }),
+  "suite/b.test.ts": meeting({ own: "b", other: "a" }),
   ".gitignore": "node_modules/\n",
 };
 
 // Each file marks itself running, waits a moment and checks the other is not running, so the suite passes only when
 // Vitest runs the two one after the other.
-const alone = (own: string, other: string) =>
+const alone = (pair: { readonly own: string; readonly other: string }) =>
   Array.join(
     [
       "import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';",
       "const marks = 'node_modules/.alone';",
       "test('runs alone', async () => {",
       "  mkdirSync(marks, { recursive: true });",
-      `  writeFileSync(\`\${marks}/${own}\`, '');`,
+      `  writeFileSync(\`\${marks}/${pair.own}\`, '');`,
       "  await new Promise((wake) => setTimeout(wake, 500));",
-      `  const met = existsSync(\`\${marks}/${other}\`);`,
-      `  rmSync(\`\${marks}/${own}\`);`,
+      `  const met = existsSync(\`\${marks}/${pair.other}\`);`,
+      `  rmSync(\`\${marks}/${pair.own}\`);`,
       "  expect(met).toBe(false);",
       "});",
       "",
@@ -112,8 +103,8 @@ const alone = (own: string, other: string) =>
   );
 
 const aloneFiles = {
-  "suite/a.test.ts": alone("a", "b"),
-  "suite/b.test.ts": alone("b", "a"),
+  "suite/a.test.ts": alone({ own: "a", other: "b" }),
+  "suite/b.test.ts": alone({ own: "b", other: "a" }),
   ".gitignore": "node_modules/\n",
 };
 
@@ -135,15 +126,15 @@ const shellSuite = (name: string, script: string, args: ReadonlyArray<string> = 
     stopWithin: Duration.millis(500),
     requires: [],
     setup: "",
-  }) satisfies Suite;
+  }) satisfies LocalRun.Suite;
 
-const runIn = Effect.fnUntraced(function* (root: string, suites: ReadonlyArray<Suite>, record = false) {
+const runIn = Effect.fnUntraced(function* (root: string, suites: ReadonlyArray<LocalRun.Suite>, record = false) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-lock-" });
 
-  return yield* Effect.scoped(
-    runLocal({ root, suites, lockFile: path.join(state, "heavy-run.lock"), timings, record }),
+  return yield* LocalRun.runLocal({ root, suites, lockFile: path.join(state, "heavy-run.lock"), timings, record }).pipe(
+    Effect.scoped,
   );
 });
 
@@ -157,7 +148,7 @@ const receiptFor = Effect.fnUntraced(function* (root: string, commit: string) {
 const services = Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto, SecureRandom.layerWebCrypto, noPostgres);
 
 // Runs the suites with a record and returns every line the runner printed to stderr, which it still prints.
-const runPrinting = Effect.fnUntraced(function* (root: string, suites: ReadonlyArray<Suite>) {
+const runPrinting = Effect.fnUntraced(function* (root: string, suites: ReadonlyArray<LocalRun.Suite>) {
   const printed: globalThis.Array<string> = [];
 
   yield* runIn(root, suites, true).pipe(
@@ -180,29 +171,35 @@ const sidecarRewritingSuite = Effect.fnUntraced(function* (action: string) {
   const suite = yield* vitestSuite();
   const script = `"$0" "$@"; code=$?; for arg in "$@"; do case "$arg" in --outputFile.hookTimings=*) f="\${arg#*=}"; ${action};; esac; done; exit $code`;
 
-  return { ...suite, command: "sh", args: ["-c", script, suite.command, ...suite.args] } satisfies Suite;
+  return { ...suite, command: "sh", args: ["-c", script, suite.command, ...suite.args] } satisfies LocalRun.Suite;
 });
 
 // Whether the run still wrote its receipt and a record that decodes, whether the record holds timings, and the reason
 // each line about unreadable timings gives.
-const untimedOutcome = Effect.fnUntraced(function* (root: string, commit: string, printed: ReadonlyArray<string>) {
-  const receipt = yield* receiptFor(root, commit);
+const untimedOutcome = Effect.fnUntraced(function* (
+  root: string,
+  input: { readonly commit: string; readonly printed: ReadonlyArray<string> },
+) {
+  const maybeReceipt = yield* receiptFor(root, input.commit);
   const [found] = yield* readRecords({ root });
 
-  const decoded = Option.filter(Option.fromNullishOr(found), (record) => Result.isSuccess(record.record));
+  const maybeDecoded = Option.filter(Option.fromNullishOr(found), (record) => Result.isSuccess(record.record));
 
-  const reasons = Array.getSomes(
-    Array.map(printed, (line) =>
-      Option.flatMap(
-        String.match(/^proof: fixture suite left no readable hook timings \((.+)\); the record omits them$/u)(line),
-        (match) => Option.fromNullishOr(match[1]),
+  const reasons = Function.pipe(
+    input.printed,
+    Array.map((line) =>
+      Function.pipe(
+        line,
+        String.match(/^proof: fixture suite left no readable hook timings \((.+)\); the record omits them$/u),
+        Option.flatMap((match) => Option.fromNullishOr(match[1])),
       ),
     ),
+    Array.getSomes,
   );
 
   return {
-    receipt: Option.isSome(receipt),
-    decoded: Option.isSome(decoded),
+    receipt: Option.isSome(maybeReceipt),
+    decoded: Option.isSome(maybeDecoded),
     fileTimings:
       found !== undefined && Result.isSuccess(found.record) && found.record.success.fileTimings !== undefined,
     reasons,
@@ -211,9 +208,9 @@ const untimedOutcome = Effect.fnUntraced(function* (root: string, commit: string
 
 describe("localSuites", () => {
   it("runs pnpm check with Turbo's cache bypassed, so no replayed pass reaches a receipt", () => {
-    const check = Array.findFirst(localSuites, (suite) => suite.name === "pnpm check");
+    const maybeCheck = Array.findFirst(LocalRun.localSuites, (suite) => suite.name === "pnpm check");
 
-    expect(Option.map(check, (suite) => [suite.command, ...suite.args])).toEqual(
+    expect(Option.map(maybeCheck, (suite) => [suite.command, ...suite.args])).toEqual(
       Option.some(["pnpm", "check", "--force"]),
     );
   });
@@ -225,22 +222,22 @@ describe("runLocal", () => {
       "writes a receipt for the commit only after every suite passed",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(passing);
+          const { root, commit } = yield* GitRepo.makeRepo(passing);
           const suite = yield* vitestSuite();
 
           yield* runIn(root, [suite, suite]);
 
-          const receipt = yield* receiptFor(root, commit);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Option.isSome(receipt));
+          assert(Option.isSome(maybeReceipt));
 
-          const files = Array.map(receipt.value.suites, (found) =>
+          const files = Array.map(maybeReceipt.value.suites, (found) =>
             Array.map(found.files, (file) => [file.file, file.tests]),
           );
 
-          expect(receipt.value.commit).toBe(commit);
+          expect(maybeReceipt.value.commit).toBe(commit);
           expect(files).toEqual([[["suite/ok.test.ts", 1]], [["suite/ok.test.ts", 1]]]);
-          expect(receipt.value.stage).toMatch(/^test_[a-z0-9_-]+_[0-9a-f]{8}$/);
+          expect(maybeReceipt.value.stage).toMatch(/^test_[a-z0-9_-]+_[0-9a-f]{8}$/);
         }),
       60_000,
     );
@@ -252,7 +249,7 @@ describe("runLocal", () => {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
 
-          const { root, commit } = yield* makeRepo({
+          const { root, commit } = yield* GitRepo.makeRepo({
             ...passing,
             "suite/more.test.ts": "test('multiplies', () => {}); test('divides', () => {});\n",
           });
@@ -273,9 +270,10 @@ describe("runLocal", () => {
 
           const record = found.record.success;
 
-          const tests = Array.sort(
-            Array.map(record.entries, (entry) => `${entry.level} ${entry.file} ${entry.title} ${entry.status}`),
-            Order.String,
+          const tests = Function.pipe(
+            record.entries,
+            Array.map((entry) => `${entry.level} ${entry.file} ${entry.title} ${entry.status}`),
+            Array.sort(Order.String),
           );
 
           expect({ unasked, count: records.length, commit: record.commit, dirty: record.dirty }).toEqual({
@@ -292,7 +290,7 @@ describe("runLocal", () => {
             "check suite/more.test.ts multiplies passed",
             "check suite/ok.test.ts adds passed",
           ]);
-          expect(view).toContain(`| \`${found.name}\` | \`${String.slice(0, 10)(commit)}\` |`);
+          expect(view).toContain(`| \`${found.name}\` | \`${String.slice(commit, 0, 10)}\` |`);
         }),
       60_000,
     );
@@ -303,7 +301,7 @@ describe("runLocal", () => {
         Effect.gen(function* () {
           // Each step waits its own length, so each measured time must reach it and cannot come from another step.
           // boot's test is the shorter, so only its beforeAll can rank it first.
-          const { root } = yield* makeRepo({
+          const { root } = yield* GitRepo.makeRepo({
             "suite/hooks.test.ts": Array.join(
               [
                 "const wait = (ms) => new Promise((wake) => setTimeout(wake, ms));",
@@ -330,13 +328,16 @@ describe("runLocal", () => {
           const printed = yield* runPrinting(root, [suite]);
           const [found] = yield* readRecords({ root });
 
-          const slowest = Array.getSomes(
-            Array.map(printed, (line) =>
-              Option.flatMap(
-                String.match(/^ {2}\d+\.\d s {2}(suite\/\S+) {2}\(beforeAll \d+\.\d s, tests \d+\.\d s\)$/u)(line),
-                (match) => Option.fromNullishOr(match[1]),
+          const slowest = Function.pipe(
+            printed,
+            Array.map((line) =>
+              Function.pipe(
+                line,
+                String.match(/^ {2}\d+\.\d s {2}(suite\/\S+) {2}\(beforeAll \d+\.\d s, tests \d+\.\d s\)$/u),
+                Option.flatMap((match) => Option.fromNullishOr(match[1])),
               ),
             ),
+            Array.getSomes,
           );
 
           assert(found !== undefined && Result.isSuccess(found.record));
@@ -364,10 +365,10 @@ describe("runLocal", () => {
       "records the run without timings, and says why, when the hook timings do not decode",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(passing);
+          const { root, commit } = yield* GitRepo.makeRepo(passing);
           const suite = yield* sidecarRewritingSuite(`printf 'not json' > "$f"`);
           const printed = yield* runPrinting(root, [suite]);
-          const outcome = yield* untimedOutcome(root, commit, printed);
+          const outcome = yield* untimedOutcome(root, { commit, printed });
 
           expect(outcome).toEqual({
             receipt: true,
@@ -383,10 +384,10 @@ describe("runLocal", () => {
       "records the run without timings, and says why, when the hook timings are missing",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(passing);
+          const { root, commit } = yield* GitRepo.makeRepo(passing);
           const suite = yield* sidecarRewritingSuite(`rm -f "$f"`);
           const printed = yield* runPrinting(root, [suite]);
-          const outcome = yield* untimedOutcome(root, commit, printed);
+          const outcome = yield* untimedOutcome(root, { commit, printed });
 
           expect(outcome).toEqual({
             receipt: true,
@@ -402,18 +403,18 @@ describe("runLocal", () => {
       "writes no receipt when one test file fails",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({
+          const { root, commit } = yield* GitRepo.makeRepo({
             ...passing,
             "suite/planted.test.ts": "test('planted', () => { expect(1).toBe(2); });\n",
           });
 
           const suite = yield* vitestSuite();
-          const error = yield* Effect.flip(runIn(root, [suite]));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, [suite]).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(SuiteFailed)(error));
+          assert(Schema.is(LocalRun.SuiteFailed)(error));
           expect(error.reason).toContain("planted: failed");
-          expect(Option.isNone(receipt)).toBe(true);
+          expect(Option.isNone(maybeReceipt)).toBe(true);
         }),
       60_000,
     );
@@ -422,14 +423,14 @@ describe("runLocal", () => {
       "writes no receipt when a suite judged by its exit code fails, as a failing pnpm check does",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(passing);
+          const { root, commit } = yield* GitRepo.makeRepo(passing);
           const suite = yield* vitestSuite();
-          const error = yield* Effect.flip(runIn(root, [shellSuite("check", "exit 1"), suite]));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, [shellSuite("check", "exit 1"), suite]).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(SuiteFailed)(error));
+          assert(Schema.is(LocalRun.SuiteFailed)(error));
           expect({ suite: error.suite, reason: error.reason }).toEqual({ suite: "check", reason: "exit 1" });
-          expect(Option.isNone(receipt)).toBe(true);
+          expect(Option.isNone(maybeReceipt)).toBe(true);
         }),
       60_000,
     );
@@ -438,18 +439,18 @@ describe("runLocal", () => {
       "counts a skipped test as not passed",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({
+          const { root, commit } = yield* GitRepo.makeRepo({
             ...passing,
             "suite/skipped.test.ts": "test.skip('later', () => {});\n",
           });
 
           const suite = yield* vitestSuite();
-          const error = yield* Effect.flip(runIn(root, [suite]));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, [suite]).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(SuiteFailed)(error));
+          assert(Schema.is(LocalRun.SuiteFailed)(error));
           expect(error.reason).toContain("later: skipped");
-          expect(Option.isNone(receipt)).toBe(true);
+          expect(Option.isNone(maybeReceipt)).toBe(true);
         }),
       60_000,
     );
@@ -458,18 +459,18 @@ describe("runLocal", () => {
       "runs the files of a suite with a width that many at a time, and records the width on its result",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(meetingFiles);
+          const { root, commit } = yield* GitRepo.makeRepo(meetingFiles);
           const suite = yield* vitestSuite();
 
           yield* runIn(root, [{ ...suite, workers: 2 }]);
 
-          const receipt = yield* receiptFor(root, commit);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          const ran = Option.map(receipt, ({ suites }) =>
-            Array.map(suites, (found) => [found.workers, found.files.length]),
+          const maybeRan = Option.map(maybeReceipt, (receipt) =>
+            Array.map(receipt.suites, (found) => [found.workers, found.files.length]),
           );
 
-          expect(ran).toEqual(Option.some([[2, 2]]));
+          expect(maybeRan).toEqual(Option.some([[2, 2]]));
         }),
       60_000,
     );
@@ -477,23 +478,21 @@ describe("runLocal", () => {
     live.effect(
       "runs a suite at its own width when the caller's environment sets VITEST_MAX_WORKERS",
       () =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const { root, commit } = yield* makeRepo(meetingFiles);
-            const suite = yield* vitestSuite();
+        Effect.gen(function* () {
+          const { root, commit } = yield* GitRepo.makeRepo(meetingFiles);
+          const suite = yield* vitestSuite();
 
-            yield* withEnvironment("VITEST_MAX_WORKERS", "1");
-            yield* runIn(root, [{ ...suite, workers: 2 }]);
+          yield* withEnvironment("VITEST_MAX_WORKERS", "1");
+          yield* runIn(root, [{ ...suite, workers: 2 }]);
 
-            const receipt = yield* receiptFor(root, commit);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-            const ran = Option.map(receipt, ({ suites }) =>
-              Array.map(suites, (found) => [found.workers, found.files.length]),
-            );
+          const maybeRan = Option.map(maybeReceipt, (receipt) =>
+            Array.map(receipt.suites, (found) => [found.workers, found.files.length]),
+          );
 
-            expect(ran).toEqual(Option.some([[2, 2]]));
-          }),
-        ),
+          expect(maybeRan).toEqual(Option.some([[2, 2]]));
+        }).pipe(Effect.scoped),
       60_000,
     );
 
@@ -501,62 +500,62 @@ describe("runLocal", () => {
       "runs the files of a suite of width 1 one after another, and records the width",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(aloneFiles);
+          const { root, commit } = yield* GitRepo.makeRepo(aloneFiles);
           const suite = yield* vitestSuite();
 
           yield* runIn(root, [{ ...suite, workers: 1 }]);
 
-          const receipt = yield* receiptFor(root, commit);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          const ran = Option.map(receipt, ({ suites }) =>
-            Array.map(suites, (found) => [found.workers, found.files.length]),
+          const maybeRan = Option.map(maybeReceipt, (receipt) =>
+            Array.map(receipt.suites, (found) => [found.workers, found.files.length]),
           );
 
-          expect(ran).toEqual(Option.some([[1, 2]]));
+          expect(maybeRan).toEqual(Option.some([[1, 2]]));
         }),
       60_000,
     );
 
     live.effect("stops before any suite when one cannot run, and writes no receipt", () =>
       Effect.gen(function* () {
-        const { root, commit } = yield* makeRepo(passing);
+        const { root, commit } = yield* GitRepo.makeRepo(passing);
         const ready = yield* vitestSuite();
         const needsServer = yield* vitestSuite(["POUROVER_PROOF_TEST_UNSET_URL"]);
-        const error = yield* Effect.flip(runIn(root, [ready, needsServer]));
-        const receipt = yield* receiptFor(root, commit);
+        const error = yield* runIn(root, [ready, needsServer]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(SuiteCannotRun)(error));
+        assert(Schema.is(LocalRun.SuiteCannotRun)(error));
         expect(error.missing).toEqual(["POUROVER_PROOF_TEST_UNSET_URL"]);
-        expect(Option.isNone(receipt)).toBe(true);
+        expect(Option.isNone(maybeReceipt)).toBe(true);
       }),
     );
 
     live.effect("refuses an untracked file that status.showUntrackedFiles hides from git status", () =>
       Effect.gen(function* () {
-        const { root } = yield* makeRepo(passing);
+        const { root } = yield* GitRepo.makeRepo(passing);
         const suite = yield* vitestSuite();
 
         yield* runGit({ root, args: ["config", "status.showUntrackedFiles", "no"] });
-        yield* writeFiles(root, { "suite/untracked.test.ts": "test('x', () => {});\n" });
+        yield* GitRepo.writeFiles(root, { "suite/untracked.test.ts": "test('x', () => {});\n" });
 
         const shown = yield* runGit({ root, args: ["status", "--porcelain"] });
-        const error = yield* Effect.flip(runIn(root, [suite]));
+        const error = yield* runIn(root, [suite]).pipe(Effect.flip);
 
-        assert(Schema.is(DirtyTree)(error));
+        assert(Schema.is(LocalRun.DirtyTree)(error));
         expect({ shown, entries: error.entries }).toEqual({ shown: "", entries: "?? suite/untracked.test.ts" });
       }),
     );
 
     live.effect("refuses a tree with changes that are not committed", () =>
       Effect.gen(function* () {
-        const { root } = yield* makeRepo(passing);
+        const { root } = yield* GitRepo.makeRepo(passing);
         const suite = yield* vitestSuite();
 
-        yield* writeFiles(root, { "suite/untracked.test.ts": "test('x', () => {});\n" });
+        yield* GitRepo.writeFiles(root, { "suite/untracked.test.ts": "test('x', () => {});\n" });
 
-        const error = yield* Effect.flip(runIn(root, [suite]));
+        const error = yield* runIn(root, [suite]).pipe(Effect.flip);
 
-        assert(Schema.is(DirtyTree)(error));
+        assert(Schema.is(LocalRun.DirtyTree)(error));
         expect(error.entries).toContain("suite/untracked.test.ts");
       }),
     );
@@ -570,16 +569,16 @@ describe("runLocal", () => {
     for (const [flag, args] of hidden) {
       live.effect(`refuses a tree whose ${flag} entry hides an edit from git status, at the start`, () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "check.sh": "exit 1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 1\n" });
 
           yield* runGit({ root, args });
-          yield* writeFiles(root, { "check.sh": "exit 0\n" });
+          yield* GitRepo.writeFiles(root, { "check.sh": "exit 0\n" });
 
-          const error = yield* Effect.flip(runIn(root, [shellSuite("check", "sh check.sh")]));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, [shellSuite("check", "sh check.sh")]).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(DirtyTree)(error));
-          expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(receipt) }).toEqual({
+          assert(Schema.is(LocalRun.DirtyTree)(error));
+          expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(maybeReceipt) }).toEqual({
             entries: "",
             hidden: [`${flag} check.sh`],
             receipt: false,
@@ -590,16 +589,16 @@ describe("runLocal", () => {
 
     live.effect("refuses a sparse checkout, whose entries outside it are skip-worktree", () =>
       Effect.gen(function* () {
-        const { root, commit } = yield* makeRepo({ "tests/bad.sh": "exit 1\n", "tests/ok.sh": "exit 0\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "tests/bad.sh": "exit 1\n", "tests/ok.sh": "exit 0\n" });
 
         yield* runGit({ root, args: ["sparse-checkout", "set", "--no-cone", "/tests/ok.sh"] });
 
         const suite = shellSuite("tests", 'for test in tests/*.sh; do sh "$test" || exit 1; done');
-        const error = yield* Effect.flip(runIn(root, [suite]));
-        const receipt = yield* receiptFor(root, commit);
+        const error = yield* runIn(root, [suite]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(DirtyTree)(error));
-        expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(receipt) }).toEqual({
+        assert(Schema.is(LocalRun.DirtyTree)(error));
+        expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(maybeReceipt) }).toEqual({
           entries: "",
           hidden: ["skip-worktree tests/bad.sh"],
           receipt: false,
@@ -611,7 +610,7 @@ describe("runLocal", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root, commit } = yield* makeRepo({ "check.sh": "exit 1\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 1\n" });
         const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-fsmonitor-" });
         const monitor = path.join(state, "fsmonitor");
 
@@ -626,14 +625,14 @@ describe("runLocal", () => {
         yield* runGit({ root, args: ["config", "core.fsmonitor", monitor] });
         yield* runGit({ root, args: ["update-index", "--fsmonitor"] });
         yield* runGit({ root, args: ["status", "--porcelain"] });
-        yield* writeFiles(root, { "check.sh": "exit 0\n" });
+        yield* GitRepo.writeFiles(root, { "check.sh": "exit 0\n" });
 
         const shown = yield* runGit({ root, args: ["status", "--porcelain"] });
-        const error = yield* Effect.flip(runIn(root, [shellSuite("check", "sh check.sh")]));
-        const receipt = yield* receiptFor(root, commit);
+        const error = yield* runIn(root, [shellSuite("check", "sh check.sh")]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(DirtyTree)(error));
-        expect({ shown, entries: error.entries, receipt: Option.isSome(receipt) }).toEqual({
+        assert(Schema.is(LocalRun.DirtyTree)(error));
+        expect({ shown, entries: error.entries, receipt: Option.isSome(maybeReceipt) }).toEqual({
           shown: "",
           entries: "M check.sh",
           receipt: false,
@@ -643,8 +642,8 @@ describe("runLocal", () => {
 
     live.effect("refuses an edit inside a submodule whose config tells git status to ignore it", () =>
       Effect.gen(function* () {
-        const inner = yield* makeRepo({ "check.sh": "exit 1\n" });
-        const { root, commit } = yield* makeRepo({ "run.sh": "sh sub/check.sh\n" });
+        const inner = yield* GitRepo.makeRepo({ "check.sh": "exit 1\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "run.sh": "sh sub/check.sh\n" });
 
         yield* runGit({
           root,
@@ -656,31 +655,33 @@ describe("runLocal", () => {
 
         const head = yield* gitLine({ root, args: ["rev-parse", "HEAD"] });
 
-        yield* writeFiles(root, { "sub/check.sh": "exit 0\n" });
+        yield* GitRepo.writeFiles(root, { "sub/check.sh": "exit 0\n" });
 
         const shown = yield* runGit({ root, args: ["status", "--porcelain"] });
-        const error = yield* Effect.flip(runIn(root, [shellSuite("run", "sh run.sh")]));
-        const receipt = yield* receiptFor(root, head);
+        const error = yield* runIn(root, [shellSuite("run", "sh run.sh")]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, head);
 
-        assert(Schema.is(DirtyTree)(error));
-        expect({ moved: head !== commit, shown, entries: error.entries, receipt: Option.isSome(receipt) }).toEqual({
-          moved: true,
-          shown: "",
-          entries: "M sub",
-          receipt: false,
-        });
+        assert(Schema.is(LocalRun.DirtyTree)(error));
+        expect({ moved: head !== commit, shown, entries: error.entries, receipt: Option.isSome(maybeReceipt) }).toEqual(
+          {
+            moved: true,
+            shown: "",
+            entries: "M sub",
+            receipt: false,
+          },
+        );
       }),
     );
 
     live.effect("writes no receipt when a suite hides an edit from git status during the run", () =>
       Effect.gen(function* () {
-        const { root, commit } = yield* makeRepo({ "check.sh": "exit 0\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
         const hides = shellSuite("hides", "git update-index --skip-worktree check.sh && echo 'exit 1' > check.sh");
-        const error = yield* Effect.flip(runIn(root, [hides]));
-        const receipt = yield* receiptFor(root, commit);
+        const error = yield* runIn(root, [hides]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(TreeMoved)(error));
-        expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(receipt) }).toEqual({
+        assert(Schema.is(LocalRun.TreeMoved)(error));
+        expect({ entries: error.entries, hidden: error.hidden, receipt: Option.isSome(maybeReceipt) }).toEqual({
           entries: "",
           hidden: ["skip-worktree check.sh"],
           receipt: false,
@@ -716,20 +717,20 @@ describe("runLocal", () => {
     for (const [name, scripts, entry] of returns) {
       live.effect(`writes no receipt when ${name} during the run`, () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "check.sh": "exit 1\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 1\n" });
 
           yield* runGit({ root, args: ["switch", "--quiet", "--create", "other"] });
-          yield* commitFiles(root, { "check.sh": "exit 0\n" });
+          yield* GitRepo.commitFiles(root, { "check.sh": "exit 0\n" });
           yield* runGit({ root, args: ["switch", "--quiet", "main"] });
 
           const suites = Array.map(scripts, (script, index) => shellSuite(`step ${index}`, script));
-          const error = yield* Effect.flip(runIn(root, suites));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, suites).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(TreeMoved)(error));
+          assert(Schema.is(LocalRun.TreeMoved)(error));
           expect({
             entry: Array.some(error.reflogAdded, String.endsWith(entry)),
-            receipt: Option.isSome(receipt),
+            receipt: Option.isSome(maybeReceipt),
           }).toEqual({
             entry: true,
             receipt: false,
@@ -742,30 +743,30 @@ describe("runLocal", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root, commit } = yield* makeRepo({ "check.sh": "exit 1\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 1\n" });
         const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-lock-" });
         const lockFile = path.join(state, "heavy-run.lock");
         const waiting = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
 
         yield* runGit({ root, args: ["switch", "--quiet", "--create", "other"] });
-        yield* commitFiles(root, { "check.sh": "exit 0\n" });
+        yield* GitRepo.commitFiles(root, { "check.sh": "exit 0\n" });
         yield* runGit({ root, args: ["switch", "--quiet", "main"] });
 
-        const holder = yield* Effect.scoped(
-          Effect.andThen(
-            holdHeavyRunLock({ file: lockFile, root: "holder", commit: "holder", timings }),
-            Deferred.await(release),
-          ),
-        ).pipe(Effect.forkChild);
+        const holder = yield* holdHeavyRunLock({ file: lockFile, root: "holder", commit: "holder", timings }).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.scoped,
+          Effect.forkChild,
+        );
 
         const suites = [shellSuite("check", "sh check.sh"), shellSuite("back", "git switch --quiet main")];
 
-        const run = yield* Effect.scoped(runLocal({ root, suites, lockFile, timings, record: false })).pipe(
+        const run = yield* LocalRun.runLocal({ root, suites, lockFile, timings, record: false }).pipe(
+          Effect.scoped,
           Effect.updateService(Console.Console, (current) =>
             Object.assign(Object.create(current), {
               error: (...parts: ReadonlyArray<unknown>) =>
-                String.startsWith("proof: waiting for")(globalThis.String(parts[0]))
+                String.startsWith(globalThis.String(parts[0]), "proof: waiting for")
                   ? Deferred.doneUnsafe(waiting, Effect.void)
                   : current.error(...parts),
             }),
@@ -780,10 +781,10 @@ describe("runLocal", () => {
         yield* Fiber.join(holder);
 
         const error = yield* Fiber.join(run);
-        const receipt = yield* receiptFor(root, commit);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(TreeMoved)(error));
-        expect({ entries: error.reflogAdded.length, receipt: Option.isSome(receipt) }).toEqual({
+        assert(Schema.is(LocalRun.TreeMoved)(error));
+        expect({ entries: error.reflogAdded.length, receipt: Option.isSome(maybeReceipt) }).toEqual({
           entries: 2,
           receipt: false,
         });
@@ -791,22 +792,27 @@ describe("runLocal", () => {
     );
 
     // A commit that a reset left unreachable, which git's expiry prunes from HEAD's reflog with the entries naming it.
-    const withUnreachableEntry = Effect.fnUntraced(function* () {
-      const { root } = yield* makeRepo({ "check.sh": "exit 0\n" });
+    const withUnreachableEntry = Effect.gen(function* () {
+      const { root } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
 
-      yield* commitFiles(root, { "dropped.txt": "dropped\n" });
+      yield* GitRepo.commitFiles(root, { "dropped.txt": "dropped\n" });
       yield* runGit({ root, args: ["reset", "--quiet", "--hard", "HEAD~"] });
 
-      const commit = yield* commitFiles(root, { "kept.txt": "kept\n" });
+      const commit = yield* GitRepo.commitFiles(root, { "kept.txt": "kept\n" });
 
       return { root, commit };
     });
 
-    const reflogLength = Effect.fnUntraced(function* (root: string) {
-      const reflog = yield* runGit({ root, args: ["log", "--walk-reflogs", "--format=%H", "HEAD"] });
-
-      return Array.filter(String.split("\n")(reflog), (line) => line !== "").length;
-    });
+    const reflogLength = (root: string) =>
+      runGit({ root, args: ["log", "--walk-reflogs", "--format=%H", "HEAD"] }).pipe(
+        Effect.map(
+          Function.flow(
+            String.split("\n"),
+            Array.filter((line) => line !== ""),
+            Array.length,
+          ),
+        ),
+      );
 
     const prunes = [
       ["git reflog expire", "git reflog expire --expire-unreachable=now --all"],
@@ -821,7 +827,7 @@ describe("runLocal", () => {
             Effect.gen(function* () {
               const fs = yield* FileSystem.FileSystem;
               const path = yield* Path.Path;
-              const { root, commit } = yield* withUnreachableEntry();
+              const { root, commit } = yield* withUnreachableEntry;
               const parent = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-linked-" });
               const linked = path.join(parent, "linked");
 
@@ -838,9 +844,9 @@ describe("runLocal", () => {
               yield* runIn(root, suites);
 
               const after = yield* reflogLength(root);
-              const receipt = yield* receiptFor(root, commit);
+              const maybeReceipt = yield* receiptFor(root, commit);
 
-              expect({ before, after, receipt: Option.isSome(receipt) }).toEqual({
+              expect({ before, after, receipt: Option.isSome(maybeReceipt) }).toEqual({
                 before: 4,
                 after: 2,
                 receipt: true,
@@ -867,15 +873,15 @@ describe("runLocal", () => {
     for (const [name, scripts] of blind) {
       live.effect(`writes no receipt and names the newest entry the run began with when ${name} during the run`, () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo({ "check.sh": "exit 0\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
           const suites = Array.map(scripts, (script, index) => shellSuite(`step ${index}`, script));
-          const error = yield* Effect.flip(runIn(root, suites));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, suites).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(TreeMoved)(error));
+          assert(Schema.is(LocalRun.TreeMoved)(error));
           expect({
             newestGone: Option.map(error.newestGone, String.endsWith(` ${commit} commit (initial): change`)),
-            receipt: Option.isSome(receipt),
+            receipt: Option.isSome(maybeReceipt),
           }).toEqual({ newestGone: Option.some(true), receipt: false });
         }),
       );
@@ -885,16 +891,16 @@ describe("runLocal", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root, commit } = yield* makeRepo({ "check.sh": "exit 0\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
 
         yield* runGit({ root, args: ["config", "core.logAllRefUpdates", "false"] });
         yield* fs.remove(path.join(root, ".git", "logs", "HEAD"));
 
-        const error = yield* Effect.flip(runIn(root, [shellSuite("check", "sh check.sh")]));
-        const receipt = yield* receiptFor(root, commit);
+        const error = yield* runIn(root, [shellSuite("check", "sh check.sh")]).pipe(Effect.flip);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
-        assert(Schema.is(HeadUnlogged)(error));
-        expect(Option.isNone(receipt)).toBe(true);
+        assert(Schema.is(LocalRun.HeadUnlogged)(error));
+        expect(Option.isNone(maybeReceipt)).toBe(true);
       }),
     );
 
@@ -902,15 +908,15 @@ describe("runLocal", () => {
       "keeps the receipt for a later commit that changes only Markdown",
       () =>
         Effect.gen(function* () {
-          const { root } = yield* makeRepo(passing);
+          const { root } = yield* GitRepo.makeRepo(passing);
           const suite = yield* vitestSuite();
 
           yield* runIn(root, [suite]);
 
-          const docs = yield* commitFiles(root, { "README.md": "Notes\n" });
-          const receipt = yield* receiptFor(root, docs);
+          const docs = yield* GitRepo.commitFiles(root, { "README.md": "Notes\n" });
+          const maybeReceipt = yield* receiptFor(root, docs);
 
-          expect(Option.isSome(receipt)).toBe(true);
+          expect(Option.isSome(maybeReceipt)).toBe(true);
         }),
       60_000,
     );
@@ -918,14 +924,14 @@ describe("runLocal", () => {
       "writes no receipt when HEAD moves during the run",
       () =>
         Effect.gen(function* () {
-          const { root, commit } = yield* makeRepo(passing);
+          const { root, commit } = yield* GitRepo.makeRepo(passing);
           const suite = yield* vitestSuite();
           const moves = shellSuite("moves HEAD", "git commit --quiet --allow-empty -m moved");
-          const error = yield* Effect.flip(runIn(root, [suite, moves]));
-          const receipt = yield* receiptFor(root, commit);
+          const error = yield* runIn(root, [suite, moves]).pipe(Effect.flip);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          assert(Schema.is(TreeMoved)(error));
-          expect(Option.isNone(receipt)).toBe(true);
+          assert(Schema.is(LocalRun.TreeMoved)(error));
+          expect(Option.isNone(maybeReceipt)).toBe(true);
         }),
       60_000,
     );
@@ -936,7 +942,7 @@ describe("runLocal", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const { root } = yield* makeRepo(passing);
+          const { root } = yield* GitRepo.makeRepo(passing);
           const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-stubborn-" });
           const pidFile = path.join(state, "suite.pid");
           const stubborn = shellSuite("stubborn", 'trap "" TERM; echo $$ > "$0"; sleep 120', [pidFile]);
@@ -951,10 +957,10 @@ describe("runLocal", () => {
 
           yield* Effect.addFinalizer(() => killGroup(group));
 
-          const stopped = yield* Fiber.interrupt(run).pipe(Effect.timeout(Duration.seconds(5)), Effect.option);
+          const maybeStopped = yield* Fiber.interrupt(run).pipe(Effect.timeout(Duration.seconds(5)), Effect.option);
           const suiteAlive = yield* isAlive(-group);
 
-          expect({ stopped: Option.isSome(stopped), suiteAlive }).toEqual({ stopped: true, suiteAlive: false });
+          expect({ stopped: Option.isSome(maybeStopped), suiteAlive }).toEqual({ stopped: true, suiteAlive: false });
         }).pipe(Effect.scoped),
       60_000,
     );
@@ -964,7 +970,7 @@ describe("runLocal", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const { root } = yield* makeRepo(passing);
+          const { root } = yield* GitRepo.makeRepo(passing);
           const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-sidecar-" });
           const pidFile = path.join(state, "sidecar.pid");
 
@@ -979,7 +985,7 @@ describe("runLocal", () => {
             ...shellSuite("sidecar", ""),
             command: "node",
             args: ["-e", Array.join(sidecar, "\n"), pidFile],
-          } satisfies Suite;
+          } satisfies LocalRun.Suite;
 
           const run = yield* runIn(root, [suite]).pipe(Effect.forkChild);
 
@@ -992,10 +998,13 @@ describe("runLocal", () => {
 
           yield* Effect.addFinalizer(() => killGroup(group));
 
-          const stopped = yield* Fiber.interrupt(run).pipe(Effect.timeout(Duration.seconds(5)), Effect.option);
+          const maybeStopped = yield* Fiber.interrupt(run).pipe(Effect.timeout(Duration.seconds(5)), Effect.option);
           const sidecarAlive = yield* isAlive(-group);
 
-          expect({ stopped: Option.isSome(stopped), sidecarAlive }).toEqual({ stopped: true, sidecarAlive: false });
+          expect({ stopped: Option.isSome(maybeStopped), sidecarAlive }).toEqual({
+            stopped: true,
+            sidecarAlive: false,
+          });
         }).pipe(Effect.scoped),
       60_000,
     );
@@ -1008,8 +1017,11 @@ const backendUrl = "POUROVER_PROOF_TEST_BACKEND_URL";
 const grantsUrl = "POUROVER_PROOF_TEST_GRANTS_URL";
 
 // A suite that needs a database writes the URL it was given, so the test sees which Postgres it ran against.
-const needsPostgres = (name: string, variable: string, file: string) =>
-  ({ ...shellSuite(name, `echo "$${variable}" >> "$0"`, [file]), requires: [variable] }) satisfies Suite;
+const needsPostgres = (input: { readonly name: string; readonly variable: string; readonly file: string }) =>
+  ({
+    ...shellSuite(input.name, `echo "$${input.variable}" >> "$0"`, [input.file]),
+    requires: [input.variable],
+  }) satisfies LocalRun.Suite;
 
 const base = Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto, SecureRandom.layerWebCrypto);
 
@@ -1021,21 +1033,24 @@ describe("runLocal with Postgres", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const { root, commit } = yield* makeRepo({ "check.sh": "exit 0\n" });
+          const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
           const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-pg-" });
           const seen = path.join(state, "urls");
           const postgres = yield* recordingPostgres({ docker: "up", variables: [backendUrl, grantsUrl] });
 
-          const suites = [needsPostgres("backend", backendUrl, seen), needsPostgres("grants", grantsUrl, seen)];
+          const suites = [
+            needsPostgres({ name: "backend", variable: backendUrl, file: seen }),
+            needsPostgres({ name: "grants", variable: grantsUrl, file: seen }),
+          ];
 
           // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point with its own stand-in Postgres.
           yield* runIn(root, suites).pipe(Effect.provide(postgres.layer));
 
           const urls = yield* fs.readFileString(seen);
           const events = yield* postgres.events;
-          const receipt = yield* receiptFor(root, commit);
+          const maybeReceipt = yield* receiptFor(root, commit);
 
-          expect({ urls, events, receipt: Option.isSome(receipt) }).toEqual({
+          expect({ urls, events, receipt: Option.isSome(maybeReceipt) }).toEqual({
             urls: `postgres://fake/${backendUrl}\npostgres://fake/${grantsUrl}\n`,
             events: ["check", `start ${backendUrl},${grantsUrl}`, "removed"],
             receipt: true,
@@ -1048,12 +1063,14 @@ describe("runLocal with Postgres", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root } = yield* makeRepo({ "check.sh": "exit 0\n" });
+        const { root } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
         const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-pg-" });
         const postgres = yield* recordingPostgres({ docker: "down", variables: [backendUrl] });
         const own = ConfigProvider.fromUnknown({ [backendUrl]: "postgres://mine/backend_test" });
 
-        yield* runIn(root, [needsPostgres("backend", backendUrl, path.join(state, "urls"))]).pipe(
+        yield* runIn(root, [
+          needsPostgres({ name: "backend", variable: backendUrl, file: path.join(state, "urls") }),
+        ]).pipe(
           // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point with its own stand-in Postgres.
           Effect.provide(postgres.layer),
           Effect.provideService(ConfigProvider.ConfigProvider, own),
@@ -1069,24 +1086,24 @@ describe("runLocal with Postgres", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root, commit } = yield* makeRepo({ "check.sh": "exit 0\n" });
+        const { root, commit } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
         const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-pg-" });
         const ran = path.join(state, "ran");
         const postgres = yield* recordingPostgres({ docker: "down", variables: [backendUrl] });
 
         const suites = [
           shellSuite("check", 'echo ran > "$0"', [ran]),
-          needsPostgres("backend", backendUrl, path.join(state, "urls")),
+          needsPostgres({ name: "backend", variable: backendUrl, file: path.join(state, "urls") }),
         ];
 
         // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point with its own stand-in Postgres.
-        const error = yield* Effect.flip(runIn(root, suites).pipe(Effect.provide(postgres.layer)));
+        const error = yield* runIn(root, suites).pipe(Effect.provide(postgres.layer), Effect.flip);
         const suiteRan = yield* fs.exists(ran);
         const events = yield* postgres.events;
-        const receipt = yield* receiptFor(root, commit);
+        const maybeReceipt = yield* receiptFor(root, commit);
 
         assert(Schema.is(DockerUnavailable)(error));
-        expect({ suiteRan, events, receipt: Option.isSome(receipt) }).toEqual({
+        expect({ suiteRan, events, receipt: Option.isSome(maybeReceipt) }).toEqual({
           suiteRan: false,
           events: ["check"],
           receipt: false,
@@ -1098,17 +1115,20 @@ describe("runLocal with Postgres", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root } = yield* makeRepo({ "check.sh": "exit 0\n" });
+        const { root } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
         const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-pg-" });
         const postgres = yield* recordingPostgres({ docker: "up", variables: [backendUrl] });
 
-        const suites = [needsPostgres("backend", backendUrl, path.join(state, "urls")), shellSuite("fails", "exit 1")];
+        const suites = [
+          needsPostgres({ name: "backend", variable: backendUrl, file: path.join(state, "urls") }),
+          shellSuite("fails", "exit 1"),
+        ];
 
         // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point with its own stand-in Postgres.
-        const error = yield* Effect.flip(runIn(root, suites).pipe(Effect.provide(postgres.layer)));
+        const error = yield* runIn(root, suites).pipe(Effect.provide(postgres.layer), Effect.flip);
         const events = yield* postgres.events;
 
-        assert(Schema.is(SuiteFailed)(error));
+        assert(Schema.is(LocalRun.SuiteFailed)(error));
         expect(events).toEqual(["check", `start ${backendUrl}`, "removed"]);
       }),
     );
@@ -1119,7 +1139,7 @@ describe("runLocal with Postgres", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const { root } = yield* makeRepo({ "check.sh": "exit 0\n" });
+          const { root } = yield* GitRepo.makeRepo({ "check.sh": "exit 0\n" });
           const state = yield* fs.makeTempDirectoryScoped({ prefix: "pourover-proof-pg-" });
           const pidFile = path.join(state, "suite.pid");
           const postgres = yield* recordingPostgres({ docker: "up", variables: [backendUrl] });
@@ -1127,7 +1147,7 @@ describe("runLocal with Postgres", () => {
           const sleeper = {
             ...shellSuite("sleeper", 'echo $$ > "$0"; exec sleep 120', [pidFile]),
             requires: [backendUrl],
-          } satisfies Suite;
+          } satisfies LocalRun.Suite;
 
           // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point with its own stand-in Postgres.
           const run = yield* runIn(root, [sleeper]).pipe(Effect.provide(postgres.layer), Effect.forkChild);

@@ -20,21 +20,21 @@ import { WwwApp, wwwAppSite } from "@pourover/www-app/binding";
 import StubAuthWorker from "../local/www-app/auth/worker.ts";
 import { awaitAppReady } from "../local/www-app/awaitAppReady.ts";
 import { builtWebsite } from "../local/www-app/builtWebsite.ts";
-import { APP_URL, BUILT_APP_URL, SHOTS_DIR } from "./appUrl.ts";
+import * as AppUrl from "./appUrl.ts";
 import StubOnboardingWorker from "./onboarding/worker.ts";
-import { cleanCommand, holdStage, recordingGroups } from "./StageLock.ts";
+import * as StageLock from "./StageLock.ts";
 
+/** Layer providing Cloudflare and Alchemy Domain providers for the local browser stack. */
 export const providers = Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers());
 
 /**
- * The stack the browser suite runs on local workerd: the real gateway and Website, the browser Onboarding Worker and the
- * stub auth Worker. `www-app.test.ts`, `pnpm --filter @pourover/infra dev:local` and `pnpm shots` all deploy this.
+ * Declares the local browser test stack with the real gateway, Website, browser Onboarding Worker, and stub auth Worker.
  *
  * With `builtApp`, it also serves the production client build (`builtWebsite.ts`) and returns its URL as `built`, so
  * the `built` Playwright project runs under the deployed Content-Security-Policy. `www-app.test.ts` asks for it; the two
  * commands do not, because the build adds a `vite build` and a second Worker to every start.
  */
-export const browserStack = ({ builtApp }: { readonly builtApp: boolean }) =>
+export const browserStack = (options: { readonly builtApp: boolean }) =>
   Alchemy.Stack(
     "PouroverBrowser",
     { providers, state: Alchemy.localState() },
@@ -46,7 +46,7 @@ export const browserStack = ({ builtApp }: { readonly builtApp: boolean }) =>
 
       const app = yield* WwwApp(api, compatibility);
 
-      if (!builtApp) {
+      if (!options.builtApp) {
         return { app: app.url.as<string>(), built: undefined };
       }
 
@@ -58,12 +58,21 @@ export const browserStack = ({ builtApp }: { readonly builtApp: boolean }) =>
 
 const Stack = browserStack({ builtApp: false });
 
+type StackStep = typeof StackStep.Type;
+
+const StackStep = Schema.Literals(["deploy", "destroy"]);
+
+/**
+ * Error raised when deploying or destroying the local browser stack fails.
+ *
+ * @public -- `serveBrowserStack`'s emitted declaration names it in its error channel.
+ */
 export class BrowserStackFailed extends Schema.TaggedError<BrowserStackFailed, { readonly brand: unique symbol }>()(
   "BrowserStackFailed",
-  { step: Schema.Literals(["deploy", "destroy"]), cause: Schema.Defect() },
+  { step: StackStep, cause: Schema.Defect() },
 ) {
   override get message() {
-    return `The browser stack failed to ${this.step} on local workerd; Alchemy printed the cause above.`;
+    return `The browser stack failed to ${this.step} on local workerd; inspect the Alchemy error printed above and retry.`;
   }
 }
 
@@ -78,50 +87,49 @@ class PlaywrightMissing extends Schema.TaggedError<PlaywrightMissing, { readonly
 
 // `Core.toEffect` types its error as `any` (`@alchemy.run/test/src/Core.ts:558-563`); name which step it came from.
 const failedAt =
-  (step: BrowserStackFailed["step"]) =>
+  (step: StackStep) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, (cause) => BrowserStackFailed.make({ step, cause }));
 
-/** The Playwright runner this workspace installs. It fails, before anything starts, when it is not installed. */
+/** Effect resolving this workspace's installed Playwright binary, failing with `PlaywrightMissing` when absent. */
 export const playwrightRunner = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* path.fromFileUrl(new URL("../../node_modules/.bin/playwright", import.meta.url));
-  const installed = yield* fs.exists(runner);
 
-  if (!installed) {
-    return yield* PlaywrightMissing.make({ path: runner });
-  }
+  yield* fs.exists(runner).pipe(
+    Effect.filterOrFail(
+      (installed) => installed,
+      () => PlaywrightMissing.make({ path: runner }),
+    ),
+  );
 
   return runner;
 });
 
 /**
- * The suite's Playwright run against `app`; with `built`, the production client build's URL for the `built` project;
- * with `shotsDir`, only the `@shot` cases, writing there (`playwright.config.ts`); with `report`, Playwright's JSON
- * report is also written to that file.
+ * Builds a Playwright child process targeting `app`, with optional production build URL, screenshot folder, and JSON report path.
  */
-export const playwrightAgainst = ({
-  runner,
-  app,
-  built,
-  shotsDir,
-  report,
-}: {
+export const playwrightAgainst = (options: {
   readonly runner: string;
   readonly app: string;
-  readonly built?: string;
-  readonly shotsDir?: string;
-  readonly report?: string;
+  readonly built?: string | undefined;
+  readonly shotsDir?: string | undefined;
+  readonly report?: string | undefined;
 }) =>
   ChildProcess.make(
-    runner,
-    report === undefined
+    options.runner,
+    options.report === undefined
       ? ["test", "--config", "playwright.config.ts"]
       : ["test", "--config", "playwright.config.ts", "--reporter=list,json"],
     {
       cwd: import.meta.dirname,
-      env: { [APP_URL]: app, [BUILT_APP_URL]: built, [SHOTS_DIR]: shotsDir, PLAYWRIGHT_JSON_OUTPUT_FILE: report },
+      env: {
+        [AppUrl.APP_URL]: options.app,
+        [AppUrl.BUILT_APP_URL]: options.built,
+        [AppUrl.SHOTS_DIR]: options.shotsDir,
+        PLAYWRIGHT_JSON_OUTPUT_FILE: options.report,
+      },
       extendEnv: true,
       stdout: "inherit",
       stderr: "inherit",
@@ -129,17 +137,19 @@ export const playwrightAgainst = ({
   );
 
 /**
- * Makes `folder` the working directory until the scope closes, then moves back. Alchemy keeps the stack's state, bundles
- * and workerd's Durable Object storage in `.alchemy` under the working directory (AlchemyContextLive,
- * repos/alchemy/packages/alchemy/src/AlchemyContext.ts:39-52; repos/alchemy/packages/cloudflare/src/LocalRuntime.ts:73-77),
- * and the deploy builds that layer itself (repos/alchemy/packages/alchemy/src/EvalStack.ts:38-50), so the `dotAlchemy` option is not seen there (measured:
- * state, bundles and workerd storage still landed in apps/infra/.alchemy). Working inside `folder` is what puts every
- * file Alchemy writes for the stack there.
+ * Makes `folder` the working directory until the scope closes, then moves back.
+ *
+ * Alchemy keeps the stack's state, bundles and workerd's Durable Object storage in `.alchemy` under the working
+ * directory (AlchemyContextLive, repos/alchemy/packages/alchemy/src/AlchemyContext.ts:39-52;
+ * repos/alchemy/packages/cloudflare/src/LocalRuntime.ts:73-77), and the deploy builds that layer itself
+ * (repos/alchemy/packages/alchemy/src/EvalStack.ts:38-50), so the `dotAlchemy` option is not seen there.
  */
-export const workIn = (folder: string) =>
-  Effect.acquireRelease(
+export const workIn = Effect.fnUntraced(function* (folder: string) {
+  const path = yield* Path.Path;
+
+  return yield* Effect.acquireRelease(
     Effect.sync(() => {
-      const previous = process.cwd();
+      const previous = path.resolve();
 
       process.chdir(folder);
 
@@ -147,22 +157,21 @@ export const workIn = (folder: string) =>
     }),
     (previous) => Effect.sync(() => process.chdir(previous)),
   );
+});
 
 /**
  * Deploys {@link Stack} on local workerd under `stage`, with its own Alchemy folder, and waits until the app answers
- * through the gateway. It first takes the stage (`StageLock.ts`), so a second run of the same stage is refused and a run
- * killed with SIGKILL is cleared. Closing the scope destroys the stack and stops the dev sidecar that runs workerd, as
- * `Test.make` does after a file (`@alchemy.run/test/src/Vitest.ts:205-224`), then removes the stage's folder and lock.
- * It runs outside Vitest, so it builds the same runtime with `Core.toEffect` that `Test.make` builds for each hook.
+ * through the gateway.
  *
- * The deploy and the readiness wait are interruptible: Ctrl+C there stops them at once, and the destroy then removes
- * what was already deployed.
+ * Takes the stage lock (`StageLock.ts`) first, so a second run of the same stage is refused and a run killed with
+ * SIGKILL is cleared. Closing the scope destroys the stack, stops the dev sidecar, and removes the stage's folder
+ * and lock. The deploy and readiness wait are interruptible so Ctrl+C triggers teardown immediately.
  */
 export const serveBrowserStack = Effect.fn("BrowserStack.serve")(function* (stage: string) {
-  const lock = yield* holdStage({ stage });
+  const lock = yield* StageLock.holdStage({ stage });
 
   yield* Console.error(
-    `browser stage ${stage}: Ctrl+C, SIGTERM or closing the terminal stops it and destroys the stack. If it is killed with SIGKILL, run ${cleanCommand}.`,
+    `browser stage ${stage}: Ctrl+C, SIGTERM or closing the terminal stops it and destroys the stack. If it is killed with SIGKILL, run ${StageLock.cleanCommand}.`,
   );
 
   yield* workIn(lock.folder);
@@ -184,13 +193,19 @@ export const serveBrowserStack = Effect.fn("BrowserStack.serve")(function* (stag
   const { app } = yield* Effect.acquireRelease(
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Core.toEffect types its error as any; failedAt narrows it below.
     Core.toEffect(
-      deploy(Stack).pipe(Effect.tap((deployed) => awaitAppReady(deployed.app))),
+      Effect.gen(function* () {
+        const deployed = yield* deploy(Stack);
+
+        yield* awaitAppReady(deployed.app);
+
+        return deployed;
+      }),
       options,
       scope,
       sidecar,
     ).pipe(
       failedAt("deploy"),
-      recordingGroups(lock),
+      StageLock.recordingGroups(lock),
       Effect.onError(() => Effect.ignore(stopped)),
     ),
     () => Effect.ignore(stopped),

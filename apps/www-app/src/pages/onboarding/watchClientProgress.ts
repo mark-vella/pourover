@@ -15,25 +15,24 @@ import { toWatchProblem } from "./problem.ts";
 
 const READ = "ClientProgress";
 
-/** A client who never started has no View state yet; a deleted account leaves the page for the deleted notice. */
-const toMessage = (state: Option.Option<ClientOnboardingState>): OnboardingPageMessage =>
-  Option.match(state, {
+const toMessage = (maybeState: Option.Option<ClientOnboardingState>): OnboardingPageMessage =>
+  Option.match(maybeState, {
     onNone: () => OnboardingPageMessage.ReceivedProgress({ progress: toProgress(ClientOnboarding.definition.initial) }),
-    onSome: (shown) =>
-      Predicate.isTagged(shown, "Deleted")
+    onSome: (state) =>
+      Predicate.isTagged(state, "Deleted")
         ? OnboardingPageMessage.ReceivedDeletion()
-        : OnboardingPageMessage.ReceivedProgress({ progress: toProgress(shown) }),
+        : OnboardingPageMessage.ReceivedProgress({ progress: toProgress(state) }),
   });
 
 /**
- * Follows the user's `ClientProgress` View as page messages. A typed failure ends the watch as its problem. A defect,
- * such as a frame the page cannot decode, is logged with its Cause before it is shown as unavailable.
+ * Watches the user's `ClientProgress` View as onboarding page messages, logging any frame decode defect with its Cause
+ * before reporting the watch as unavailable.
  */
 export const watchClientProgress = (userId: UserId) =>
   ClientOnboardingApi.Client.pipe(
     Effect.map((client) =>
       client.ClientProgress.watch(userId).pipe(
-        Stream.map(({ state }) => toMessage(Option.fromNullishOr(state))),
+        Stream.map((frame) => toMessage(Option.fromNullishOr(frame.state))),
         Stream.catchCause((cause) => {
           if (Cause.hasDies(cause)) {
             return Stream.fromEffect(

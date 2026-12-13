@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -14,32 +15,31 @@ import { UserId } from "@pourover/onboarding/UserId";
 
 import { redactPassword } from "../../domain/Password.ts";
 import { LoggedInRoute } from "../../routes.ts";
-import { AccountPageModel, Deletion, Identity, Reauthentication, SignInLink, initModel } from "./model.ts";
+import * as Model from "./model.ts";
 
 const marker = "marker-u16-preserved-password";
 
 const userId = UserId.make("u-sam");
 
 // The codec the message log, and so DevTools, writes a Model with: every `Schema.Redacted` becomes a placeholder.
-const RecordedModel = Schema.make<Schema.Codec<unknown, unknown>>(MessageLog.redactSchema(AccountPageModel).ast).pipe(
-  Schema.toCodecJson,
-  Schema.fromJsonString,
-);
+const RecordedModel = Schema.make<Schema.Codec<unknown, unknown>>(
+  MessageLog.redactSchema(Model.AccountPageModel).ast,
+).pipe(Schema.toCodecJson, Schema.fromJsonString);
 
 const record = Schema.encodeUnknownEffect(RecordedModel);
 
 const restore = Schema.decodeUnknownEffect(RecordedModel);
 
-const confirming = UiStruct.evolve(initModel(userId, LoggedInRoute.Account()), {
-  identity: Identity.Loaded({ email: "sam@example.com" }),
+const confirming = UiStruct.evolve(Model.initModel(userId, LoggedInRoute.Account()), {
+  identity: Model.Identity.Loaded({ email: "sam@example.com" }),
   confirmation: "sam@example.com",
   password: redactPassword(marker),
   currentPassword: redactPassword(`${marker}-current`),
   newPassword: redactPassword(`${marker}-new`),
-  deletion: Deletion.Reauthenticating({
+  deletion: Model.Deletion.Reauthenticating({
     commandId: ClientCommandId.make("u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"),
-    reauthentication: Reauthentication.Asked(),
-    link: SignInLink.NotSent(),
+    reauthentication: Model.Reauthentication.Asked(),
+    link: Model.SignInLink.NotSent(),
   }),
 });
 
@@ -49,11 +49,11 @@ describe("account model in records", () => {
     () =>
       Effect.gen(function* () {
         const payload = yield* record(confirming);
-        const saved = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(payload);
+        const saved = yield* Function.pipe(payload, Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown)));
         const restored = yield* Effect.exit(restore(payload));
 
         expect({
-          carriesPassword: String.includes(marker)(payload),
+          carriesPassword: Function.pipe(payload, String.includes(marker)),
           fields: Predicate.isObject(saved) ? Record.keys(saved) : saved,
           password: Predicate.hasProperty(saved, "password") ? saved.password : undefined,
           confirmation: Predicate.hasProperty(saved, "confirmation") ? saved.confirmation : undefined,

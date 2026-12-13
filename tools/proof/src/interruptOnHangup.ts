@@ -24,5 +24,5 @@ const hangup = Effect.callback<never>((resume) => {
   });
 });
 
-// Interrupts the program on SIGHUP, as runMain does on SIGINT, so its scopes close.
+/** Interrupts `program` on `SIGHUP` (as `NodeRuntime.runMain` does on `SIGINT`) so its scopes close cleanly. */
 export const interruptOnHangup = <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.raceFirst(program, hangup);

@@ -47,7 +47,9 @@ const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 
 afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
-const DeliveryPath = Schema.NullOr(Schema.Struct({ attempts: Schema.Int, runAt: Schema.Finite }));
+type DeliveryPath = typeof DeliveryPath.Type;
+
+const DeliveryPath = Schema.Struct({ attempts: Schema.Int, runAt: Schema.Finite }).pipe(Schema.NullOr);
 
 const Attempts = Schema.Record(
   Schema.String,
@@ -63,7 +65,7 @@ const Attempts = Schema.Record(
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
 
-type Recorded = { readonly startedAt: number; readonly endedAt: number; readonly path: typeof DeliveryPath.Type };
+type Recorded = { readonly startedAt: number; readonly endedAt: number; readonly path: DeliveryPath };
 
 type Started = Pick<Recorded, "startedAt" | "path">;
 
@@ -76,10 +78,14 @@ type Started = Pick<Recorded, "startedAt" | "path">;
 const dueWithin = (attempt: Started | undefined, delay: number) =>
   attempt !== undefined && attempt.path !== null && attempt.path.runAt - attempt.startedAt <= delay;
 
-const asClaim = (attempt: Started | undefined, retryDelay: number, floor: number) => ({
-  path: attempt?.path?.attempts,
-  retryWithin: dueWithin(attempt, retryDelay),
-  notBeforeTheFloor: attempt !== undefined && attempt.startedAt >= floor,
+const asClaim = (input: {
+  readonly attempt: Started | undefined;
+  readonly retryDelay: number;
+  readonly floor: number;
+}) => ({
+  path: input.attempt?.path?.attempts,
+  retryWithin: dueWithin(input.attempt, input.retryDelay),
+  notBeforeTheFloor: input.attempt !== undefined && input.attempt.startedAt >= input.floor,
 });
 
 const firstClaim = { path: 1, retryWithin: true, notBeforeTheFloor: true };
@@ -98,16 +104,23 @@ const commitOf = (state: ClientOnboardingState) =>
 const asJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // The logger prints nested objects as [Object], so a timeline is logged as its JSON text.
-const timelineOf = (attempts: ReadonlyArray<Recorded>, sentAt: number, state: ClientOnboardingState) => {
-  const committedAt = commitOf(state);
+const timelineOf = (input: {
+  readonly attempts: ReadonlyArray<Recorded>;
+  readonly sentAt: number;
+  readonly state: ClientOnboardingState;
+}) => {
+  const committedAt = commitOf(input.state);
 
   return asJson({
-    committedAfterSend: committedAt === null ? null : committedAt - sentAt,
-    attempts: Array.map(attempts, ({ startedAt, endedAt, path }) => ({
-      afterSend: startedAt - sentAt,
-      afterCommit: committedAt === null ? null : startedAt - committedAt,
-      held: endedAt - startedAt,
-      path: path === null ? null : { attempts: path.attempts, dueAfterCommit: path.runAt - (committedAt ?? sentAt) },
+    committedAfterSend: committedAt === null ? null : committedAt - input.sentAt,
+    attempts: Array.map(input.attempts, (attempt) => ({
+      afterSend: attempt.startedAt - input.sentAt,
+      afterCommit: committedAt === null ? null : attempt.startedAt - committedAt,
+      held: attempt.endedAt - attempt.startedAt,
+      path:
+        attempt.path === null
+          ? null
+          : { attempts: attempt.path.attempts, dueAfterCommit: attempt.path.runAt - (committedAt ?? input.sentAt) },
     })),
   });
 };
@@ -154,13 +167,17 @@ type Receipt = { readonly stream: string; readonly version: number };
 // `seen:<stream>:<seq>` (@alchemy.run/domain src/DurableObjects.ts:1572-1573). So each Submit's receipt names the
 // marker its delivery leaves.
 const markersOf = (receipts: ReadonlyArray<Receipt>) =>
-  Array.map(receipts, ({ stream, version }) => `seen:${stream}:${version}`);
+  Array.map(receipts, (receipt) => `seen:${receipt.stream}:${receipt.version}`);
 
 // Both Submits wrote to the user's stream, and the repeat recorded exactly one event after the first.
-const submitsOf = ([submit, repeat]: ReadonlyArray<Receipt>) => ({
-  stream: submit?.stream,
-  oneEventApart: submit !== undefined && repeat !== undefined && repeat.version === submit.version + 1,
-});
+const submitsOf = (receipts: ReadonlyArray<Receipt>) => {
+  const [submit, repeat] = receipts;
+
+  return {
+    stream: submit?.stream,
+    oneEventApart: submit !== undefined && repeat !== undefined && repeat.version === submit.version + 1,
+  };
+};
 
 test(
   "redelivers a fast-failing account write until the workflow completes, with the callback backoff",
@@ -174,16 +191,16 @@ test(
 
     const attempts = yield* attemptsOf(url, "u-fast");
     const [first, second, third] = attempts;
-    const timeline = yield* timelineOf(attempts, submittedAt, completed);
+    const timeline = yield* timelineOf({ attempts, sentAt: submittedAt, state: completed });
 
     yield* Effect.logInfo("Redelivery fast").pipe(Effect.annotateLogs({ reply, state: completed._tag, timeline }));
 
     expect({
       reply,
       state: completed._tag,
-      outcomes: Array.map(attempts, ({ outcome }) => outcome),
-      first: asClaim(first, 2_000, submittedAt),
-      second: asClaim(second, 4_000, (first?.endedAt ?? Infinity) + 2_000),
+      outcomes: Array.map(attempts, (attempt) => attempt.outcome),
+      first: asClaim({ attempt: first, retryDelay: 2_000, floor: submittedAt }),
+      second: asClaim({ attempt: second, retryDelay: 4_000, floor: (first?.endedAt ?? Infinity) + 2_000 }),
       third: {
         path: third?.path?.attempts,
         notBeforeTheFloor: third !== undefined && third.startedAt >= (second?.endedAt ?? Infinity) + 4_000,
@@ -200,24 +217,21 @@ test(
   { timeout: 240_000 },
 );
 
-const Snapshots = Schema.Record(
-  Schema.String,
-  Schema.Array(
-    Schema.Struct({
-      attempt: Schema.Finite,
-      label: Schema.String,
-      at: Schema.Finite,
-      object: Schema.String,
-      rows: Schema.Array(Schema.String),
-      seen: Schema.Array(Schema.String),
-    }),
-  ),
-);
+type Snapshot = typeof Snapshot.Type;
+
+const Snapshot = Schema.Struct({
+  attempt: Schema.Finite,
+  label: Schema.String,
+  at: Schema.Finite,
+  object: Schema.String,
+  rows: Schema.Array(Schema.String),
+  seen: Schema.Array(Schema.String),
+});
 
 const snapshotsOf = (url: string, userId: string) =>
   HttpClient.get(`${url}/snapshots`).pipe(
     Effect.flatMap((response) => response.json),
-    Effect.flatMap(Schema.decodeUnknownEffect(Snapshots)),
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Array(Snapshot)))),
     Effect.map((snapshots) => snapshots[userId] ?? []),
   );
 
@@ -227,7 +241,7 @@ const Injections = Schema.Record(
     Schema.Struct({
       injection: Schema.String,
       installedAt: Schema.Finite,
-      firedAt: Schema.NullOr(Schema.Finite),
+      firedAt: Schema.Finite.pipe(Schema.NullOr),
     }),
   ),
 );
@@ -240,27 +254,40 @@ const injectionOf = (url: string, userId: string) =>
       const installed = injections[userId] ?? [];
 
       return Option.getOrElse(
-        Array.findFirst(installed, ({ firedAt }) => firedAt !== null),
+        Array.findFirst(installed, (injection) => injection.firedAt !== null),
         () => installed[0],
       );
     }),
   );
 
-const attemptsReach = (url: string, userId: string, count: number) =>
-  attemptsOf(url, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (attempts) => attempts.length >= count, times: 150 }),
-  );
-
-type Snapshot = (typeof Snapshots.Type)[string][number];
-
-const snapshotOf = (taken: ReadonlyArray<Snapshot>, attempt: number, label: string) =>
-  Option.getOrUndefined(Array.findFirst(taken, (snapshot) => snapshot.attempt === attempt && snapshot.label === label));
-
-const snapshotTaken = (url: string, userId: string, attempt: number, label: string) =>
-  snapshotsOf(url, userId).pipe(
+const attemptsReach = (input: { readonly url: string; readonly userId: string; readonly count: number }) =>
+  attemptsOf(input.url, input.userId).pipe(
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),
-      until: (taken) => snapshotOf(taken, attempt, label) !== undefined,
+      until: (attempts) => attempts.length >= input.count,
+      times: 150,
+    }),
+  );
+
+const snapshotOf = (input: {
+  readonly taken: ReadonlyArray<Snapshot>;
+  readonly attempt: number;
+  readonly label: string;
+}) =>
+  Option.getOrUndefined(
+    Array.findFirst(input.taken, (snapshot) => snapshot.attempt === input.attempt && snapshot.label === input.label),
+  );
+
+const snapshotTaken = (input: {
+  readonly url: string;
+  readonly userId: string;
+  readonly attempt: number;
+  readonly label: string;
+}) =>
+  snapshotsOf(input.url, input.userId).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: (taken) => snapshotOf({ taken, attempt: input.attempt, label: input.label }) !== undefined,
       times: 120,
     }),
   );
@@ -280,30 +307,39 @@ const inboxOf = (snapshot: Snapshot | undefined, receipts: ReadonlyArray<Receipt
 
 // The first row's retry after the fault completes the workflow, so the repeated Submit's row calls no adapter. Its
 // delivery shows in the policy's inbox: `inbox` reads the queue in the snapshots that retry, attempt 1, took.
-const afterRepeatedSubmit = Effect.fnUntraced(function* (
-  url: string,
-  userId: string,
-  recorded: number,
-  labels: ReadonlyArray<string>,
-) {
-  const { client, target, receipt } = yield* submitted(url, userId);
+const afterRepeatedSubmit = Effect.fnUntraced(function* (input: {
+  readonly url: string;
+  readonly userId: string;
+  readonly recorded: number;
+  readonly labels: ReadonlyArray<string>;
+}) {
+  const { client, target, receipt } = yield* submitted(input.url, input.userId);
 
-  yield* injectionOf(url, userId).pipe(
+  yield* injectionOf(input.url, input.userId).pipe(
     Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Predicate.isNotUndefined, times: 100 }),
   );
 
   const repeated = yield* client.Submit({ userId: target });
 
-  const final = yield* aggregateStateOf(url, target).pipe(
+  const final = yield* aggregateStateOf(input.url, target).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: Predicate.isTagged("Completed"), times: 150 }),
   );
 
-  const attempts = yield* attemptsReach(url, userId, recorded);
-  const snapshots = yield* snapshotTaken(url, userId, 1, labels.at(-1) ?? "start");
-  const injected = yield* injectionOf(url, userId);
+  const attempts = yield* attemptsReach({ url: input.url, userId: input.userId, count: input.recorded });
+
+  const snapshots = yield* snapshotTaken({
+    url: input.url,
+    userId: input.userId,
+    attempt: 1,
+    label: input.labels.at(-1) ?? "start",
+  });
+
+  const injected = yield* injectionOf(input.url, input.userId);
   const firedAt = injected?.firedAt ?? Infinity;
 
-  yield* Effect.logInfo("Delivery fault").pipe(Effect.annotateLogs({ userId, attempts, injected, snapshots }));
+  yield* Effect.logInfo("Delivery fault").pipe(
+    Effect.annotateLogs({ userId: input.userId, attempts, injected, snapshots }),
+  );
 
   return {
     repeated: repeated.reply.state,
@@ -311,11 +347,14 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
     fired: injected?.firedAt !== null && injected?.firedAt !== undefined,
     afterFault: Function.pipe(
       attempts,
-      Array.filter(({ startedAt }) => startedAt >= firedAt),
-      Array.map(({ outcome }) => outcome),
+      Array.filter((attempt) => attempt.startedAt >= firedAt),
+      Array.map((attempt) => attempt.outcome),
     ),
     submits: submitsOf([receipt, repeated]),
-    inbox: Array.map(labels, (label) => ({ label, ...inboxOf(snapshotOf(snapshots, 1, label), [receipt, repeated]) })),
+    inbox: Array.map(input.labels, (label) => ({
+      label,
+      ...inboxOf(snapshotOf({ taken: snapshots, attempt: 1, label }), [receipt, repeated]),
+    })),
   };
 });
 
@@ -331,7 +370,13 @@ test(
     "redelivered without another Submit",
   Effect.gen(function* () {
     const { url } = yield* stack;
-    const run = yield* afterRepeatedSubmit(url, "u-outbox-overlap", 1, ["30000 ms after the attempt"]);
+
+    const run = yield* afterRepeatedSubmit({
+      url,
+      userId: "u-outbox-overlap",
+      recorded: 1,
+      labels: ["30000 ms after the attempt"],
+    });
 
     expect(run).toStrictEqual({
       repeated: "finishing",
@@ -352,7 +397,7 @@ const Takes = Schema.Record(
 
 const Hangs = Schema.Record(
   Schema.String,
-  Schema.Struct({ installedAt: Schema.Finite, firedAt: Schema.NullOr(Schema.Finite) }),
+  Schema.Struct({ installedAt: Schema.Finite, firedAt: Schema.Finite.pipe(Schema.NullOr) }),
 );
 
 const takesOf = (url: string, key: string) =>
@@ -402,14 +447,14 @@ test(
     const takes = yield* takesOf(viewsUrl, key).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 second"),
-        until: (taken) => Array.some(taken, ({ count }) => count === 2),
+        until: (taken) => Array.some(taken, (take) => take.count === 2),
         times: 150,
       }),
     );
 
     const hang = yield* hangOf(viewsUrl, key);
     const firedAt = hang?.firedAt ?? Infinity;
-    const second = Option.getOrUndefined(Array.findFirst(takes, ({ count }) => count === 2));
+    const second = Option.getOrUndefined(Array.findFirst(takes, (take) => take.count === 2));
 
     yield* Effect.logInfo("View outbox").pipe(
       Effect.annotateLogs({
@@ -420,7 +465,7 @@ test(
 
     expect({
       fired: hang?.firedAt !== null && hang?.firedAt !== undefined,
-      counts: Array.map(takes, ({ count }) => count),
+      counts: Array.map(takes, (take) => take.count),
       // Nothing on the policy runs until workerd resets it, 30 seconds into the hung receive's blockConcurrencyWhile
       // (measured 29 989 ms), so a take this late is the redelivery, not the hung delivery.
       secondAfterTheReset: second !== undefined && second.startedAt - firedAt >= 25_000,
@@ -435,7 +480,13 @@ test(
   "crash: rows a policy committed before it crashed, ahead of their kick, reach the restarted instance",
   Effect.gen(function* () {
     const { url } = yield* stack;
-    const run = yield* afterRepeatedSubmit(url, "u-crash-staged", 2, ["start", "1000 ms after the attempt"]);
+
+    const run = yield* afterRepeatedSubmit({
+      url,
+      userId: "u-crash-staged",
+      recorded: 2,
+      labels: ["start", "1000 ms after the attempt"],
+    });
 
     expect(run).toStrictEqual({
       repeated: "finishing",

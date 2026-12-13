@@ -61,7 +61,7 @@ const OutboxSnapshot = Schema.Struct({
   receipts: Schema.Finite,
   lease: Schema.Unknown,
   callbacks: Schema.Array(Schema.Struct({ callback: Schema.String, version: Schema.String, runAt: Schema.Finite })),
-  alarm: Schema.NullOr(Schema.Finite),
+  alarm: Schema.Finite.pipe(Schema.NullOr),
 });
 
 const Records = Schema.Struct({

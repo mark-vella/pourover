@@ -9,7 +9,7 @@ import * as Record from "effect/Record";
 import * as String from "effect/String";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
 
@@ -111,14 +111,15 @@ const hostErasure = atWordStart([...erasingWords, "seed"]);
 
 const contractErasure = atWordStart([...erasingWords, "seedView"]);
 
-/** How often each erasing word starts a word in a file, in lower case: a new or changed count is a new mention. */
+/** Counts how often each erasing word starts a word in `text`, lowercased, so any new or changed count surfaces. */
 const mentions = (text: string, words: RegExp) =>
-  Record.map(
-    Array.groupBy(
-      Array.map(Array.fromIterable(String.matchAll(text, words)), ([found]) => String.toLowerCase(found)),
-      Function.identity,
-    ),
-    Array.length,
+  Function.pipe(
+    text,
+    String.matchAll(words),
+    Array.fromIterable,
+    Array.map(([found]) => String.toLowerCase(found)),
+    Array.groupBy(Function.identity),
+    Record.map(Array.length),
   );
 
 // The erasing words beta.88 already says, reviewed against DomainErasure (docs/guides/domain-jurisdiction-patch.md,
@@ -172,11 +173,12 @@ const storageKeyWrites: globalThis.Record<string, ReadonlyArray<string>> = {
   "eraseView (in:<position>)": ["log[`in:${pad(inputs + index + 1)}`] = input;"],
 };
 
-/** Each erase call whose key-writing lines the host no longer holds, with those lines, and every ambiguous anchor. */
+/** Returns each erase call whose key-writing lines the host no longer holds, with every ambiguous anchor. */
 const keyWriteGaps = (host: string) => ({
-  missing: Record.filter(
-    Record.map(storageKeyWrites, (anchors) => Array.filter(anchors, (anchor) => !String.includes(anchor)(host))),
-    Array.isReadonlyArrayNonEmpty,
+  missing: Function.pipe(
+    storageKeyWrites,
+    Record.map((anchors) => Array.filter(anchors, (anchor) => !String.includes(host, anchor))),
+    Record.filter(Array.isReadonlyArrayNonEmpty),
   ),
   ambiguous: ambiguousAnchors(host, Array.flatten(Record.values(storageKeyWrites))),
 });
@@ -213,7 +215,7 @@ const declaresTheId = new Set(['const ID_KEY = "bf:id";', 'export const ID_KEY =
 
 const writesStorage = /\.put\b/u;
 
-/** Every line, by file, that names the backfill id but neither declares it nor only reads it. */
+/** Lists every line, by file, that names the backfill id without merely declaring or reading it. */
 const backfillIdWriters = (files: globalThis.Record<string, string>) =>
   Array.flatMap(Record.toEntries(files), ([file, source]) =>
     Function.pipe(
@@ -234,11 +236,13 @@ const unreviewedKeys =
   "@pourover/infra exec vitest run test/local/domain-erasure.test.ts` and update `reviewedKeys` with that decision.";
 
 /**
- * What an unlisting erase of a deleted user's instance does with a key: `erased` deletes it; `kept` keeps a value
- * that holds or names the id on purpose (section 5 of the guide lists it); `id-free` holds no id; `backfill` exists
- * only while a deploy's backfill or layout migration runs, and is not erased; `unused` is written only by a Domain
- * feature Pourover does not use (rewrites, compaction, decisions, projections, streams, emitting views, sealing);
- * `not a key` is a spelling the scan matches that names a job, a callback, an object or a Workflow instance.
+ * Policy describing what an unlisting erase of a deleted user's instance does with a storage key.
+ *
+ * `erased` deletes it; `kept` keeps a value that holds or names the id on purpose (section 5 of the guide lists it);
+ * `id-free` holds no id; `backfill` exists only while a deploy's backfill or layout migration runs, and is not erased;
+ * `unused` is written only by a Domain feature Pourover does not use (rewrites, compaction, decisions, projections,
+ * streams, emitting views, sealing); `not a key` is a spelling the scan matches that names a job, a callback, an
+ * object or a Workflow instance.
  */
 type KeyReview = "erased" | "kept" | "id-free" | "backfill" | "unused" | "not a key";
 
@@ -398,9 +402,9 @@ const queueName = /queue<\w+>\(\s*"(\w+)"/gu;
 const callbackName = /makeCallback\(\s*(?:"([^"]+)"|`([^`]+)`)/gu;
 
 const groups = (text: string, pattern: RegExp, name: (match: RegExpMatchArray) => string | undefined) =>
-  Array.filter(Array.map(Array.fromIterable(String.matchAll(text, pattern)), name), Predicate.isString);
+  Function.pipe(text, String.matchAll(pattern), Array.fromIterable, Array.map(name), Array.filter(Predicate.isString));
 
-/** Every key the host's files and the backfill spell, sorted: see `reviewedKeys` for what each spelling is. */
+/** Collects every storage key spelling found in the host's files and backfill, sorted. */
 const spelledKeys = (files: globalThis.Record<string, string>) =>
   Function.pipe(
     Record.values(Record.remove(files, "Platform.ts")),
@@ -411,7 +415,7 @@ const spelledKeys = (files: globalThis.Record<string, string>) =>
       ...Array.flatMap(
         groups(text, putObject, ([, entries]) => entries),
         (entries) =>
-          groups(entries, objectKey, ([, key]) => (key === undefined ? undefined : String.replaceAll('"', "")(key))),
+          groups(entries, objectKey, ([, key]) => (key === undefined ? undefined : String.replaceAll(key, '"', ""))),
       ),
       ...groups(text, putName, ([, name]) => (name === undefined ? undefined : `[${name}]`)),
       ...groups(text, queueName, ([, name]) => (name === undefined ? undefined : `queue ${name}`)),
@@ -425,7 +429,7 @@ const spelledKeys = (files: globalThis.Record<string, string>) =>
     Array.sort(String.Order),
   );
 
-/** The spelled keys `reviewedKeys` does not list, and the listed keys no file spells any more. */
+/** Returns spelled keys missing from `reviewedKeys` and listed keys no file spells any more. */
 const keyReviewGaps = (files: globalThis.Record<string, string>) => {
   const spelled = spelledKeys(files);
   const reviewed = Record.keys(reviewedKeys);
@@ -442,7 +446,7 @@ const domainSource = Effect.gen(function* () {
   return yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/domain/src/", import.meta.url));
 });
 
-/** The vendored host's files: `DurableObjects.ts` and every TypeScript file under `Cloudflare/`. */
+/** Effect listing `DurableObjects.ts` and every TypeScript file under `Cloudflare/` in the vendored host. */
 const hostFileNames = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -450,12 +454,12 @@ const hostFileNames = Effect.gen(function* () {
   const source = yield* domainSource;
   const adapterEntries = yield* fs.readDirectory(path.join(source, "Cloudflare"), { recursive: true });
 
-  const adapterFiles = Array.filter(adapterEntries, (entry) => String.endsWith(".ts")(entry));
+  const adapterFiles = Array.filter(adapterEntries, (entry) => String.endsWith(entry, ".ts"));
 
   return ["DurableObjects.ts", ...Array.map(adapterFiles, (entry) => path.join("Cloudflare", entry))];
 });
 
-/** The files the erasure guards read, by path under `domain/src`: the host's, the platform contract and the backfill. */
+/** Effect reading the host, platform contract, and backfill files keyed by path under `domain/src`. */
 const vendoredDomainFiles = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -463,222 +467,214 @@ const vendoredDomainFiles = Effect.gen(function* () {
   const source = yield* domainSource;
   const hostFiles = yield* hostFileNames;
 
-  const files = yield* Effect.forEach(
+  return yield* Effect.forEach(
     [...hostFiles, "Platform.ts", "Backfill.ts"],
-    (file) => Effect.map(fs.readFileString(path.join(source, file)), (text) => [file, text] as const),
+    (file) => fs.readFileString(path.join(source, file)).pipe(Effect.map((text) => [file, text] as const)),
     { concurrency: 1 },
-  );
-
-  return Record.fromEntries(files);
+  ).pipe(Effect.map(Record.fromEntries));
 });
 
 const vendoredHost = Effect.gen(function* () {
   const files = yield* vendoredDomainFiles;
 
-  return yield* Effect.fromOption(Record.get(files, "DurableObjects.ts"));
+  return yield* Record.get(files, "DurableObjects.ts").pipe(Effect.fromOption);
 });
 
-describe("@alchemy.run/domain erasure patch", () => {
-  it.layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect("is still needed: the vendored host, platform and backfill have no erase or restore", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
-        const hostFiles = yield* hostFileNames;
+it.layer(NodeServices.layer)((withFiles) => {
+  withFiles.effect("is still needed: the vendored host, platform and backfill have no erase or restore", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
+      const hostFiles = yield* hostFileNames;
 
-        const found = Record.filter(
-          Record.map(files, (text, file) =>
-            mentions(text, Array.contains(hostFiles, file) ? hostErasure : contractErasure),
-          ),
-          (counts) => Record.size(counts) > 0,
-        );
+      const found = Function.pipe(
+        files,
+        Record.map((text, file) => mentions(text, Array.contains(hostFiles, file) ? hostErasure : contractErasure)),
+        Record.filter((counts) => Record.size(counts) > 0),
+      );
 
-        expect(found, review).toStrictEqual(reviewedMentions);
-      }),
-    );
+      expect(found, review).toStrictEqual(reviewedMentions);
+    }),
+  );
 
-    withFiles.effect("unlists as the vendored backfill lists: directory rows, split forwarding and registration", () =>
+  withFiles.effect("unlists as the vendored backfill lists: directory rows, split forwarding and registration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
+      const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
+      const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+      const kernel = yield* fs.readFileString(path.join(packages, "domain/src/Kernel.ts"));
+
+      expect(
+        {
+          backfill: Array.filter(backfillListing, (line) => !String.includes(backfill, line)),
+          host: Array.filter(hostRegistration, (line) => !String.includes(host, line)),
+          kernel: String.includes(kernel, kernelPolicyKey),
+        },
+        unlisting,
+      ).toStrictEqual({ backfill: [], host: [], kernel: true });
+    }),
+  );
+
+  withFiles.effect(
+    "relies on the vendored kernel staging an event's view deliveries before its policy deliveries",
+    () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
 
         const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
-        const backfill = yield* fs.readFileString(path.join(packages, "domain/src/Backfill.ts"));
-        const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
         const kernel = yield* fs.readFileString(path.join(packages, "domain/src/Kernel.ts"));
+        const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+
+        expect(
+          { kernel: ambiguousAnchors(kernel, kernelOrder), queue: ambiguousAnchors(host, queueOrder) },
+          ambiguity,
+        ).toStrictEqual({ kernel: [], queue: [] });
+
+        // A missing subscription reads as -1, as the native indexOf answered; `kernel` above names it.
+        const positionInKernel = (line: string) => Option.getOrElse(String.indexOf(kernel, line), () => -1);
 
         expect(
           {
-            backfill: Array.filter(backfillListing, (line) => !String.includes(line)(backfill)),
-            host: Array.filter(hostRegistration, (line) => !String.includes(line)(host)),
-            kernel: String.includes(kernelPolicyKey)(kernel),
+            kernel: Array.filter(kernelOrder, (line) => !String.includes(kernel, line)),
+            viewsBeforePolicies: positionInKernel(viewSubscription) < positionInKernel(policySubscription),
+            queue: Array.filter(queueOrder, (line) => !String.includes(host, line)),
           },
-          unlisting,
-        ).toStrictEqual({ backfill: [], host: [], kernel: true });
+          viewsFirst,
+        ).toStrictEqual({ kernel: [], viewsBeforePolicies: true, queue: [] });
       }),
-    );
+  );
 
-    withFiles.effect(
-      "relies on the vendored kernel staging an event's view deliveries before its policy deliveries",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
+  withFiles.effect("finds, in the vendored host, every line that writes a key the erase reads", () =>
+    Effect.gen(function* () {
+      const host = yield* vendoredHost;
 
-          const packages = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
-          const kernel = yield* fs.readFileString(path.join(packages, "domain/src/Kernel.ts"));
-          const host = yield* fs.readFileString(path.join(packages, "domain/src/DurableObjects.ts"));
+      expect(keyWriteGaps(host), keyWrites).toStrictEqual({ missing: {}, ambiguous: [] });
+    }),
+  );
 
-          expect(
-            { kernel: ambiguousAnchors(kernel, kernelOrder), queue: ambiguousAnchors(host, queueOrder) },
-            ambiguity,
-          ).toStrictEqual({ kernel: [], queue: [] });
+  withFiles.effect("fails on a copy of the host whose `armed:` key is renamed", () =>
+    Effect.gen(function* () {
+      const host = yield* vendoredHost;
 
-          // A missing subscription reads as -1, as the native indexOf answered; `kernel` above names it.
-          const positionInKernel = (line: string) => Option.getOrElse(String.indexOf(line)(kernel), () => -1);
+      const renamed = String.replaceAll(host, "`armed:", "`arming:");
 
-          expect(
-            {
-              kernel: Array.filter(kernelOrder, (line) => !String.includes(line)(kernel)),
-              viewsBeforePolicies: positionInKernel(viewSubscription) < positionInKernel(policySubscription),
-              queue: Array.filter(queueOrder, (line) => !String.includes(line)(host)),
-            },
-            viewsFirst,
-          ).toStrictEqual({ kernel: [], viewsBeforePolicies: true, queue: [] });
-        }),
-    );
-    withFiles.effect("finds, in the vendored host, every line that writes a key the erase reads", () =>
-      Effect.gen(function* () {
-        const host = yield* vendoredHost;
+      expect(keyWriteGaps(renamed).missing).toStrictEqual({
+        "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
+          "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });\n" +
+            "        yield* state.storage.put(`scheduled:${name}`, token);",
+        ],
+      });
+    }),
+  );
 
-        expect(keyWriteGaps(host), keyWrites).toStrictEqual({ missing: {}, ambiguous: [] });
-      }),
-    );
+  withFiles.effect("finds, in the vendored host and backfill, only storage keys the erasure review has seen", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-    withFiles.effect("fails on a copy of the host whose `armed:` key is renamed", () =>
-      Effect.gen(function* () {
-        const host = yield* vendoredHost;
+      expect(keyReviewGaps(files), unreviewedKeys).toStrictEqual({ unreviewed: [], gone: [] });
+    }),
+  );
 
-        const renamed = String.replaceAll("`armed:", "`arming:")(host);
+  withFiles.effect("fails on a copy of the host that writes a new key family", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        expect(keyWriteGaps(renamed).missing).toStrictEqual({
-          "eraseHistory's cancelScheduled (armed:<name> and scheduled:<name>)": [
-            "yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });\n" +
-              "        yield* state.storage.put(`scheduled:${name}`, token);",
-          ],
-        });
-      }),
-    );
+      const write = "yield* state.storage.put(`by-command:${meta.commandId}`, receipt);";
 
-    withFiles.effect("finds, in the vendored host and backfill, only storage keys the erasure review has seen", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+      const extended = yield* Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`).pipe(
+        Effect.fromOption,
+      );
 
-        expect(keyReviewGaps(files), unreviewedKeys).toStrictEqual({ unreviewed: [], gone: [] });
-      }),
-    );
+      expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["by-command:…"], gone: [] });
+    }),
+  );
 
-    withFiles.effect("fails on a copy of the host that writes a new key family", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+  withFiles.effect("fails on a copy of the host that writes a new key under a named constant", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        const write = "yield* state.storage.put(`by-command:${meta.commandId}`, receipt);";
+      const write = 'const OWNER_KEY = "bf:owner";\nyield* state.storage.put(OWNER_KEY, ref.id);';
 
-        const extended = yield* Effect.fromOption(
-          Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`),
-        );
+      const extended = yield* Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`).pipe(
+        Effect.fromOption,
+      );
 
-        expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["by-command:…"], gone: [] });
-      }),
-    );
+      expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["[OWNER_KEY]"], gone: [] });
+    }),
+  );
 
-    withFiles.effect("fails on a copy of the host that writes a new key under a named constant", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+  withFiles.effect("finds no line of the vendored host that writes the backfill id beyond the reviewed ones", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        const write = 'const OWNER_KEY = "bf:owner";\nyield* state.storage.put(OWNER_KEY, ref.id);';
+      expect(backfillIdWriters(files), idWriters).toStrictEqual(reviewedIdWriters);
+    }),
+  );
 
-        const extended = yield* Effect.fromOption(
-          Record.modify(files, "DurableObjects.ts", (source) => `${source}\n${write}`),
-        );
+  withFiles.effect("fails on a copy of the host with one more line that writes the backfill id", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        expect(keyReviewGaps(extended)).toStrictEqual({ unreviewed: ["[OWNER_KEY]"], gone: [] });
-      }),
-    );
+      const extended = yield* Record.modify(
+        files,
+        "DurableObjects.ts",
+        String.replace(
+          'const ID_KEY = "bf:id";',
+          'const ID_KEY = "bf:id";\nconst save = (id: string) => state.storage.put({ [ID_KEY]: id });',
+        ),
+      ).pipe(Effect.fromOption);
 
-    withFiles.effect("finds no line of the vendored host that writes the backfill id beyond the reviewed ones", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+      expect(backfillIdWriters(extended)).toStrictEqual([
+        "DurableObjects.ts: const save = (id: string) => state.storage.put({ [ID_KEY]: id });",
+        ...reviewedIdWriters,
+      ]);
+    }),
+  );
 
-        expect(backfillIdWriters(files), idWriters).toStrictEqual(reviewedIdWriters);
-      }),
-    );
+  withFiles.effect("fails on a copy of the host that writes the backfill id on a line that also reads it", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-    withFiles.effect("fails on a copy of the host with one more line that writes the backfill id", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+      const resave = "state.storage.get(ID_KEY).pipe(Effect.andThen((id) => state.storage.put(ID_KEY, id)));";
 
-        const extended = yield* Effect.fromOption(
-          Record.modify(
-            files,
-            "DurableObjects.ts",
-            String.replace(
-              'const ID_KEY = "bf:id";',
-              'const ID_KEY = "bf:id";\nconst save = (id: string) => state.storage.put({ [ID_KEY]: id });',
-            ),
-          ),
-        );
+      const extended = yield* Record.modify(
+        files,
+        "DurableObjects.ts",
+        String.replace('const ID_KEY = "bf:id";', `const ID_KEY = "bf:id";\n${resave}`),
+      ).pipe(Effect.fromOption);
 
-        expect(backfillIdWriters(extended)).toStrictEqual([
-          "DurableObjects.ts: const save = (id: string) => state.storage.put({ [ID_KEY]: id });",
-          ...reviewedIdWriters,
-        ]);
-      }),
-    );
+      expect(backfillIdWriters(extended)).toStrictEqual([`DurableObjects.ts: ${resave}`, ...reviewedIdWriters]);
+    }),
+  );
 
-    withFiles.effect("fails on a copy of the host that writes the backfill id on a line that also reads it", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+  withFiles.effect("fails on a copy of the backfill that writes the backfill id under a template literal key", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        const resave = "state.storage.get(ID_KEY).pipe(Effect.andThen((id) => state.storage.put(ID_KEY, id)));";
+      const write = "yield* state.storage.put(`bf:id`, ref.id);";
 
-        const extended = yield* Effect.fromOption(
-          Record.modify(
-            files,
-            "DurableObjects.ts",
-            String.replace('const ID_KEY = "bf:id";', `const ID_KEY = "bf:id";\n${resave}`),
-          ),
-        );
+      const extended = yield* Record.modify(files, "Backfill.ts", (source) => `${source}\n${write}`).pipe(
+        Effect.fromOption,
+      );
 
-        expect(backfillIdWriters(extended)).toStrictEqual([`DurableObjects.ts: ${resave}`, ...reviewedIdWriters]);
-      }),
-    );
+      expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Backfill.ts: ${write}`]);
+    }),
+  );
 
-    withFiles.effect("fails on a copy of the backfill that writes the backfill id under a template literal key", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
+  withFiles.effect("fails on a copy of another host file that writes the backfill id", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredDomainFiles;
 
-        const write = "yield* state.storage.put(`bf:id`, ref.id);";
+      const write = 'yield* state.storage.put("bf:id", ref.id);';
 
-        const extended = yield* Effect.fromOption(
-          Record.modify(files, "Backfill.ts", (source) => `${source}\n${write}`),
-        );
+      const extended = yield* Record.modify(files, "Cloudflare/index.ts", (source) => `${source}\n${write}`).pipe(
+        Effect.fromOption,
+      );
 
-        expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Backfill.ts: ${write}`]);
-      }),
-    );
-
-    withFiles.effect("fails on a copy of another host file that writes the backfill id", () =>
-      Effect.gen(function* () {
-        const files = yield* vendoredDomainFiles;
-
-        const write = 'yield* state.storage.put("bf:id", ref.id);';
-
-        const extended = yield* Effect.fromOption(
-          Record.modify(files, "Cloudflare/index.ts", (source) => `${source}\n${write}`),
-        );
-
-        expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Cloudflare/index.ts: ${write}`]);
-      }),
-    );
-  });
+      expect(backfillIdWriters(extended)).toStrictEqual([...reviewedIdWriters, `Cloudflare/index.ts: ${write}`]);
+    }),
+  );
 });

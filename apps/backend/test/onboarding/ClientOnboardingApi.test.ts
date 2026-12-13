@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpServer from "effect/http/HttpServer";
@@ -70,13 +71,13 @@ import { AuthenticationUnavailable, Unauthorized } from "@pourover/onboarding/Se
 import { StepNotAllowed } from "@pourover/onboarding/StepNotAllowed.rejection";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { ActorLookup, type AuthWorkerRpc } from "../../src/auth/ActorLookup.ts";
-import { AccountCaseAlertLive } from "../../src/onboarding/AccountCaseAlert.ts";
-import { makeAccountStatus, readAccountResolution } from "../../src/onboarding/AccountStatus.ts";
-import { composeOnboarding } from "../../src/onboarding/composeOnboarding.ts";
-import { reminderLinks } from "../../src/onboarding/ReminderEmails.ts";
-import { makeReminderMail } from "../../src/onboarding/ReminderMail.ts";
-import { makeCloudflareNativeRpcHandler } from "../../src/rpc/CloudflareNativeRpcHandler.ts";
+import * as ActorLookupModule from "../../src/auth/ActorLookup.ts";
+import * as AccountCaseAlert from "../../src/onboarding/AccountCaseAlert.ts";
+import * as AccountStatusAdapter from "../../src/onboarding/AccountStatus.ts";
+import * as ComposeOnboarding from "../../src/onboarding/composeOnboarding.ts";
+import * as ReminderEmails from "../../src/onboarding/ReminderEmails.ts";
+import * as ReminderMailAdapter from "../../src/onboarding/ReminderMail.ts";
+import * as CloudflareNativeRpcHandler from "../../src/rpc/CloudflareNativeRpcHandler.ts";
 
 const now = DateTime.makeUnsafe("2026-10-27T09:00:00.000Z");
 
@@ -105,20 +106,18 @@ const sessions: Record.ReadonlyRecord<string, Actor | null | "lookup-failed" | "
   "session=auth-down": "unreachable",
 };
 
-const ActorLookupTest = Layer.succeed(ActorLookup, {
-  getActor: ({ cookie }) => {
-    const found = Option.getOrNull(Record.get(sessions, cookie));
+const ActorLookupTest = Layer.succeed(ActorLookupModule.ActorLookup, {
+  getActor: (request) => {
+    const found = Option.getOrNull(Record.get(sessions, request.cookie));
 
     if (found === "lookup-failed") {
-      return Effect.fail(SessionLookupFailed.make({}));
+      return SessionLookupFailed.make({});
     }
 
     if (found === "unreachable") {
-      return Effect.fail(
-        RpcClientError.RpcClientError.make({
-          reason: RpcClientError.RpcClientDefect.make({ message: "Auth Worker unreachable", cause: null }),
-        }),
-      );
+      return RpcClientError.RpcClientError.make({
+        reason: RpcClientError.RpcClientDefect.make({ message: "Auth Worker unreachable", cause: null }),
+      });
     }
 
     return Effect.succeed(found);
@@ -129,11 +128,11 @@ const fixedClock = () => DateTime.toEpochMillis(now);
 
 const manualPlatform = (clock: () => number) => DomainInMemory.make({ manual: true, now: clock });
 
-const settle = ({ drain, idle }: DomainInMemory.Control) =>
-  drain.pipe(
+const settle = (control: DomainInMemory.Control) =>
+  control.drain.pipe(
     Effect.andThen(Effect.yieldNow),
-    Effect.andThen(idle),
-    Effect.repeat({ until: (settled) => settled, times: 200 }),
+    Effect.andThen(control.idle),
+    Effect.repeat({ until: Boolean, times: 200 }),
     Effect.flatMap((settled) => (settled ? Effect.void : Effect.die("the in-memory domain did not settle"))),
   );
 
@@ -141,7 +140,7 @@ const recordingAccountStatus = (marked: globalThis.Array<string>) =>
   AccountStatus.toLayer(
     Effect.succeed({
       deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-      markOnboarded: ({ userId }) => Effect.sync(() => void marked.push(userId)),
+      markOnboarded: (input) => Effect.sync(() => void marked.push(input.userId)),
     }),
   );
 
@@ -155,12 +154,12 @@ const noCaseExpires = CaseStore.toLayer(
   }),
 );
 
-const fixedAdapters = Layer.mergeAll(ActorLookupTest, ReminderOffsets.layer, AccountCaseAlertLive);
+const fixedAdapters = Layer.mergeAll(ActorLookupTest, ReminderOffsets.layer, AccountCaseAlert.AccountCaseAlertLive);
 
 const sharedAdapters = Layer.mergeAll(fixedAdapters, sendsEveryReminder, noCaseExpires);
 
 const world = (accountResolution: AccountResolution = "record") =>
-  composeOnboarding(accountResolution, accountCaseTimings);
+  ComposeOnboarding.composeOnboarding(accountResolution, accountCaseTimings);
 
 const as = (cookie: string) => ({ headers: { cookie } });
 
@@ -170,46 +169,40 @@ const sam = UserId.make("u-sam");
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
 
-const inWorld = <A, E>(
-  test: (
-    api: Effect.Success<typeof ClientOnboardingApi.clientInProcess>,
-    onboardings: ClientOnboarding["Service"],
-    marked: ReadonlyArray<string>,
-    settled: Effect.Effect<void>,
-  ) => Effect.Effect<A, E>,
-) =>
-  Effect.suspend(() => {
-    const marked: globalThis.Array<string> = [];
-    const platform = manualPlatform(fixedClock);
+type ClientOnboardingApiClient = Effect.Success<typeof ClientOnboardingApi.clientInProcess>;
 
-    return Layer.build(
-      world().pipe(Layer.provide(Layer.mergeAll(recordingAccountStatus(marked), sharedAdapters, platform.layer))),
-    ).pipe(
-      Effect.flatMap((services) =>
-        Effect.map(Effect.provideContext(ClientOnboardingApi.clientInProcess, services), (api) => ({
-          api,
-          onboardings: Context.get(services, ClientOnboarding),
-        })),
-      ),
-      Effect.flatMap(({ api, onboardings }) => test(api, onboardings, marked, settle(platform.control))),
-      Effect.scoped,
-    );
-  });
+interface InWorldContext {
+  readonly api: ClientOnboardingApiClient;
+  readonly onboardings: ClientOnboarding["Service"];
+  readonly marked: ReadonlyArray<string>;
+  readonly settled: Effect.Effect<void>;
+}
 
-const { Churned, Completed, Finishing, NeedsProfile, NeedsTerms, NotStarted, ReadyToSubmit } =
-  ClientOnboardingState.cases;
+const inWorld = Effect.fnUntraced(function* <A, E>(test: (context: InWorldContext) => Effect.Effect<A, E>) {
+  const marked: globalThis.Array<string> = [];
+  const platform = manualPlatform(fixedClock);
+
+  const services = yield* Layer.build(
+    world().pipe(Layer.provide([recordingAccountStatus(marked), sharedAdapters, platform.layer])),
+  );
+
+  const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
+  const onboardings = Context.get(services, ClientOnboarding);
+
+  return yield* test({ api, onboardings, marked, settled: settle(platform.control) });
+}, Effect.scoped);
 
 it.effect("takes the owner from a saved profile to completed, through the account write", () =>
-  inWorld((api, onboardings, marked, settled) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      const saved = yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
-      const accepted = yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
-      const submitted = yield* api.Submit({ userId: sam }, as("session=sam"));
+      const saved = yield* context.api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+      const accepted = yield* context.api.AcceptTerms({ userId: sam }, as("session=sam"));
+      const submitted = yield* context.api.Submit({ userId: sam }, as("session=sam"));
 
-      yield* settled;
-      const completed = yield* onboardings.get(sam);
+      yield* context.settled;
+      const completed = yield* context.onboardings.get(sam);
 
-      expect({ saved, accepted, submitted, completed, marked }).toStrictEqual({
+      expect({ saved, accepted, submitted, completed, marked: context.marked }).toStrictEqual({
         saved: {
           reply: { state: "in-progress", profile, next: ["profile", "terms"] },
           stream: "ClientOnboarding/u-sam",
@@ -235,7 +228,12 @@ it.effect("takes the owner from a saved profile to completed, through the accoun
           version: 3,
           commits: [{ stream: "ClientOnboarding/u-sam", version: 3 }],
         },
-        completed: Completed.make({ profile, termsAcceptedAt: now, submittedAt: now, completedAt: now }),
+        completed: ClientOnboardingState.cases.Completed.make({
+          profile,
+          termsAcceptedAt: now,
+          submittedAt: now,
+          completedAt: now,
+        }),
         marked: ["u-sam"],
       });
     }),
@@ -243,23 +241,23 @@ it.effect("takes the owner from a saved profile to completed, through the accoun
 );
 
 it.effect("starts the owner's workflow once through the Session middleware and refuses everyone else", () =>
-  inWorld((api, onboardings) =>
+  inWorld((context) =>
     Effect.gen(function* () {
       const refusals = yield* Effect.all(
         [
-          Effect.flip(api.StartOnboarding({ userId: sam }, anonymous)),
-          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=db-down"))),
-          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=alex"))),
-          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=root-sam"))),
-          Effect.flip(api.StartOnboarding({ userId: sam }, { ...as("session=sam"), commandId: "start-1" })),
+          Effect.flip(context.api.StartOnboarding({ userId: sam }, anonymous)),
+          Effect.flip(context.api.StartOnboarding({ userId: sam }, as("session=db-down"))),
+          Effect.flip(context.api.StartOnboarding({ userId: sam }, as("session=alex"))),
+          Effect.flip(context.api.StartOnboarding({ userId: sam }, as("session=root-sam"))),
+          Effect.flip(context.api.StartOnboarding({ userId: sam }, { ...as("session=sam"), commandId: "start-1" })),
         ],
         { concurrency: 1 },
       );
 
-      const untouched = yield* onboardings.get(sam);
-      const started = yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
-      const startedAgain = yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
-      const state = yield* onboardings.get(sam);
+      const untouched = yield* context.onboardings.get(sam);
+      const started = yield* context.api.StartOnboarding({ userId: sam }, as("session=sam"));
+      const startedAgain = yield* context.api.StartOnboarding({ userId: sam }, as("session=sam"));
+      const state = yield* context.onboardings.get(sam);
 
       expect({ refusals, untouched, started, startedAgain, state }).toStrictEqual({
         refusals: [
@@ -269,7 +267,7 @@ it.effect("starts the owner's workflow once through the Session middleware and r
           OnboardingForbidden.make({}),
           ClientCommandIdRefused.make({}),
         ],
-        untouched: NotStarted.make({ reminders: "active" }),
+        untouched: ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
         started: {
           reply: { state: "in-progress", next: ["profile"] },
           stream: "ClientOnboarding/u-sam",
@@ -282,7 +280,11 @@ it.effect("starts the owner's workflow once through the Session middleware and r
           version: 1,
           commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
         },
-        state: NeedsProfile.make({ startedAt: now, generation: Generation.make(1), reminders: "active" }),
+        state: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt: now,
+          generation: Generation.make(1),
+          reminders: "active",
+        }),
       });
     }),
   ),
@@ -298,19 +300,17 @@ it.effect("rechecks a failed account write two minutes after the submit, which c
     const failsOnce = AccountStatus.toLayer(
       Effect.succeed({
         deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-        markOnboarded: ({ userId }) =>
+        markOnboarded: (input) =>
           Effect.suspend(() => {
             const outcome = attempts.length === 0 ? "failed" : "ok";
-            attempts.push({ userId, outcome });
+            attempts.push({ userId: input.userId, outcome });
 
-            return outcome === "failed" ? Effect.fail(AccountUpdateFailed.make({})) : Effect.void;
+            return outcome === "failed" ? AccountUpdateFailed.make({}) : Effect.void;
           }),
       }),
     );
 
-    const services = yield* Layer.build(
-      world().pipe(Layer.provide(Layer.mergeAll(failsOnce, sharedAdapters, platform.layer))),
-    );
+    const services = yield* Layer.build(world().pipe(Layer.provide([failsOnce, sharedAdapters, platform.layer])));
 
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
     const onboardings = Context.get(services, ClientOnboarding);
@@ -340,7 +340,7 @@ it.effect("rechecks a failed account write two minutes after the submit, which c
       Cause.isCause(failure) ? { dies: Cause.hasDies(failure), defect: Cause.squash(failure) } : failure,
     );
 
-    const completed = Completed.make({
+    const completed = ClientOnboardingState.cases.Completed.make({
       profile,
       termsAcceptedAt: now,
       submittedAt: now,
@@ -364,14 +364,14 @@ it.effect("rechecks a failed account write two minutes after the submit, which c
         accountWrite: "pending",
         next: ["submit"],
       },
-      afterFailure: Finishing.make({
+      afterFailure: ClientOnboardingState.cases.Finishing.make({
         reminders: "active",
         profile,
         termsAcceptedAt: now,
         submittedAt: now,
         accountWrite: pendingFirstAttempt,
       }),
-      beforeRecheck: Finishing.make({
+      beforeRecheck: ClientOnboardingState.cases.Finishing.make({
         reminders: "active",
         profile,
         termsAcceptedAt: now,
@@ -398,9 +398,7 @@ const submitWith = Effect.fnUntraced(function* (markOnboarded: AccountStatus["Se
     Effect.succeed({ deleteAuthUser: () => Effect.die("this fixture deletes no account"), markOnboarded }),
   );
 
-  const services = yield* Layer.build(
-    world().pipe(Layer.provide(Layer.mergeAll(accountStatus, sharedAdapters, platform.layer))),
-  );
+  const services = yield* Layer.build(world().pipe(Layer.provide([accountStatus, sharedAdapters, platform.layer])));
 
   const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
   const onboardings = Context.get(services, ClientOnboarding);
@@ -420,11 +418,11 @@ it.effect("records a confirmed unwritable account once, acknowledges it, and wri
   Effect.gen(function* () {
     const attempts: globalThis.Array<string> = [];
 
-    const { api, onboardings, settled, failures } = yield* submitWith(({ userId }) =>
+    const { api, onboardings, settled, failures } = yield* submitWith((input) =>
       Effect.suspend(() => {
-        attempts.push(userId);
+        attempts.push(input.userId);
 
-        return Effect.fail(AccountNotWritable.make({ reason: "missing-user" }));
+        return AccountNotWritable.make({ reason: "missing-user" });
       }),
     );
 
@@ -435,7 +433,7 @@ it.effect("records a confirmed unwritable account once, acknowledges it, and wri
     yield* settled;
     const afterRechecks = yield* onboardings.get(sam);
 
-    const unwritable = Finishing.make({
+    const unwritable = ClientOnboardingState.cases.Finishing.make({
       reminders: "active",
       profile,
       termsAcceptedAt: now,
@@ -479,7 +477,7 @@ it.effect("redelivers an account write refused for its configuration, and comple
         const outcome = attempts.length === 0 ? "refused" : "ok";
         attempts.push(outcome);
 
-        return outcome === "refused" ? Effect.fail(AccountWriteConfigurationFailed.make({})) : Effect.void;
+        return outcome === "refused" ? AccountWriteConfigurationFailed.make({}) : Effect.void;
       }),
     );
 
@@ -490,14 +488,14 @@ it.effect("redelivers an account write refused for its configuration, and comple
     const afterRecheck = yield* onboardings.get(sam);
 
     expect({ afterRefusal, afterRecheck, attempts, failures: failures() }).toStrictEqual({
-      afterRefusal: Finishing.make({
+      afterRefusal: ClientOnboardingState.cases.Finishing.make({
         reminders: "active",
         profile,
         termsAcceptedAt: now,
         submittedAt: now,
         accountWrite: pendingFirstAttempt,
       }),
-      afterRecheck: Completed.make({
+      afterRecheck: ClientOnboardingState.cases.Completed.make({
         profile,
         termsAcceptedAt: now,
         submittedAt: now,
@@ -511,13 +509,13 @@ it.effect("redelivers an account write refused for its configuration, and comple
 
 type QueuedCase = {
   readonly markOnboarded: AccountStatus["Service"]["markOnboarded"];
-  readonly beforeDrain: (
-    onboardings: ClientOnboarding["Service"],
-    api: Effect.Success<typeof ClientOnboardingApi.clientInProcess>,
-  ) => Effect.Effect<unknown>;
+  readonly beforeDrain: (context: {
+    readonly onboardings: ClientOnboarding["Service"];
+    readonly api: ClientOnboardingApiClient;
+  }) => Effect.Effect<unknown>;
 };
 
-const drainedAfter = Effect.fnUntraced(function* ({ markOnboarded, beforeDrain }: QueuedCase) {
+const drainedAfter = Effect.fnUntraced(function* (queued: QueuedCase) {
   yield* now.pipe(DateTime.toEpochMillis, TestClock.setTime);
   const clock = yield* Clock.Clock;
   const platform = manualPlatform(() => clock.currentTimeMillisUnsafe());
@@ -526,13 +524,12 @@ const drainedAfter = Effect.fnUntraced(function* ({ markOnboarded, beforeDrain }
   const counted = AccountStatus.toLayer(
     Effect.succeed({
       deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-      markOnboarded: (input) => Effect.sync(() => writes.push(input.userId)).pipe(Effect.andThen(markOnboarded(input))),
+      markOnboarded: (input) =>
+        Effect.sync(() => writes.push(input.userId)).pipe(Effect.andThen(queued.markOnboarded(input))),
     }),
   );
 
-  const services = yield* Layer.build(
-    world().pipe(Layer.provide(Layer.mergeAll(counted, sharedAdapters, platform.layer))),
-  );
+  const services = yield* Layer.build(world().pipe(Layer.provide([counted, sharedAdapters, platform.layer])));
 
   const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
   const onboardings = Context.get(services, ClientOnboarding);
@@ -540,7 +537,7 @@ const drainedAfter = Effect.fnUntraced(function* ({ markOnboarded, beforeDrain }
   yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
   yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
   yield* api.Submit({ userId: sam }, as("session=sam"));
-  yield* beforeDrain(onboardings, api);
+  yield* queued.beforeDrain({ onboardings, api });
   yield* settle(platform.control);
   yield* TestClock.adjust("10 minutes");
   yield* settle(platform.control);
@@ -555,7 +552,7 @@ const drainedAfter = Effect.fnUntraced(function* ({ markOnboarded, beforeDrain }
   return { writes, accountWrite, failures };
 });
 
-const unwritable = () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" }));
+const unwritable = () => AccountNotWritable.make({ reason: "missing-user" });
 
 const resolutionRequired = (attempt: AccountWriteAttempt) =>
   AccountWriteOutcome.cases.ResolutionRequired.make({ attempt, reason: "missing-user", at: now });
@@ -575,7 +572,7 @@ it.effect("starts no account write for a repeated Submit staged behind a write t
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: unwritable,
-      beforeDrain: (_onboardings, api) => api.Submit({ userId: sam }, as("session=sam")).pipe(Effect.orDie),
+      beforeDrain: (context) => context.api.Submit({ userId: sam }, as("session=sam")).pipe(Effect.orDie),
     });
 
     expect(result).toStrictEqual({ writes: ["u-sam"], accountWrite: resolutionRequired(firstAttempt), failures: [] });
@@ -586,10 +583,10 @@ it.effect("starts no account write for a staged delivery or recheck whose attemp
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
-      beforeDrain: (onboardings) =>
-        onboardings
+      beforeDrain: (context) =>
+        context.onboardings
           .send(RecheckAccountWrite.make({ userId: sam }))
-          .pipe(Effect.andThen(requireResolution(onboardings))),
+          .pipe(Effect.andThen(requireResolution(context.onboardings))),
     });
 
     expect(result).toStrictEqual({ writes: [], accountWrite: resolutionRequired(firstAttempt), failures: [] });
@@ -600,10 +597,10 @@ it.effect("starts no account write for a staged delivery whose attempt was aband
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
-      beforeDrain: (onboardings) =>
-        requireResolution(onboardings).pipe(
+      beforeDrain: (context) =>
+        requireResolution(context.onboardings).pipe(
           Effect.andThen(
-            onboardings
+            context.onboardings
               .send(AbandonAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: abandoned }))
               .pipe(asRecorder, Effect.orDie),
           ),
@@ -626,7 +623,8 @@ it.effect("starts no account write for a staged delivery once its workflow compl
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
-      beforeDrain: (onboardings) => onboardings.send(CompleteOnboarding.make({ userId: sam, attempt: firstAttempt })),
+      beforeDrain: (context) =>
+        context.onboardings.send(CompleteOnboarding.make({ userId: sam, attempt: firstAttempt })),
     });
 
     expect(result).toStrictEqual({ writes: [], accountWrite: "Completed", failures: [] });
@@ -637,10 +635,10 @@ it.effect("writes a retried account once, for the new attempt, and not for the s
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
-      beforeDrain: (onboardings) =>
-        requireResolution(onboardings).pipe(
+      beforeDrain: (context) =>
+        requireResolution(context.onboardings).pipe(
           Effect.andThen(
-            onboardings
+            context.onboardings
               .send(RetryAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: retried }))
               .pipe(asRecorder, Effect.orDie),
           ),
@@ -660,7 +658,7 @@ it.effect(
       const platform = manualPlatform(() => clock.currentTimeMillisUnsafe());
 
       const services = yield* Layer.build(
-        world().pipe(Layer.provide(Layer.mergeAll(recordingAccountStatus([]), sharedAdapters, platform.layer))),
+        world().pipe(Layer.provide([recordingAccountStatus([]), sharedAdapters, platform.layer])),
       );
 
       const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -678,37 +676,47 @@ it.effect(
       const afterResume = yield* read;
 
       expect({ churned, refused, resumed: resumed.reply, afterResume }).toStrictEqual({
-        churned: Churned.make({
+        churned: ClientOnboardingState.cases.Churned.make({
           churnedAt: DateTime.makeUnsafe("2026-11-27T09:00:00.000Z"),
-          resume: NeedsProfile.make({ startedAt: now, generation: Generation.make(1), reminders: "active" }),
+          resume: ClientOnboardingState.cases.NeedsProfile.make({
+            startedAt: now,
+            generation: Generation.make(1),
+            reminders: "active",
+          }),
         }),
         refused: StepNotAllowed.make({ step: "terms", progress: { state: "churned", next: ["profile"] } }),
         resumed: { state: "in-progress", next: ["profile"] },
-        afterResume: NeedsProfile.make({ startedAt: now, generation: Generation.make(6), reminders: "active" }),
+        afterResume: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt: now,
+          generation: Generation.make(6),
+          reminders: "active",
+        }),
       });
     }).pipe(Effect.scoped),
 );
 
 const notOnboardableAuthWorker = Effect.fnUntraced(function* (writes: globalThis.Array<string>) {
   const handlers = yield* AccountWriteRpcs.toHandlers({
-    MarkOnboarded: ({ userId }) =>
-      Effect.sync(() => writes.push(userId)).pipe(
-        Effect.andThen(Effect.fail(AccountNotOnboardable.make({ reason: "missing-user" }))),
+    MarkOnboarded: (input) =>
+      Effect.sync(() => writes.push(input.userId)).pipe(
+        Effect.andThen(AccountNotOnboardable.make({ reason: "missing-user" })),
       ),
     GetContact: () => Effect.die("the account write never reads a contact"),
     DeleteAuthUser: () => Effect.die("the account write never deletes an account"),
     DescribeAuthUser: () => Effect.die("the account write never describes a user"),
   });
 
-  const call = yield* makeCloudflareNativeRpcHandler(AccountWriteRpcs).pipe(Effect.provideContext(handlers));
+  const call = yield* CloudflareNativeRpcHandler.makeCloudflareNativeRpcHandler(AccountWriteRpcs).pipe(
+    Effect.provideContext(handlers),
+  );
 
   return {
     call: (request) => call(structuredClone(request)).pipe(Effect.map((batch) => structuredClone(batch))),
-  } satisfies AuthWorkerRpc;
+  } satisfies ActorLookupModule.AuthWorkerRpc;
 });
 
 const workerResolution = (env: Record.ReadonlyRecord<string, string>) =>
-  readAccountResolution.pipe(
+  AccountStatusAdapter.readAccountResolution.pipe(
     Effect.provideService(
       ConfigProvider.ConfigProvider,
       ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime", ...env }),
@@ -724,11 +732,15 @@ const notOnboardableWorld = Effect.fnUntraced(function* (accountResolution: Acco
   const writes: globalThis.Array<string> = [];
 
   const accountStatus = AccountStatus.toLayer(
-    makeAccountStatus(notOnboardableAuthWorker(writes), Effect.succeedSome(accountWriteKey), accountResolution),
+    AccountStatusAdapter.makeAccountStatus(
+      notOnboardableAuthWorker(writes),
+      Effect.succeedSome(accountWriteKey),
+      accountResolution,
+    ),
   );
 
   const services = yield* Layer.build(
-    world(accountResolution).pipe(Layer.provide(Layer.mergeAll(accountStatus, sharedAdapters, platform.layer))),
+    world(accountResolution).pipe(Layer.provide([accountStatus, sharedAdapters, platform.layer])),
   );
 
   const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -801,7 +813,7 @@ it.effect(
             return {
               accountResolution,
               refusals: Array.map([onPending, onRequired, onAbandoned], (refused) =>
-                Array.map(refused, ({ _tag }) => _tag),
+                Array.map(refused, (error) => error._tag),
               ),
               outcomes: [pending, required, abandonedOutcome],
               writes,
@@ -844,15 +856,15 @@ it.effect("fails, rather than acknowledges, a delivery whose resolution the Work
     const classifying = AccountStatus.toLayer(
       Effect.succeed({
         deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-        markOnboarded: ({ userId }) =>
-          Effect.sync(() => writes.push(userId)).pipe(
-            Effect.andThen(Effect.fail(AccountNotWritable.make({ reason: "missing-user" }))),
+        markOnboarded: (input) =>
+          Effect.sync(() => writes.push(input.userId)).pipe(
+            Effect.andThen(AccountNotWritable.make({ reason: "missing-user" })),
           ),
       }),
     );
 
     const services = yield* Layer.build(
-      world("retry").pipe(Layer.provide(Layer.mergeAll(classifying, sharedAdapters, platform.layer))),
+      world("retry").pipe(Layer.provide([classifying, sharedAdapters, platform.layer])),
     );
 
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -929,22 +941,23 @@ it.effect(
       const platform = manualPlatform(() => clock.currentTimeMillisUnsafe());
       const storage = yield* Layer.build(platform.layer);
 
-      const hosted = (accountResolution: AccountResolution, writes: globalThis.Array<string>) =>
+      const hosted = (input: {
+        readonly accountResolution: AccountResolution;
+        readonly writes: globalThis.Array<string>;
+      }) =>
         Layer.build(
-          world(accountResolution).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                AccountStatus.toLayer(
-                  makeAccountStatus(
-                    notOnboardableAuthWorker(writes),
-                    Effect.succeedSome(accountWriteKey),
-                    accountResolution,
-                  ),
+          world(input.accountResolution).pipe(
+            Layer.provide([
+              AccountStatus.toLayer(
+                AccountStatusAdapter.makeAccountStatus(
+                  notOnboardableAuthWorker(input.writes),
+                  Effect.succeedSome(accountWriteKey),
+                  input.accountResolution,
                 ),
-                sharedAdapters,
-                Layer.succeedContext(storage),
               ),
-            ),
+              sharedAdapters,
+              Layer.succeedContext(storage),
+            ]),
           ),
         );
 
@@ -953,7 +966,7 @@ it.effect(
 
       const { required, submitted } = yield* Effect.scoped(
         Effect.gen(function* () {
-          const services = yield* hosted("record", writesUnderRecord);
+          const services = yield* hosted({ accountResolution: "record", writes: writesUnderRecord });
           const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
 
           yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
@@ -966,7 +979,7 @@ it.effect(
         }),
       );
 
-      const rolledBack = yield* hosted("retry", writesUnderRetry);
+      const rolledBack = yield* hosted({ accountResolution: "retry", writes: writesUnderRetry });
       const onboardings = Context.get(rolledBack, ClientOnboarding);
 
       // Domain.InMemory fires a job through the build that armed it (`timer` in @alchemy.run/domain src/InMemory.ts),
@@ -1003,8 +1016,8 @@ it.effect("with ACCOUNT_RESOLUTION=record, records each transition once, for its
     const { api, onboardings, writes, failures, settled } = yield* notOnboardableWorld(accountResolution);
     const asWorker = Effect.provideService(AccountResolutionAuthority, accountResolution);
 
-    const tagsOf = ({ events }: { readonly events: ReadonlyArray<Aggregate.EventOf<typeof ClientOnboarding>> }) =>
-      Array.map(events, ({ _tag }) => _tag);
+    const tagsOf = (receipt: { readonly events: ReadonlyArray<Aggregate.EventOf<typeof ClientOnboarding>> }) =>
+      Array.map(receipt.events, (event) => event._tag);
 
     yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
     yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
@@ -1072,31 +1085,39 @@ const contacts: Record.ReadonlyRecord<string, string> = { "u-sam": "sam@example.
 const authWorkerWithContacts = Effect.gen(function* () {
   const handlers = yield* AccountWriteRpcs.toHandlers({
     MarkOnboarded: () => Effect.die("these tests record the account write through AccountStatus"),
-    GetContact: ({ userId }) =>
-      Option.match(Record.get(contacts, userId), {
-        onNone: () => Effect.fail(ContactNotFound.make({})),
-        onSome: (email) => Effect.succeed({ email: Redacted.make(EmailAddress.make(email)) }),
-      }),
+    GetContact: (input) =>
+      Function.pipe(
+        Record.get(contacts, input.userId),
+        Effect.fromOption,
+        Effect.mapBoth({
+          onFailure: () => ContactNotFound.make({}),
+          onSuccess: (email) => ({ email: Redacted.make(EmailAddress.make(email)) }),
+        }),
+      ),
     DeleteAuthUser: () => Effect.die("reminder mail never deletes an account"),
     DescribeAuthUser: () => Effect.die("reminder mail never describes a user"),
   });
 
-  const call = yield* makeCloudflareNativeRpcHandler(AccountWriteRpcs).pipe(Effect.provideContext(handlers));
+  const call = yield* CloudflareNativeRpcHandler.makeCloudflareNativeRpcHandler(AccountWriteRpcs).pipe(
+    Effect.provideContext(handlers),
+  );
 
   return {
     call: (request) => call(structuredClone(request)).pipe(Effect.map((batch) => structuredClone(batch))),
-  } satisfies AuthWorkerRpc;
+  } satisfies ActorLookupModule.AuthWorkerRpc;
 });
 
 const realReminderMail = (mailer: MailerService) =>
   ReminderMail.toLayer(
-    Effect.flatMap(authWorkerWithContacts, (auth) =>
-      makeReminderMail(
+    Effect.gen(function* () {
+      const auth = yield* authWorkerWithContacts;
+
+      return yield* ReminderMailAdapter.makeReminderMail(
         Effect.succeed(auth),
         Effect.succeedSome(Redacted.make("5d0c9e1f7a3b48e2b6c1d9f04a7e3b2c8f6d1a0e9b4c7f2a5e8d3b6c9f0a1e4d")),
-        Effect.succeedSome(reminderLinks(new URL("https://app.pourover.test"))),
-      ),
-    ),
+        Effect.succeedSome(ReminderEmails.reminderLinks(new URL("https://app.pourover.test"))),
+      );
+    }),
   ).pipe(Layer.provide(Layer.succeed(Mailer, mailer)));
 
 const remindedWorld = Effect.fnUntraced(function* (mailer: MailerService) {
@@ -1106,15 +1127,13 @@ const remindedWorld = Effect.fnUntraced(function* (mailer: MailerService) {
 
   const services = yield* Layer.build(
     world().pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          recordingAccountStatus([]),
-          realReminderMail(mailer),
-          noCaseExpires,
-          fixedAdapters,
-          platform.layer,
-        ),
-      ),
+      Layer.provide([
+        recordingAccountStatus([]),
+        realReminderMail(mailer),
+        noCaseExpires,
+        fixedAdapters,
+        platform.layer,
+      ]),
     ),
   );
 
@@ -1129,7 +1148,8 @@ it.effect("mails each due reminder once to the owner's address, and none after t
     const sent: globalThis.Array<Pick<MailMessage, "to" | "subject">> = [];
 
     const { api, onboardings, platform, settled } = yield* remindedWorld({
-      send: ({ to, subject }) => Effect.sync(() => ({ messageId: `<m${sent.push({ to, subject })}@test>` })),
+      send: (message) =>
+        Effect.sync(() => ({ messageId: `<m${sent.push({ to: message.to, subject: message.subject })}@test>` })),
     });
 
     yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
@@ -1147,9 +1167,13 @@ it.effect("mails each due reminder once to the owner's address, and none after t
       afterFirst: [{ to: "sam@example.com", subject: "Finish setting up your Pourover account" }],
       stopped: { state: "in-progress", next: ["profile"] },
       sent: [{ to: "sam@example.com", subject: "Finish setting up your Pourover account" }],
-      state: Churned.make({
+      state: ClientOnboardingState.cases.Churned.make({
         churnedAt: DateTime.makeUnsafe("2026-11-27T21:00:00.000Z"),
-        resume: NeedsProfile.make({ startedAt: now, generation: Generation.make(1), reminders: "stopped" }),
+        resume: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt: now,
+          generation: Generation.make(1),
+          reminders: "stopped",
+        }),
       }),
       failures: [],
     });
@@ -1159,7 +1183,7 @@ it.effect("mails each due reminder once to the owner's address, and none after t
 it.effect("fails a reminder the mail service cannot take yet, so the platform redelivers it, without a send", () =>
   Effect.gen(function* () {
     const { api, platform, settled } = yield* remindedWorld({
-      send: () => Effect.fail(MailUnavailable.make({ code: "E_RATE_LIMIT_EXCEEDED" })),
+      send: () => MailUnavailable.make({ code: "E_RATE_LIMIT_EXCEEDED" }),
     });
 
     yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
@@ -1184,11 +1208,11 @@ it.effect("runs no scheduled recheck once its test world closes, after a passing
     const alwaysFails = AccountStatus.toLayer(
       Effect.succeed({
         deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-        markOnboarded: ({ userId }) =>
+        markOnboarded: (input) =>
           Effect.suspend(() => {
-            attempts.push(userId);
+            attempts.push(input.userId);
 
-            return Effect.fail(AccountUpdateFailed.make({}));
+            return AccountUpdateFailed.make({});
           }),
       }),
     );
@@ -1197,9 +1221,7 @@ it.effect("runs no scheduled recheck once its test world closes, after a passing
       function* <E>(finish: Effect.Effect<void, E>) {
         const platform = manualPlatform(() => clock.currentTimeMillisUnsafe());
 
-        const services = yield* Layer.build(
-          world().pipe(Layer.provide(Layer.mergeAll(alwaysFails, sharedAdapters, platform.layer))),
-        );
+        const services = yield* Layer.build(world().pipe(Layer.provide([alwaysFails, sharedAdapters, platform.layer])));
 
         const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
 
@@ -1227,10 +1249,10 @@ it.effect("runs no scheduled recheck once its test world closes, after a passing
 );
 
 it.effect("refuses a step out of order with the evidence of the owner's own progress", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      const terms = yield* Effect.flip(api.AcceptTerms({ userId: sam }, as("session=sam")));
-      const submit = yield* Effect.flip(api.Submit({ userId: sam }, as("session=sam")));
+      const terms = yield* Effect.flip(context.api.AcceptTerms({ userId: sam }, as("session=sam")));
+      const submit = yield* Effect.flip(context.api.Submit({ userId: sam }, as("session=sam")));
 
       expect({ terms, submit }).toStrictEqual({
         terms: StepNotAllowed.make({ step: "terms", progress: { state: "not-started", next: ["profile"] } }),
@@ -1241,14 +1263,14 @@ it.effect("refuses a step out of order with the evidence of the owner's own prog
 );
 
 it.effect("answers every call without a session with Unauthorized", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
       const failures = yield* Effect.all(
         [
-          Effect.flip(api.SaveProfile({ userId: sam, profile }, anonymous)),
-          Effect.flip(api.AcceptTerms({ userId: sam }, as("session=revoked"))),
-          Effect.flip(api.Submit({ userId: sam }, anonymous)),
-          Effect.flip(api.ClientProgress.get(sam, as("session=revoked"))),
+          Effect.flip(context.api.SaveProfile({ userId: sam, profile }, anonymous)),
+          Effect.flip(context.api.AcceptTerms({ userId: sam }, as("session=revoked"))),
+          Effect.flip(context.api.Submit({ userId: sam }, anonymous)),
+          Effect.flip(context.api.ClientProgress.get(sam, as("session=revoked"))),
         ],
         { concurrency: 1 },
       );
@@ -1264,13 +1286,13 @@ it.effect("answers every call without a session with Unauthorized", () =>
 );
 
 it.effect("answers AuthenticationUnavailable when the session lookup fails or the auth Worker is unreachable", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
       const failures = yield* Effect.all(
         [
-          Effect.flip(api.SaveProfile({ userId: sam, profile }, as("session=db-down"))),
-          Effect.flip(api.Submit({ userId: sam }, as("session=auth-down"))),
-          Effect.flip(api.ClientProgress.get(sam, as("session=db-down"))),
+          Effect.flip(context.api.SaveProfile({ userId: sam, profile }, as("session=db-down"))),
+          Effect.flip(context.api.Submit({ userId: sam }, as("session=auth-down"))),
+          Effect.flip(context.api.ClientProgress.get(sam, as("session=db-down"))),
         ],
         { concurrency: 1 },
       );
@@ -1287,23 +1309,26 @@ it.effect("answers AuthenticationUnavailable when the session lookup fails or th
 it.effect(
   "refuses another client's and a superadmin's commands and reads, leaving the owner's workflow unchanged",
   () =>
-    inWorld((api, onboardings) =>
+    inWorld((context) =>
       Effect.gen(function* () {
-        yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+        yield* context.api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
         const failures = yield* Effect.all(
           [
             Effect.flip(
-              api.SaveProfile({ userId: sam, profile: { displayName: "Alex", countryCode: "DE" } }, as("session=alex")),
+              context.api.SaveProfile(
+                { userId: sam, profile: { displayName: "Alex", countryCode: "DE" } },
+                as("session=alex"),
+              ),
             ),
-            Effect.flip(api.AcceptTerms({ userId: sam }, as("session=alex"))),
-            Effect.flip(api.Submit({ userId: sam }, as("session=root"))),
-            Effect.flip(api.AcceptTerms({ userId: sam }, as("session=root-sam"))),
+            Effect.flip(context.api.AcceptTerms({ userId: sam }, as("session=alex"))),
+            Effect.flip(context.api.Submit({ userId: sam }, as("session=root"))),
+            Effect.flip(context.api.AcceptTerms({ userId: sam }, as("session=root-sam"))),
           ],
           { concurrency: 1 },
         );
 
-        const owner = yield* onboardings.get(sam);
+        const owner = yield* context.onboardings.get(sam);
 
         expect({ failures, owner }).toStrictEqual({
           failures: [
@@ -1312,18 +1337,22 @@ it.effect(
             OnboardingForbidden.make({}),
             OnboardingForbidden.make({}),
           ],
-          owner: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+          owner: ClientOnboardingState.cases.NeedsTerms.make({
+            profile,
+            generation: Generation.make(1),
+            reminders: "active",
+          }),
         });
       }),
     ),
 );
 
 it.effect("refuses another client's read of the owner's workflow", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+      yield* context.api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
-      const read = yield* Effect.flip(api.ClientProgress.get(sam, as("session=alex")));
+      const read = yield* Effect.flip(context.api.ClientProgress.get(sam, as("session=alex")));
 
       expect(read).toStrictEqual(OnboardingForbidden.make({}));
     }),
@@ -1331,14 +1360,14 @@ it.effect("refuses another client's read of the owner's workflow", () =>
 );
 
 it.effect("refuses a superadmin's read of another user's workflow, even one named by the superadmin's own id", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+      yield* context.api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
       const reads = yield* Effect.all(
         [
-          Effect.flip(api.ClientProgress.get(sam, as("session=root"))),
-          Effect.flip(api.ClientProgress.get(sam, as("session=root-sam"))),
+          Effect.flip(context.api.ClientProgress.get(sam, as("session=root"))),
+          Effect.flip(context.api.ClientProgress.get(sam, as("session=root-sam"))),
         ],
         { concurrency: 1 },
       );
@@ -1351,13 +1380,20 @@ it.effect("refuses a superadmin's read of another user's workflow, even one name
 const samsId = ClientCommandId.make("u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
 
 it.effect("accepts the owner's own commandId, and a resend under it returns the first reply and records nothing", () =>
-  inWorld((api, onboardings) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      const saved = yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
-      const resent = yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
+      const saved = yield* context.api.SaveProfile(
+        { userId: sam, profile },
+        { ...as("session=sam"), commandId: samsId },
+      );
 
-      const accepted = yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
-      const state = yield* onboardings.get(sam);
+      const resent = yield* context.api.SaveProfile(
+        { userId: sam, profile },
+        { ...as("session=sam"), commandId: samsId },
+      );
+
+      const accepted = yield* context.api.AcceptTerms({ userId: sam }, as("session=sam"));
+      const state = yield* context.onboardings.get(sam);
 
       const reply = { state: "in-progress", profile, next: ["profile", "terms"] };
 
@@ -1375,7 +1411,7 @@ it.effect("accepts the owner's own commandId, and a resend under it returns the 
           commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
         },
         acceptedVersion: 2,
-        state: ReadyToSubmit.make({
+        state: ClientOnboardingState.cases.ReadyToSubmit.make({
           profile,
           termsAcceptedAt: now,
           generation: Generation.make(2),
@@ -1387,52 +1423,60 @@ it.effect("accepts the owner's own commandId, and a resend under it returns the 
 );
 
 it.effect("refuses the owner's resend under its commandId with another input, and records nothing", () =>
-  inWorld((api, onboardings) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
+      yield* context.api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
 
       const reused = yield* Effect.flip(
-        api.SaveProfile(
+        context.api.SaveProfile(
           { userId: sam, profile: { displayName: "Samuel", countryCode: "DE" } },
           { ...as("session=sam"), commandId: samsId },
         ),
       );
 
-      const state = yield* onboardings.get(sam);
+      const state = yield* context.onboardings.get(sam);
 
       expect({ reused, state }).toStrictEqual({
         reused: Domain.CommandIdReused.make({ commandId: samsId }),
-        state: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+        state: ClientOnboardingState.cases.NeedsTerms.make({
+          profile,
+          generation: Generation.make(1),
+          reminders: "active",
+        }),
       });
     }),
   ),
 );
 
 it.effect("refuses another client's replay of the owner's commandId, so it returns no receipt", () =>
-  inWorld((api, onboardings) =>
+  inWorld((context) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
+      yield* context.api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
 
       const replay = yield* Effect.flip(
-        api.SaveProfile(
+        context.api.SaveProfile(
           { userId: sam, profile: { displayName: "Alex", countryCode: "DE" } },
           { ...as("session=alex"), commandId: samsId },
         ),
       );
 
       const ownIdOnSamsWorkflow = yield* Effect.flip(
-        api.SaveProfile(
+        context.api.SaveProfile(
           { userId: sam, profile: { displayName: "Alex", countryCode: "DE" } },
           { ...as("session=alex"), commandId: ClientCommandId.make("u-alex:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") },
         ),
       );
 
-      const state = yield* onboardings.get(sam);
+      const state = yield* context.onboardings.get(sam);
 
       expect({ replay, ownIdOnSamsWorkflow, state }).toStrictEqual({
         replay: ClientCommandIdRefused.make({}),
         ownIdOnSamsWorkflow: OnboardingForbidden.make({}),
-        state: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+        state: ClientOnboardingState.cases.NeedsTerms.make({
+          profile,
+          generation: Generation.make(1),
+          reminders: "active",
+        }),
       });
     }),
   ),
@@ -1445,7 +1489,7 @@ it.effect("refuses a client's send under a scheduled command's id, so the schedu
     const platform = manualPlatform(() => clock.currentTimeMillisUnsafe());
 
     const services = yield* Layer.build(
-      world().pipe(Layer.provide(Layer.mergeAll(recordingAccountStatus([]), sharedAdapters, platform.layer))),
+      world().pipe(Layer.provide([recordingAccountStatus([]), sharedAdapters, platform.layer])),
     );
 
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -1469,37 +1513,45 @@ it.effect("refuses a client's send under a scheduled command's id, so the schedu
 
     expect({ preempted, state }).toStrictEqual({
       preempted: Array.makeBy(scheduledIds.length, () => ClientCommandIdRefused.make({})),
-      state: Churned.make({
+      state: ClientOnboardingState.cases.Churned.make({
         churnedAt: DateTime.makeUnsafe("2026-11-27T09:00:00.000Z"),
-        resume: NeedsProfile.make({ startedAt: now, generation: Generation.make(1), reminders: "active" }),
+        resume: ClientOnboardingState.cases.NeedsProfile.make({
+          startedAt: now,
+          generation: Generation.make(1),
+          reminders: "active",
+        }),
       }),
     });
   }).pipe(Effect.scoped),
 );
 
 it.effect("accepts a commandId only as its client owner's userId, a colon and a UUID v4", () =>
-  inWorld((api) =>
+  inWorld((context) =>
     Effect.gen(function* () {
       const uuid = "0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
       const u1 = UserId.make("u-1");
 
-      const start = (target: UserId, commandId: string, cookie: string) =>
-        api.StartOnboarding({ userId: target }, { ...as(cookie), commandId }).pipe(
-          Effect.map(({ version }) => ({ accepted: version })),
+      const start = (input: { readonly target: UserId; readonly commandId: string; readonly cookie: string }) =>
+        context.api.StartOnboarding({ userId: input.target }, { ...as(input.cookie), commandId: input.commandId }).pipe(
+          Effect.map((receipt) => ({ accepted: receipt.version })),
           Effect.catch((error) => Effect.succeed({ refused: error._tag })),
         );
 
       const outcomes = yield* Effect.all(
         {
-          emptySuffix: start(sam, "u-sam:", "session=sam"),
-          plainSuffix: start(sam, "u-sam:start-1", "session=sam"),
-          uppercaseUuid: start(sam, `u-sam:${String.toUpperCase(uuid)}`, "session=sam"),
-          notVersion4: start(sam, "u-sam:0f8b1c2d-3e4f-1a5b-8c6d-7e8f9a0b1c2d", "session=sam"),
-          anotherOwnerInside: start(sam, `u-sam:u-alex:${uuid}`, "session=sam"),
-          longerUserId: start(u1, `u-10:${uuid}`, "session=u-1"),
-          shorterUserId: start(UserId.make("u-10"), `u-1:${uuid}`, "session=u-10"),
-          superadminOwnId: start(sam, `u-sam:${uuid}`, "session=root-sam"),
-          ownId: start(u1, `u-1:${uuid}`, "session=u-1"),
+          emptySuffix: start({ target: sam, commandId: "u-sam:", cookie: "session=sam" }),
+          plainSuffix: start({ target: sam, commandId: "u-sam:start-1", cookie: "session=sam" }),
+          uppercaseUuid: start({ target: sam, commandId: `u-sam:${String.toUpperCase(uuid)}`, cookie: "session=sam" }),
+          notVersion4: start({
+            target: sam,
+            commandId: "u-sam:0f8b1c2d-3e4f-1a5b-8c6d-7e8f9a0b1c2d",
+            cookie: "session=sam",
+          }),
+          anotherOwnerInside: start({ target: sam, commandId: `u-sam:u-alex:${uuid}`, cookie: "session=sam" }),
+          longerUserId: start({ target: u1, commandId: `u-10:${uuid}`, cookie: "session=u-1" }),
+          shorterUserId: start({ target: UserId.make("u-10"), commandId: `u-1:${uuid}`, cookie: "session=u-10" }),
+          superadminOwnId: start({ target: sam, commandId: `u-sam:${uuid}`, cookie: "session=root-sam" }),
+          ownId: start({ target: u1, commandId: `u-1:${uuid}`, cookie: "session=u-1" }),
         },
         { concurrency: 1 },
       );
@@ -1527,16 +1579,16 @@ it.effect("deletes the client's own account through its Session, erasing its his
     const deletions = AccountStatus.toLayer(
       Effect.succeed({
         markOnboarded: () => Effect.die("no account is written here"),
-        deleteAuthUser: ({ userId }) => Effect.sync(() => void calls.push(`deleteAuthUser ${userId}`)),
+        deleteAuthUser: (input) => Effect.sync(() => void calls.push(`deleteAuthUser ${input.userId}`)),
       }),
     );
 
     const erasures = CaseStore.toLayer(
       Effect.succeed({
         erase: () => Effect.die("no account case expires here"),
-        eraseDeletion: ({ userId, through }) =>
+        eraseDeletion: (input) =>
           Effect.sync(() => {
-            calls.push(`eraseDeletion ${userId} through ${through}`);
+            calls.push(`eraseDeletion ${input.userId} through ${input.through}`);
 
             return CaseErasureResult.cases.Erased.make({
               counts: { events: 2, receipts: 2, outbox: 1, scheduled: 4, inbox: 0 },
@@ -1547,9 +1599,7 @@ it.effect("deletes the client's own account through its Session, erasing its his
     );
 
     const services = yield* Layer.build(
-      world().pipe(
-        Layer.provide(Layer.mergeAll(deletions, sendsEveryReminder, erasures, fixedAdapters, platform.layer)),
-      ),
+      world().pipe(Layer.provide([deletions, sendsEveryReminder, erasures, fixedAdapters, platform.layer])),
     );
 
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -1596,9 +1646,7 @@ it.effect(
         }),
       );
 
-      const services = yield* Layer.build(
-        world().pipe(Layer.provide(Layer.mergeAll(noDeletion, sharedAdapters, platform.layer))),
-      );
+      const services = yield* Layer.build(world().pipe(Layer.provide([noDeletion, sharedAdapters, platform.layer])));
 
       const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
       const onboardings = Context.get(services, ClientOnboarding);
@@ -1627,16 +1675,16 @@ it.effect(
       const deletions = AccountStatus.toLayer(
         Effect.succeed({
           markOnboarded: () => Effect.die("no account is written here"),
-          deleteAuthUser: ({ userId }) => Effect.sync(() => void calls.push(`deleteAuthUser ${userId}`)),
+          deleteAuthUser: (input) => Effect.sync(() => void calls.push(`deleteAuthUser ${input.userId}`)),
         }),
       );
 
       const erasures = CaseStore.toLayer(
         Effect.succeed({
           erase: () => Effect.die("no account case expires here"),
-          eraseDeletion: ({ userId, through }) =>
+          eraseDeletion: (input) =>
             Effect.sync(() => {
-              calls.push(`eraseDeletion ${userId} through ${through}`);
+              calls.push(`eraseDeletion ${input.userId} through ${input.through}`);
 
               return CaseErasureResult.cases.Erased.make({
                 counts: { events: 2, receipts: 1, outbox: 1, scheduled: 4, inbox: 0 },
@@ -1647,9 +1695,7 @@ it.effect(
       );
 
       const services = yield* Layer.build(
-        world().pipe(
-          Layer.provide(Layer.mergeAll(deletions, sendsEveryReminder, erasures, fixedAdapters, platform.layer)),
-        ),
+        world().pipe(Layer.provide([deletions, sendsEveryReminder, erasures, fixedAdapters, platform.layer])),
       );
 
       const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
@@ -1684,15 +1730,51 @@ const served = () => {
   const platform = manualPlatform(fixedClock);
 
   return {
-    layer: Layer.unwrap(Effect.map(ClientOnboardingApi, (api) => HttpServer.serve()(api.fetch))).pipe(
+    servedLayer: Function.pipe(
+      ClientOnboardingApi,
+      Effect.map((api) => Function.pipe(api.fetch, HttpServer.serve())),
+      Layer.unwrap,
       Layer.provideMerge(NodeHttpServer.layerTest),
-      Layer.provideMerge(
-        world().pipe(Layer.provide(Layer.mergeAll(recordingAccountStatus([]), sharedAdapters, platform.layer))),
-      ),
+      Layer.provideMerge(world().pipe(Layer.provide([recordingAccountStatus([]), sharedAdapters, platform.layer]))),
     ),
     settled: settle(platform.control),
   };
 };
+
+const clientWithCookie = Effect.fnUntraced(function* (input: {
+  readonly http: HttpClient.HttpClient;
+  readonly cookie: string;
+}) {
+  const protocol = yield* Layer.build(
+    Domain.protocolHttp("").pipe(
+      Layer.provide(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.mapRequest(input.http, HttpClientRequest.setHeader("cookie", input.cookie)),
+        ),
+      ),
+    ),
+  );
+
+  return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
+});
+
+const postNdjson = Effect.fnUntraced(function* (input: {
+  readonly http: HttpClient.HttpClient;
+  readonly body: string;
+  readonly contentType?: string | undefined;
+}) {
+  const response = yield* input.http.execute(
+    HttpClientRequest.post("/").pipe(
+      HttpClientRequest.setHeader("cookie", "session=sam"),
+      HttpClientRequest.bodyText(input.body, input.contentType ?? "application/ndjson"),
+    ),
+  );
+
+  const text = yield* response.text;
+
+  return { status: response.status, text };
+});
 
 const submitRequest =
   '{"_tag":"Request","id":"1","tag":"Submit","payload":{"input":{"userId":"u-sam"}},"headers":[]}\n';
@@ -1711,42 +1793,20 @@ const invalidProfileRequest =
 
 it.live("serves the Api over HTTP, answering 200 with typed replies and failures, and reads ignore a commandId", () =>
   Effect.gen(function* () {
-    const { layer: servedLayer, settled } = served();
+    const { servedLayer, settled } = served();
     const server = yield* Layer.build(servedLayer);
     const http = Context.get(server, HttpClient.HttpClient);
 
-    const clientWithCookie = (cookie: string) =>
-      Layer.build(
-        Domain.protocolHttp("").pipe(
-          Layer.provide(
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", cookie)),
-            ),
-          ),
-        ),
-      ).pipe(Effect.flatMap((protocol) => Effect.provideContext(ClientOnboardingApi.client, protocol)));
-
-    const owner = yield* clientWithCookie("session=sam");
-    const stranger = yield* clientWithCookie("session=revoked");
+    const owner = yield* clientWithCookie({ http, cookie: "session=sam" });
+    const stranger = yield* clientWithCookie({ http, cookie: "session=revoked" });
 
     const saved = yield* owner.SaveProfile({ userId: sam, profile });
     const unauthorized = yield* Effect.flip(stranger.Submit({ userId: sam }));
 
-    const post = (body: string) =>
-      http
-        .execute(
-          HttpClientRequest.post("/").pipe(
-            HttpClientRequest.setHeader("cookie", "session=sam"),
-            HttpClientRequest.bodyText(body, "application/ndjson"),
-          ),
-        )
-        .pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
-
-    const refused = yield* post(submitRequest);
-    const invalid = yield* post(invalidProfileRequest);
+    const refused = yield* postNdjson({ http, body: submitRequest });
+    const invalid = yield* postNdjson({ http, body: invalidProfileRequest });
     yield* settled;
-    const read = yield* post(readCarryingCommandIdRequest);
+    const read = yield* postNdjson({ http, body: readCarryingCommandIdRequest });
 
     expect({ saved: saved.reply, unauthorized, refused, invalid, read }).toStrictEqual({
       saved: { state: "in-progress", profile, next: ["profile", "terms"] },
@@ -1769,35 +1829,16 @@ it.live("serves the Api over HTTP, answering 200 with typed replies and failures
 
 it.live("serves no reminder or churn command, so no client can send one", () =>
   Effect.gen(function* () {
-    const { layer: servedLayer } = served();
+    const { servedLayer } = served();
     const server = yield* Layer.build(servedLayer);
     const http = Context.get(server, HttpClient.HttpClient);
     const onboardings = Context.get(server, ClientOnboarding);
 
-    const owner = yield* Layer.build(
-      Domain.protocolHttp("").pipe(
-        Layer.provide(
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", "session=sam")),
-          ),
-        ),
-      ),
-    ).pipe(Effect.flatMap((protocol) => Effect.provideContext(ClientOnboardingApi.client, protocol)));
-
-    const post = (body: string) =>
-      http
-        .execute(
-          HttpClientRequest.post("/").pipe(
-            HttpClientRequest.setHeader("cookie", "session=sam"),
-            HttpClientRequest.bodyText(body, "application/ndjson"),
-          ),
-        )
-        .pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
+    const owner = yield* clientWithCookie({ http, cookie: "session=sam" });
 
     yield* owner.SaveProfile({ userId: sam, profile });
-    const remind = yield* post(remindRequest);
-    const churn = yield* post(churnRequest);
+    const remind = yield* postNdjson({ http, body: remindRequest });
+    const churn = yield* postNdjson({ http, body: churnRequest });
     const state = yield* onboardings.get(sam);
 
     expect({ remind, churn, state }).toStrictEqual({
@@ -1809,43 +1850,35 @@ it.live("serves no reminder or churn command, so no client can send one", () =>
         status: 200,
         text: '{"_tag":"Exit","requestId":"2","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"Unknown request tag: ChurnClient"}]}}\n',
       },
-      state: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+      state: ClientOnboardingState.cases.NeedsTerms.make({
+        profile,
+        generation: Generation.make(1),
+        reminders: "active",
+      }),
     });
   }).pipe(Effect.scoped),
 );
 
-const longestName = String.repeat(64)("a");
+const longestName = Function.pipe("a", String.repeat(64));
 
 const tooLongNameRequest = `{"_tag":"Request","id":"1","tag":"SaveProfile","payload":{"input":{"userId":"u-sam","profile":{"displayName":"${longestName}a","countryCode":"MT"}}},"headers":[]}\n`;
 
 it.live("saves a 64-character display name and refuses a 65-character one before any handler runs", () =>
   Effect.gen(function* () {
-    const { layer: servedLayer } = served();
+    const { servedLayer } = served();
     const server = yield* Layer.build(servedLayer);
     const http = Context.get(server, HttpClient.HttpClient);
     const onboardings = Context.get(server, ClientOnboarding);
 
-    const owner = yield* Layer.build(
-      Domain.protocolHttp("").pipe(
-        Layer.provide(
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", "session=sam")),
-          ),
-        ),
-      ),
-    ).pipe(Effect.flatMap((protocol) => Effect.provideContext(ClientOnboardingApi.client, protocol)));
+    const owner = yield* clientWithCookie({ http, cookie: "session=sam" });
 
     const saved = yield* owner.SaveProfile({ userId: sam, profile: { displayName: longestName, countryCode: "MT" } });
 
-    const refused = yield* http
-      .execute(
-        HttpClientRequest.post("/").pipe(
-          HttpClientRequest.setHeader("cookie", "session=sam"),
-          HttpClientRequest.bodyText(tooLongNameRequest, "application/x-ndjson"),
-        ),
-      )
-      .pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
+    const refused = yield* postNdjson({
+      http,
+      body: tooLongNameRequest,
+      contentType: "application/x-ndjson",
+    });
 
     const state = yield* onboardings.get(sam);
 
@@ -1855,7 +1888,7 @@ it.live("saves a 64-character display name and refuses a 65-character one before
         status: 200,
         text: '{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"Expected a string with at most 64 code points\\n  at [\\"input\\"][\\"profile\\"][\\"displayName\\"]"}]}}\n',
       },
-      state: NeedsTerms.make({
+      state: ClientOnboardingState.cases.NeedsTerms.make({
         profile: { displayName: longestName, countryCode: "MT" },
         generation: Generation.make(1),
         reminders: "active",

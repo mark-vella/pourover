@@ -2,11 +2,15 @@ import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
+import type * as HttpBody from "effect/http/HttpBody";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 
@@ -60,7 +64,7 @@ class Ledger extends Domain.Aggregate("Ledger", {
   commands: [Note, Fill, Park, Close, Ping, Tally, Refuse],
   keyOf: (command) => command.ledgerId,
   decide: {
-    Note: (_, { stuck, steal, drop }) => [Noted.make({ stuck, steal, drop })],
+    Note: (_, command) => [Noted.make({ stuck: command.stuck, steal: command.steal, drop: command.drop })],
     Fill: () => [Filled.make({})],
     Park: () => [Parked.make({})],
     Close: () => [Closed.make({})],
@@ -95,12 +99,12 @@ class ShutTracker extends Domain.Command("ShutTracker", { input: { trackerId: Tr
 
 class Flag extends Domain.Command("Flag", { input: { trackerId: TrackerId }, events: [Flagged] }) {}
 
-const TrackerState = Schema.TaggedUnion({ Open: { latest: Schema.String }, Shut: {} });
-
 type TrackerState = typeof TrackerState.Type;
 
-const written = (state: TrackerState, { text }: Written): TrackerState =>
-  Predicate.isTagged(state, "Open") ? TrackerState.cases.Open.make({ latest: text }) : state;
+const TrackerState = Schema.TaggedUnion({ Open: { latest: Schema.String }, Shut: {} });
+
+const written = (state: TrackerState, event: Written): TrackerState =>
+  Predicate.isTagged(state, "Open") ? TrackerState.cases.Open.make({ latest: event.text }) : state;
 
 const shut = (): TrackerState => TrackerState.cases.Shut.make({});
 
@@ -111,7 +115,7 @@ class Tracker extends Domain.Aggregate("Tracker", {
   commands: [Write, ShutTracker, Flag],
   keyOf: (command) => command.trackerId,
   decide: {
-    Write: (_, { text }) => [Written.make({ text })],
+    Write: (_, command) => [Written.make({ text: command.text })],
     ShutTracker: () => [Shut.make({})],
     Flag: () => [Flagged.make({})],
   },
@@ -162,7 +166,7 @@ type Stored = {
   readonly scheduled: ReadonlyArray<string>;
 };
 
-const runs: Record<string, globalThis.Array<InboxRun>> = {};
+const runs: globalThis.Record<string, globalThis.Array<InboxRun>> = {};
 
 // The instances whose first delivery has planted another drain's lease: only that first run plants it.
 const stolen = new Set<string>();
@@ -171,34 +175,40 @@ const stolen = new Set<string>();
 const dropped = new Set<string>();
 
 // When each delivery to Probe started, and until when the planted lease held the inbox, by instance.
-const leases: Record<string, { planted: number | null; starts: globalThis.Array<number> }> = {};
+const leases: globalThis.Record<string, { planted: number | null; starts: globalThis.Array<number> }> = {};
 
 // What each Eraser delivery's erase answered, by account.
-const erasedBy: Record<string, globalThis.Array<string>> = {};
+const erasedBy: globalThis.Record<string, globalThis.Array<string>> = {};
 
 // How long the planted lease holds the inbox: the drain that took it in the test ends when it expires.
 const STOLEN_LEASE_MS = 3_000;
 
-const stored: Record<string, Stored> = {};
+const stored: globalThis.Record<string, Stored> = {};
 
-const nativeStorage = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (state) =>
-  Option.match(state, {
+const nativeStorage = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (maybeState) =>
+  Option.match(maybeState, {
     onNone: () => Effect.die(new Error("The fixture ran outside a Durable Object")),
     onSome: (found) => Effect.succeed(found.raw.storage),
   }),
 );
 
-const seqOf = (key: string) =>
-  Number(String.slice(Option.match(String.lastIndexOf(":")(key), { onNone: () => 0, onSome: (at) => at + 1 }))(key));
+const seqOf = (key: string) => {
+  const start = Option.match(Function.pipe(key, String.lastIndexOf(":")), {
+    onNone: () => 0,
+    onSome: (at) => at + 1,
+  });
+
+  return Number(Function.pipe(key, String.slice(start)));
+};
 
 class Probe extends Domain.Policy("Probe", { from: Ledger, on: [Noted] }) {}
 
 const ProbeLive = Probe.toLayer(
   Effect.succeed(
-    Effect.fn(function* ({ source, event, envelope }) {
+    Effect.fn(function* (input) {
       const native = yield* nativeStorage;
       const startedAt = yield* Clock.currentTimeMillis;
-      const lease = (leases[source.id] ??= { planted: null, starts: [] });
+      const lease = (leases[input.source.id] ??= { planted: null, starts: [] });
 
       lease.starts.push(startedAt);
 
@@ -206,28 +216,32 @@ const ProbeLive = Probe.toLayer(
         Promise.all([native.list<{ readonly seq: number }>({ prefix: "inbox:" }), native.list({ prefix: "seen:" })]),
       );
 
-      (runs[source.id] ??= []).push({
-        seq: envelope.seq,
-        inbox: Array.map(Array.fromIterable(inbox.values()), ({ seq }) => seq),
+      (runs[input.source.id] ??= []).push({
+        seq: input.envelope.seq,
+        inbox: Function.pipe(
+          inbox.values(),
+          Array.fromIterable,
+          Array.map((entry) => entry.seq),
+        ),
         seen: Array.fromIterable(seen.keys()),
       });
 
       // Another drain takes the inbox's lease while this delivery runs, as one does once a lease expires under a
       // slow delivery: the lease is a number, its expiry, which names its holder.
-      if (event.steal && !stolen.has(source.id)) {
-        stolen.add(source.id);
+      if (input.event.steal && !stolen.has(input.source.id)) {
+        stolen.add(input.source.id);
         const now = yield* Clock.currentTimeMillis;
         lease.planted = now + STOLEN_LEASE_MS;
         yield* Effect.promise(() => native.put("inbox-lease", now + STOLEN_LEASE_MS));
       }
 
       // Something deletes the inbox's lease while this delivery runs, without taking it.
-      if (event.drop && !dropped.has(source.id)) {
-        dropped.add(source.id);
+      if (input.event.drop && !dropped.has(input.source.id)) {
+        dropped.add(input.source.id);
         yield* Effect.promise(() => native.delete("inbox-lease"));
       }
 
-      return yield* event.stuck ? Effect.die(new Error("fixture: a stuck event holds the inbox")) : Effect.void;
+      return yield* input.event.stuck ? Effect.die(new Error("fixture: a stuck event holds the inbox")) : Effect.void;
     }),
   ),
 );
@@ -247,19 +261,19 @@ const EraserLive = Eraser.toLayer(
   Effect.gen(function* () {
     const erasure = yield* DomainCloudflare.DomainErasure;
 
-    return Effect.fn(function* ({ source, envelope }) {
+    return Effect.fn(function* (input) {
       const answered = yield* erasure
-        .eraseHistory(Account.ref(source.id), {
-          through: envelope.seq,
+        .eraseHistory(Account.ref(input.source.id), {
+          through: input.envelope.seq,
           cancelScheduledIds: [],
           unlistInState: "Removed",
         })
         .pipe(
-          Effect.map(({ _tag }) => _tag),
+          Effect.map((result) => result._tag),
           Effect.catchDefect((defect) => Effect.succeed(`died: ${globalThis.String(defect)}`)),
         );
 
-      (erasedBy[source.id] ??= []).push(answered);
+      (erasedBy[input.source.id] ??= []).push(answered);
     });
   }),
 );
@@ -270,21 +284,6 @@ class Erasures extends Domain.Model("Erasures", {
   policies: [Probe, Sink, ArraySourced, Eraser],
 }) {}
 
-const scheduledIds = (native: Cloudflare.DurableObjectState["Service"]["raw"]["storage"]) => {
-  const tables = native.sql
-    .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_alarm_callbacks'")
-    .toArray();
-
-  return tables.length === 0
-    ? []
-    : Array.map(
-        native.sql
-          .exec<{ id: string }>("SELECT id FROM alchemy_alarm_callbacks WHERE callback = 'domain:schedule' ORDER BY id")
-          .toArray(),
-        ({ id }) => id,
-      );
-};
-
 const observedHandle = (kit: AggregateKit) => (input: HandleInput) =>
   Effect.gen(function* () {
     const native = yield* nativeStorage;
@@ -293,11 +292,31 @@ const observedHandle = (kit: AggregateKit) => (input: HandleInput) =>
       Promise.all([native.list({ prefix: "event:" }), native.list({ prefix: "receipt:" })]),
     );
 
+    const tables = native.sql
+      .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_alarm_callbacks'")
+      .toArray();
+
+    const scheduled =
+      tables.length === 0
+        ? []
+        : Array.map(
+            native.sql
+              .exec<{ id: string }>(
+                "SELECT id FROM alchemy_alarm_callbacks WHERE callback = 'domain:schedule' ORDER BY id",
+              )
+              .toArray(),
+            (row) => row.id,
+          );
+
     stored[input.id] = {
       version: input.version,
-      events: Array.map(Array.fromIterable(events.keys()), seqOf),
-      receipts: Array.map(Array.fromIterable(receipts.keys()), (key) => String.slice("receipt:".length)(key)),
-      scheduled: scheduledIds(native),
+      events: Function.pipe(events.keys(), Array.fromIterable, Array.map(seqOf)),
+      receipts: Function.pipe(
+        receipts.keys(),
+        Array.fromIterable,
+        Array.map((key) => Function.pipe(key, String.slice("receipt:".length))),
+      ),
+      scheduled,
     };
 
     return yield* kit.handle(input);
@@ -325,7 +344,8 @@ const ObservedPlatform = Layer.effect(
   }),
 );
 
-export const erasuresLive = (platform: ReturnType<typeof DomainCloudflare.layerDurableObjects>) =>
+/** Builds the Erasures model layer wired with erasure support, observed handles, and the given Durable Object platform. */
+export const erasuresLive = <R>(platform: Layer.Layer<Platform, never, R>) =>
   Erasures.layer(Layer.mergeAll(ProbeLive, SinkLive, ArraySourcedLive, EraserLive)).pipe(
     Layer.provideMerge(DomainCloudflare.layerErasure),
     Layer.provide(ObservedPlatform),
@@ -340,14 +360,16 @@ type _ClosedErases = LedgerErasure<{ through: 1; cancelAllScheduledInState: "Clo
 type _MisspeltState = LedgerErasure<{ through: 1; cancelAllScheduledInState: "Closd"; cancelScheduledIds: [] }>;
 
 /**
- * Every object of this model whose name could hold `id`, by route: beta.88 keeps them all in one class, `Erasures.Domain`,
- * each named `<route>/<key>` (`multiplexedName` in `@alchemy.run/domain/src/DurableObjects.ts`). A directory node is the
- * leaf an object lists itself at before any split (`Backfill.leafOf`), named here by the source whose subtree it is in.
+ * Lists every object of this model whose name could hold `id`, by route.
+ *
+ * Beta.88 keeps them all in one class, `Erasures.Domain`, each named `<route>/<key>` (`multiplexedName` in
+ * `@alchemy.run/domain/src/DurableObjects.ts`). A directory node is the leaf an object lists itself at before any split
+ * (`Backfill.leafOf`), named here by the source whose subtree it is in.
  */
 const objectsOf = (id: string) => {
   const stream = `${Ledger.aggregateName}/${id}`;
   const accountStream = `${Account.aggregateName}/${id}`;
-  const policies = Array.map([Probe, Sink, ArraySourced], ({ policyName }) => `${policyName}Policy`);
+  const policies = Array.map([Probe, Sink, ArraySourced], (policy) => `${policy.policyName}Policy`);
   const eraser = `${Eraser.policyName}Policy`;
 
   const listed = [
@@ -375,13 +397,14 @@ const objectsOf = (id: string) => {
   ];
 };
 
-const Through = Schema.NumberFromString.pipe(Schema.check(Schema.isInt()));
+const decodeThrough = Schema.decodeUnknownEffect(Schema.NumberFromString.pipe(Schema.check(Schema.isInt())));
 
-const Outcome = Schema.Literals(["list", "fail", "stored-fail"]);
+const decodeOutcome = Schema.decodeUnknownEffect(Schema.Literals(["list", "fail", "stored-fail"]));
 
 const trackerViewErasure = (url: URL, through: number): DomainCloudflare.EraseView<typeof TrackerProgress> =>
   url.searchParams.has("unlist") ? { through, unlistInState: "Shut" } : { through };
 
+/** Builds the HTTP fetch handler for the local domain-erasure fixture Worker. */
 export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<NamespaceCall>, holds: ListingHolds) {
   const ledgers = yield* Ledger;
   const trackers = yield* Tracker;
@@ -408,28 +431,32 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
       // A policy lists its object for an unkeyed source under the source's stream, `Ledger/<id>` unless `?policy=`
       // names another aggregate.
       const policySource = url.searchParams.get("policy");
-      const held = policySource === null ? id : `${policySource === "" ? Ledger.aggregateName : policySource}/${id}`;
+      const policyAggregate = policySource === "" ? Ledger.aggregateName : policySource;
+      const held = policyAggregate === null ? id : `${policyAggregate}/${id}`;
 
-      switch (action) {
-        case "note": {
-          const receipt = yield* ledgers.send(
-            Note.make({ ledgerId: id, stuck: arg === "stuck", steal: arg === "steal", drop: arg === "drop" }),
-            options,
-          );
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "remove": {
-          const receipt = yield* accounts.send(Remove.make({ accountId: AccountId.make(raw ?? "") }), options);
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "erased-by":
-          return yield* HttpServerResponse.json(erasedBy[id] ?? []);
-
-        case "fill": {
+      const handlers: Readonly<
+        globalThis.Record<
+          string,
+          () => Effect.Effect<
+            HttpServerResponse.HttpServerResponse,
+            Domain.CommandIdReused | HttpBody.HttpBodyError,
+            Cloudflare.Workers.WorkerEnvironment
+          >
+        >
+      > = {
+        note: () =>
+          ledgers
+            .send(
+              Note.make({ ledgerId: id, stuck: arg === "stuck", steal: arg === "steal", drop: arg === "drop" }),
+              options,
+            )
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        remove: () =>
+          accounts
+            .send(Remove.make({ accountId: AccountId.make(raw ?? "") }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        "erased-by": () => HttpServerResponse.json(erasedBy[id] ?? []),
+        fill: Effect.fnUntraced(function* () {
           let version = 0;
 
           for (const index of Array.range(1, Number(arg))) {
@@ -438,45 +465,34 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
           }
 
           return yield* HttpServerResponse.json({ version });
-        }
-
-        case "park": {
-          const receipt = yield* ledgers.send(Park.make({ ledgerId: id }), options);
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "close": {
-          const receipt = yield* ledgers.send(Close.make({ ledgerId: id }), options);
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "tally": {
-          const receipt = yield* ledgers.send(Tally.make({ ledgerId: id }), options);
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "refuse": {
-          const refused = yield* ledgers
-            .send(Refuse.make({ ledgerId: id }), options)
-            .pipe(Effect.match({ onFailure: ({ _tag }) => _tag, onSuccess: () => "Accepted" }));
-
-          return yield* HttpServerResponse.json({ refused });
-        }
-
-        case "schedule": {
+        }),
+        park: () =>
+          ledgers
+            .send(Park.make({ ledgerId: id }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        close: () =>
+          ledgers
+            .send(Close.make({ ledgerId: id }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        tally: () =>
+          ledgers
+            .send(Tally.make({ ledgerId: id }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        refuse: () =>
+          ledgers.send(Refuse.make({ ledgerId: id }), options).pipe(
+            Effect.match({ onFailure: (failure) => failure._tag, onSuccess: () => "Accepted" }),
+            Effect.flatMap((refused) => HttpServerResponse.json({ refused })),
+          ),
+        schedule: Effect.fnUntraced(function* () {
           const now = yield* DateTime.now;
           yield* ledgers
             .schedule(Ping.make({ ledgerId: id }), { at: DateTime.add(now, { hours: 1 }), commandId: arg ?? "" })
             .pipe(Effect.orDie);
 
           return yield* HttpServerResponse.json({ scheduled: arg });
-        }
-
-        case "erase": {
-          const through = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        erase: Effect.fnUntraced(function* () {
+          const through = yield* decodeThrough(arg).pipe(Effect.orDie);
 
           const history: DomainCloudflare.EraseHistory<typeof Ledger> = {
             through,
@@ -493,75 +509,60 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
             Effect.flatMap(HttpServerResponse.json),
             Effect.catchDefect((defect) => HttpServerResponse.json({ died: globalThis.String(defect) })),
           );
-        }
-
-        case "purge": {
-          const through = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        purge: Effect.fnUntraced(function* () {
+          const through = yield* decodeThrough(arg).pipe(Effect.orDie);
           const purged = yield* recordingCalls(erasure.purgeInbox(Probe, Ledger.ref(id), through));
 
           return yield* HttpServerResponse.json(purged);
-        }
-
-        case "seen":
-          return yield* recordingCalls(erasure.seenThrough(Ledger.ref(id))).pipe(
-            Effect.flatMap(HttpServerResponse.json),
-          );
-
-        case "advance": {
-          const to = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        seen: () => recordingCalls(erasure.seenThrough(Ledger.ref(id))).pipe(Effect.flatMap(HttpServerResponse.json)),
+        advance: Effect.fnUntraced(function* () {
+          const to = yield* decodeThrough(arg).pipe(Effect.orDie);
 
           return yield* recordingCalls(erasure.advanceVersion(Ledger.ref(id), to)).pipe(
             Effect.flatMap(HttpServerResponse.json),
             Effect.catchDefect((defect) => HttpServerResponse.json({ died: globalThis.String(defect) })),
           );
-        }
-
-        case "last": {
-          const through = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        last: Effect.fnUntraced(function* () {
+          const through = yield* decodeThrough(arg).pipe(Effect.orDie);
 
           return yield* erasure.lastEventThrough(Ledger.ref(id), through).pipe(
-            Effect.map((last) => {
-              if (!Predicate.isTagged(last, "Stored")) {
-                return last;
-              }
+            Effect.map((last) =>
+              Match.valueTags(last, {
+                None: () => last,
+                Stored: (storedLast) => {
+                  const { event } = storedLast;
 
-              const { event } = last;
+                  if (Predicate.isObject(event) && Predicate.isString(event._tag)) {
+                    return { ...storedLast, event: event._tag };
+                  }
 
-              if (Predicate.isObject(event) && Predicate.isString(event._tag)) {
-                return { ...last, event: event._tag };
-              }
-
-              // Throws as the decode this replaced did, so catchDefect below answers `died`.
-              throw new Error("The last stored event carries no string _tag");
-            }),
+                  // Throws as the decode this replaced did, so catchDefect below answers `died`.
+                  throw new Error("The last stored event carries no string _tag");
+                },
+              }),
+            ),
             Effect.flatMap(HttpServerResponse.json),
             Effect.catchDefect((defect) => HttpServerResponse.json({ died: globalThis.String(defect) })),
           );
-        }
-
-        case "write": {
-          const receipt = yield* trackers.send(
-            Write.make({ trackerId: TrackerId.make(raw ?? ""), text: arg ?? "" }),
-            options,
-          );
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "shut": {
-          const receipt = yield* trackers.send(ShutTracker.make({ trackerId: TrackerId.make(raw ?? "") }), options);
-
-          return yield* HttpServerResponse.json({ version: receipt.version });
-        }
-
-        case "progress": {
-          const shown = yield* progress.get(Tracker.ref(TrackerId.make(raw ?? ""))).pipe(Effect.orDie);
-
-          return yield* HttpServerResponse.json({ state: Option.getOrNull(shown) });
-        }
-
-        case "tracker-erase": {
-          const through = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        write: () =>
+          trackers
+            .send(Write.make({ trackerId: TrackerId.make(raw ?? ""), text: arg ?? "" }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        shut: () =>
+          trackers
+            .send(ShutTracker.make({ trackerId: TrackerId.make(raw ?? "") }), options)
+            .pipe(Effect.flatMap((receipt) => HttpServerResponse.json({ version: receipt.version }))),
+        progress: () =>
+          progress.get(Tracker.ref(TrackerId.make(raw ?? ""))).pipe(
+            Effect.orDie,
+            Effect.flatMap((maybeShown) => HttpServerResponse.json({ state: Option.getOrNull(maybeShown) })),
+          ),
+        "tracker-erase": Effect.fnUntraced(function* () {
+          const through = yield* decodeThrough(arg).pipe(Effect.orDie);
           const source = Tracker.ref(TrackerId.make(raw ?? ""));
 
           return yield* recordingCalls(
@@ -578,10 +579,9 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
               return { history, view };
             }),
           ).pipe(Effect.flatMap(HttpServerResponse.json));
-        }
-
-        case "view-erase": {
-          const through = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+        }),
+        "view-erase": Effect.fnUntraced(function* () {
+          const through = yield* decodeThrough(arg).pipe(Effect.orDie);
           const source = Tracker.ref(TrackerId.make(raw ?? ""));
 
           const erased = url.searchParams.has("emitting")
@@ -592,52 +592,44 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
             Effect.flatMap(HttpServerResponse.json),
             Effect.catchDefect((defect) => HttpServerResponse.json({ died: globalThis.String(defect) })),
           );
-        }
-
-        case "tracker-seen":
-          return yield* recordingCalls(erasure.seenThrough(Tracker.ref(TrackerId.make(raw ?? "")))).pipe(
+        }),
+        "tracker-seen": () =>
+          recordingCalls(erasure.seenThrough(Tracker.ref(TrackerId.make(raw ?? "")))).pipe(
             Effect.flatMap(HttpServerResponse.json),
-          );
-
-        case "tracker-advance": {
-          const to = yield* Schema.decodeUnknownEffect(Through)(arg).pipe(Effect.orDie);
+          ),
+        "tracker-advance": Effect.fnUntraced(function* () {
+          const to = yield* decodeThrough(arg).pipe(Effect.orDie);
 
           return yield* recordingCalls(erasure.advanceVersion(Tracker.ref(TrackerId.make(raw ?? "")), to)).pipe(
             Effect.flatMap(HttpServerResponse.json),
           );
-        }
-
-        case "tracker-seed":
-          return yield* recordingCalls(erasure.seedView(TrackerProgress, Tracker.ref(TrackerId.make(raw ?? "")))).pipe(
+        }),
+        "tracker-seed": () =>
+          recordingCalls(erasure.seedView(TrackerProgress, Tracker.ref(TrackerId.make(raw ?? "")))).pipe(
             Effect.flatMap(HttpServerResponse.json),
             Effect.catchDefect((defect) => HttpServerResponse.json({ died: globalThis.String(defect) })),
-          );
-
-        case "hold":
+          ),
+        hold: () => {
           holds.arm(held);
 
-          return yield* HttpServerResponse.json({ state: holds.stateOf(held) });
-
-        case "holding":
-          return yield* HttpServerResponse.json({ state: holds.stateOf(held) });
-
-        case "unlists":
-          return yield* HttpServerResponse.json({
+          return HttpServerResponse.json({ state: holds.stateOf(held) });
+        },
+        holding: () => HttpServerResponse.json({ state: holds.stateOf(held) }),
+        unlists: () =>
+          HttpServerResponse.json({
             unlists: holds.unlistsOf({ source: url.searchParams.get("source") ?? Ledger.aggregateName, id: held }),
-          });
-
-        case "fail-unlist":
+          }),
+        "fail-unlist": () => {
           holds.failNextUnlist({ source: url.searchParams.get("source") ?? Ledger.aggregateName, id: held });
 
-          return yield* HttpServerResponse.json({ state: holds.stateOf(held) });
-
-        case "release": {
-          const outcome = yield* Schema.decodeUnknownEffect(Outcome)(arg).pipe(Effect.orDie);
-
-          return yield* HttpServerResponse.json({ released: holds.release(held, outcome) });
-        }
-
-        case "objects": {
+          return HttpServerResponse.json({ state: holds.stateOf(held) });
+        },
+        release: () =>
+          decodeOutcome(arg).pipe(
+            Effect.orDie,
+            Effect.flatMap((outcome) => HttpServerResponse.json({ released: holds.release(held, outcome) })),
+          ),
+        objects: Effect.fnUntraced(function* () {
           const environment = yield* Cloudflare.Workers.WorkerEnvironment;
           const namespace: unknown = environment?.["Erasures.Domain"];
 
@@ -649,25 +641,21 @@ export const serve = Effect.fnUntraced(function* (calls: () => globalThis.Array<
 
           // Local workerd names each object's SQLite file after its id (`.alchemy/local/<worker>-<class>/<id>.sqlite`).
           return yield* HttpServerResponse.json(
-            Array.map(objectsOf(raw ?? ""), ({ route, name }) => ({
-              route,
-              file: `${globalThis.String(idFromName.call(namespace, name))}.sqlite`,
+            Array.map(objectsOf(raw ?? ""), (item) => ({
+              route: item.route,
+              file: `${globalThis.String(idFromName.call(namespace, item.name))}.sqlite`,
             })),
           );
-        }
+        }),
+        stored: () => HttpServerResponse.json(stored[id] ?? null),
+        runs: () => HttpServerResponse.json(runs[id] ?? []),
+        lease: () => HttpServerResponse.json(leases[id] ?? { planted: null, starts: [] }),
+      };
 
-        case "stored":
-          return yield* HttpServerResponse.json(stored[id] ?? null);
-
-        case "runs":
-          return yield* HttpServerResponse.json(runs[id] ?? []);
-
-        case "lease":
-          return yield* HttpServerResponse.json(leases[id] ?? { planted: null, starts: [] });
-
-        default:
-          return HttpServerResponse.empty({ status: 404 });
-      }
+      return yield* Option.match(Record.get(handlers, action ?? ""), {
+        onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 404 })),
+        onSome: (handle) => handle(),
+      });
     }).pipe(Effect.catchTag("CommandIdReused", Effect.die)),
   };
 });

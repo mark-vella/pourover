@@ -1,5 +1,6 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import type * as HttpApi from "effect/http-api/HttpApi";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as OpenApi from "effect/http-api/OpenApi";
@@ -17,19 +18,23 @@ import { ClientMaintenanceDeletionApi } from "@pourover/onboarding/ClientMainten
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { CountryCode } from "@pourover/onboarding/CountryCode";
 
-/** Where the committed documents live, from the checkout's root. */
+/** Directory path relative to the checkout root where committed OpenAPI documents live. */
 export const folder = "packages/onboarding/openapi";
 
 const tagOf = (member: SchemaAST.AST): Option.Option<string> =>
   SchemaAST.isObjects(member)
-    ? Option.flatMap(
-        Array.findFirst(member.propertySignatures, ({ name }) => name === "_tag"),
-        ({ type }) => (SchemaAST.isLiteral(type) ? Option.some(`${type.literal}`) : Option.none()),
+    ? Function.pipe(
+        member.propertySignatures,
+        Array.findFirst((signature) => signature.name === "_tag"),
+        Option.flatMap((signature) =>
+          SchemaAST.isLiteral(signature.type) ? Option.some(`${signature.type.literal}`) : Option.none(),
+        ),
       )
     : Option.none();
 
 // The `_tag` of each member of a union; a member without one is left out.
-const tagsOf = (ast: SchemaAST.AST) => (SchemaAST.isUnion(ast) ? Array.getSomes(Array.map(ast.types, tagOf)) : []);
+const tagsOf = (ast: SchemaAST.AST) =>
+  SchemaAST.isUnion(ast) ? Function.pipe(ast.types, Array.map(tagOf), Array.getSomes) : [];
 
 const sameSet = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   Array.length(left) === Array.length(right) && Array.every(left, (item) => Array.contains(right, item));
@@ -37,20 +42,20 @@ const sameSet = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
 // The aggregate's state and the country codes occur in most reads; inline, they make the client document 650 KB
 // (measured on 2026-11-18). Domain hands OpenApi an encoded copy of each schema, so each is told apart by its members,
 // not its identity (effect src/SchemaRepresentation.ts:2548-2590).
-const referenceName = ({ ast, identifier }: SchemaRepresentation.ReferencePolicyInput): string | undefined => {
-  if (identifier !== undefined) {
-    return identifier;
+const referenceName = (input: SchemaRepresentation.ReferencePolicyInput): string | undefined => {
+  if (input.identifier !== undefined) {
+    return input.identifier;
   }
 
-  const tags = tagsOf(ast);
+  const tags = tagsOf(input.ast);
 
   if (sameSet(tags, Record.keys(ClientOnboardingState.cases))) {
     return "ClientOnboardingState";
   }
 
   const literals =
-    SchemaAST.isUnion(ast) && Array.every(ast.types, SchemaAST.isLiteral)
-      ? Array.map(ast.types, ({ literal }) => `${literal}`)
+    SchemaAST.isUnion(input.ast) && Array.every(input.ast.types, SchemaAST.isLiteral)
+      ? Array.map(input.ast.types, (member) => `${member.literal}`)
       : [];
 
   return sameSet(literals, CountryCode.literals) ? "CountryCode" : undefined;
@@ -58,7 +63,7 @@ const referenceName = ({ ast, identifier }: SchemaRepresentation.ReferencePolicy
 
 const options: OpenApi.FromApiOptions = { referencePolicy: referenceName };
 
-/** One Api's committed document. */
+/** Record describing one onboarding API's committed OpenAPI document. */
 export type Document = {
   readonly apiName: string;
   readonly file: string;
@@ -73,25 +78,36 @@ const provenance =
 
 const documentOf = <Id extends string, Groups extends HttpApiGroup.Top>(
   api: HttpApi.HttpApi<Id, Groups>,
-  description: string | undefined,
+  maybeDescription: Option.Option<string>,
 ): Document => ({
   apiName: api.identifier,
   file: `${folder}/${api.identifier}.json`,
   spec: OpenApi.fromApi(
-    api.annotate(OpenApi.Description, description === undefined ? provenance : `${description} ${provenance}`),
+    api.annotate(
+      OpenApi.Description,
+      Option.match(maybeDescription, {
+        onNone: () => provenance,
+        onSome: (description) => `${description} ${provenance}`,
+      }),
+    ),
     options,
   ),
 });
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }));
-
-/** A document's committed text: its JSON, two spaces deep, with a final newline. */
-export const textOf = ({ spec }: Document) => Effect.map(encodeJson(spec), (json) => `${json}\n`);
+/** Formats a document as two-space indented JSON with a trailing newline. */
+export const textOf = (document: Document) =>
+  Function.pipe(
+    document.spec,
+    Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 })),
+    Effect.map((json) => `${json}\n`),
+    Effect.orDie,
+  );
 
 /**
- * Each Api's OpenAPI document, as Domain's HTTP projection would serve it. `toHttpApi` publishes only the requests it
- * is told to (`@alchemy.run/domain/src/Http.ts:61-69`), so each is listed, and the test fails on one an Api serves
- * that is not.
+ * List of generated OpenAPI documents for the onboarding APIs as Domain's HTTP projection would serve them.
+ *
+ * `toHttpApi` publishes only the requests it is told to (`@alchemy.run/domain/src/Http.ts:61-69`), so each is listed,
+ * and the test fails on one an Api serves that is not.
  */
 export const documents: ReadonlyArray<Document> = [
   documentOf(
@@ -110,14 +126,14 @@ export const documents: ReadonlyArray<Document> = [
         "ClientProgress.snapshot",
       ],
     }).api,
-    ClientOnboardingApi.annotations.description,
+    Option.fromNullishOr(ClientOnboardingApi.annotations.description),
   ),
   documentOf(
     DomainHttp.toHttpApi(ClientMaintenanceApi, { expose: ["ResolveAccountResolution"] }).api,
-    ClientMaintenanceApi.annotations.description,
+    Option.fromNullishOr(ClientMaintenanceApi.annotations.description),
   ),
   documentOf(
     DomainHttp.toHttpApi(ClientMaintenanceDeletionApi, { expose: ["DeleteClientAccount"] }).api,
-    ClientMaintenanceDeletionApi.annotations.description,
+    Option.fromNullishOr(ClientMaintenanceDeletionApi.annotations.description),
   ),
 ];

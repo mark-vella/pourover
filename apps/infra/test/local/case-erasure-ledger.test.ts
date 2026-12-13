@@ -3,6 +3,7 @@ import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -24,16 +25,12 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import { expect } from "@effect/vitest";
 
 import { ClientOnboardingState, toProgress } from "@pourover/onboarding/Client/ClientOnboardingState";
-import {
-  CLIENT_MAINTENANCE_REAPPLY_PATH,
-  ReapplyAnswer,
-  ReapplyResult,
-} from "@pourover/onboarding/ClientMaintenanceReapply";
+import * as ClientMaintenanceReapply from "@pourover/onboarding/ClientMaintenanceReapply";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { destroyUnlessKept } from "../Scenario.ts";
-import LedgerDrillWorker, { ledgerKey } from "./case-erasure-ledger/worker.ts";
+import * as Scenario from "../Scenario.ts";
+import * as LedgerDrill from "./case-erasure-ledger/worker.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers());
 
@@ -47,7 +44,7 @@ const Stack = Alchemy.Stack(
   "PouroverLedgerDrill",
   { providers, state: Alchemy.localState() },
   Effect.gen(function* () {
-    const worker = yield* LedgerDrillWorker;
+    const worker = yield* LedgerDrill.default;
 
     return { url: worker.url.as<string>() };
   }),
@@ -55,20 +52,30 @@ const Stack = Alchemy.Stack(
 
 const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 
-afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
+afterAll(Scenario.destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
-const Observed = Schema.Array(
-  Schema.Struct({
-    command: Schema.String,
-    state: Schema.String,
-    version: Schema.Int,
-    events: Schema.Array(Schema.Int),
-    receipts: Schema.Array(Schema.Int),
-    scheduled: Schema.Array(Schema.String),
-  }),
-);
+type ObservedRow = typeof ObservedRow.Type;
 
-const Entries = Schema.Array(Schema.Struct({ through: Schema.Int, mode: Schema.String, recordedAt: Schema.String }));
+const ObservedRow = Schema.Struct({
+  command: Schema.String,
+  state: Schema.String,
+  version: Schema.Int,
+  events: Schema.Array(Schema.Int),
+  receipts: Schema.Array(Schema.Int),
+  scheduled: Schema.Array(Schema.String),
+});
+
+const Observed = Schema.Array(ObservedRow);
+
+type LedgerEntry = typeof LedgerEntry.Type;
+
+const LedgerEntry = Schema.Struct({ through: Schema.Int, mode: Schema.String, recordedAt: Schema.String });
+
+const Entries = Schema.Array(LedgerEntry);
+
+type Target = { readonly url: string; readonly userId: string };
+
+type ObservedSnapshot = Omit<ObservedRow, "command">;
 
 const getJson = <S extends Schema.Top>(url: string, schema: S) =>
   HttpClient.get(url).pipe(
@@ -79,29 +86,29 @@ const getJson = <S extends Schema.Top>(url: string, schema: S) =>
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const reapplyRequest = (url: string, userId: string) =>
-  encodeJson({ target: userId }).pipe(
+const reapplyRequest = (target: Target) =>
+  encodeJson({ target: target.userId }).pipe(
     Effect.orDie,
     Effect.map((body) =>
-      HttpClientRequest.post(`${url}${CLIENT_MAINTENANCE_REAPPLY_PATH}`).pipe(
-        HttpClientRequest.bearerToken(ledgerKey),
+      HttpClientRequest.post(`${target.url}${ClientMaintenanceReapply.CLIENT_MAINTENANCE_REAPPLY_PATH}`).pipe(
+        HttpClientRequest.bearerToken(LedgerDrill.ledgerKey),
         HttpClientRequest.bodyText(body, "application/json"),
       ),
     ),
   );
 
-const reapply = (url: string, userId: string) =>
-  reapplyRequest(url, userId).pipe(
+const reapply = (target: Target) =>
+  reapplyRequest(target).pipe(
     Effect.flatMap(HttpClient.execute),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(ReapplyAnswer)),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(ClientMaintenanceReapply.ReapplyAnswer)),
   );
 
-const clientFor = Effect.fnUntraced(function* (url: string, userId: string) {
+const clientFor = Effect.fnUntraced(function* (target: Target) {
   const http = yield* HttpClient.HttpClient;
-  const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", `session=${userId}`));
+  const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", `session=${target.userId}`));
 
   const protocol = yield* Layer.build(
-    Domain.protocolHttp(url).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie))),
+    Domain.protocolHttp(target.url).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie))),
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
@@ -112,33 +119,38 @@ const untilReady = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
   );
 
-const touch = Effect.fnUntraced(function* (url: string, userId: string) {
-  const intruder = yield* clientFor(url, "u-led-intruder");
+const touch = Effect.fnUntraced(function* (target: Target) {
+  const intruder = yield* clientFor({ url: target.url, userId: "u-led-intruder" });
 
   yield* intruder
-    .StopReminders({ userId: UserId.make(userId) })
+    .StopReminders({ userId: UserId.make(target.userId) })
     .pipe(untilReady, Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
-  const observed = yield* getJson(`${url}/observed/${userId}`, Observed);
-  const { command: _command, ...rows } = yield* Effect.fromNullishOr(Array.last(observed).pipe(Option.getOrUndefined));
+  const observed = yield* getJson(`${target.url}/observed/${target.userId}`, Observed);
+  const { command: _command, ...rows } = yield* Effect.fromOption(Array.last(observed));
 
   return rows;
 });
 
-const fixtureAction = (url: string, userId: string, action: string, query: string) =>
-  HttpClient.get(`${url}/${action}/${userId}?${query}`).pipe(
+const fixtureAction = (input: Target & { readonly action: string; readonly query: string }) =>
+  HttpClient.get(`${input.url}/${input.action}/${input.userId}?${input.query}`).pipe(
     Effect.filterOrFail((response) => response.status === 204),
-    Effect.andThen(touch(url, userId)),
+    Effect.andThen(touch({ url: input.url, userId: input.userId })),
   );
 
-const restoreTo = (url: string, userId: string, point: string, alarm: "keep" | "drop" = "keep") =>
-  fixtureAction(url, userId, "restore", `point=${point}&alarm=${alarm}`);
+const restoreTo = (input: Target & { readonly point: string; readonly alarm?: "keep" | "drop" | undefined }) =>
+  fixtureAction({
+    url: input.url,
+    userId: input.userId,
+    action: "restore",
+    query: `point=${input.point}&alarm=${input.alarm ?? "keep"}`,
+  });
 
 // Every command's observation stays in the fixture, so the first one that matches is found however late it is read.
-const firstObserved = (url: string, userId: string, found: (row: (typeof Observed.Type)[number]) => boolean) =>
-  touch(url, userId).pipe(
-    Effect.andThen(getJson(`${url}/observed/${userId}`, Observed)),
-    Effect.map(Array.findFirst(found)),
+const firstObserved = (input: Target & { readonly found: (row: ObservedRow) => boolean }) =>
+  touch({ url: input.url, userId: input.userId }).pipe(
+    Effect.andThen(getJson(`${input.url}/observed/${input.userId}`, Observed)),
+    Effect.map(Array.findFirst(input.found)),
     Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: Option.isSome }),
     Effect.flatMap(Effect.fromOption),
     Effect.timeout("60 seconds"),
@@ -146,18 +158,19 @@ const firstObserved = (url: string, userId: string, found: (row: (typeof Observe
 
 // The View's state once it has applied the aggregate's event at `version`, which lasts; the state alone can repeat an
 // earlier one, as NotStarted after a case's first command, StopReminders.
-const viewAt = Effect.fnUntraced(function* (url: string, userId: string, version: number) {
-  const client = yield* clientFor(url, userId);
+const viewAt = Effect.fnUntraced(function* (input: Target & { readonly version: number }) {
+  const client = yield* clientFor({ url: input.url, userId: input.userId });
 
-  const stream = `ClientOnboarding/${userId}`;
+  const stream = `ClientOnboarding/${input.userId}`;
 
   // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
   // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
-  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(input.userId)).pipe(
     untilReady,
     Effect.repeat({
       schedule: Schedule.spaced("250 millis"),
-      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+      until: (snapshot) =>
+        snapshot.position !== null && snapshot.position.stream === stream && snapshot.position.seq >= input.version,
     }),
     Effect.timeout("60 seconds"),
   );
@@ -167,34 +180,34 @@ const viewAt = Effect.fnUntraced(function* (url: string, userId: string, version
 
 const profile = { displayName: "Sam", countryCode: "MT" } as const;
 
-const openCase = Effect.fnUntraced(function* (url: string, userId: string) {
-  const client = yield* clientFor(url, userId);
-  const target = UserId.make(userId);
+const openCase = Effect.fnUntraced(function* (target: Target) {
+  const client = yield* clientFor(target);
+  const userId = UserId.make(target.userId);
 
-  yield* client.StopReminders({ userId: target }).pipe(untilReady);
-  yield* client.SaveProfile({ userId: target, profile });
-  yield* client.AcceptTerms({ userId: target });
-  yield* client.Submit({ userId: target });
+  yield* client.StopReminders({ userId }).pipe(untilReady);
+  yield* client.SaveProfile({ userId, profile });
+  yield* client.AcceptTerms({ userId });
+  yield* client.Submit({ userId });
 });
 
-const ledgerOf = (url: string, userId: string) => getJson(`${url}/ledger/${userId}`, Entries);
+const ledgerOf = (target: Target) => getJson(`${target.url}/ledger/${target.userId}`, Entries);
 
-const throughs = (entries: typeof Entries.Type) => Array.map(entries, ({ through }) => through);
+const throughs = (entries: ReadonlyArray<LedgerEntry>) => Array.map(entries, (entry) => entry.through);
 
-const outcome = ({ result: done }: ReapplyAnswer["reapplied"][number]): Readonly<Record<string, number | string>> =>
-  ReapplyResult.match(done, {
-    Erased: ({ counts }) => ({ result: "Erased", events: counts.events }),
-    ReExpired: ({ through }) => ({ result: "ReExpired", through }),
-    ReDeleted: ({ through }) => ({ result: "ReDeleted", through }),
-    NothingToErase: ({ version }) => ({ result: "NothingToErase", version }),
-    BehindUnhandled: ({ version, state }) => ({ result: "BehindUnhandled", version, state }),
+const outcome = (entry: ClientMaintenanceReapply.ReapplyAnswer["reapplied"][number]) =>
+  ClientMaintenanceReapply.ReapplyResult.match(entry.result, {
+    Erased: (erased) => ({ result: "Erased", events: erased.counts.events }),
+    ReExpired: (reExpired) => ({ result: "ReExpired", through: reExpired.through }),
+    ReDeleted: (reDeleted) => ({ result: "ReDeleted", through: reDeleted.through }),
+    NothingToErase: (nothing) => ({ result: "NothingToErase", version: nothing.version }),
+    BehindUnhandled: (behind) => ({ result: "BehindUnhandled", version: behind.version, state: behind.state }),
     NotReapplied: () => ({ result: "NotReapplied" }),
   });
 
-const outcomes = (answer: ReapplyAnswer) =>
+const outcomes = (answer: ClientMaintenanceReapply.ReapplyAnswer) =>
   Array.map(answer.reapplied, (entry) => ({ entry: entry.through, ...outcome(entry) }));
 
-const settled = (rows: Effect.Success<ReturnType<typeof touch>>) => ({
+const settled = (rows: ObservedSnapshot) => ({
   ...rows,
   receipts: Array.dedupe(rows.receipts),
 });
@@ -207,7 +220,10 @@ const startedOver = (version: number) => ({
   scheduled: [],
 });
 
-const answered = (answer: ReapplyAnswer) => ({ version: answer.version, outcomes: outcomes(answer) });
+const answered = (answer: ClientMaintenanceReapply.ReapplyAnswer) => ({
+  version: answer.version,
+  outcomes: outcomes(answer),
+});
 
 const handshakeAs = (userId: string) =>
   Layer.effect(
@@ -220,20 +236,20 @@ const handshakeAs = (userId: string) =>
     }),
   ).pipe(Layer.provide(NodeWS.layerWebSocketConstructor));
 
-const watching = Effect.fnUntraced(function* (url: string, userId: string) {
+const watching = Effect.fnUntraced(function* (target: Target) {
   const http = yield* HttpClient.HttpClient;
 
   const protocol = yield* Layer.build(
-    Domain.protocolWebSocket(url).pipe(
-      Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), handshakeAs(userId))),
+    Domain.protocolWebSocket(target.url).pipe(
+      Layer.provide([Layer.succeed(HttpClient.HttpClient, http), handshakeAs(target.userId)]),
     ),
   );
 
   const client = yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
   const states = yield* Ref.make<ReadonlyArray<string>>([]);
 
-  yield* client.ClientProgress.watch(UserId.make(userId)).pipe(
-    Stream.map(({ state: shown }) => (shown === null ? "not-started" : toProgress(shown).state)),
+  yield* client.ClientProgress.watch(UserId.make(target.userId)).pipe(
+    Stream.map((snapshot) => (snapshot.state === null ? "not-started" : toProgress(snapshot.state).state)),
     Stream.runForEach((state) =>
       Ref.update(states, (shown) => (Option.contains(Array.last(shown), state) ? shown : Array.append(shown, state))),
     ),
@@ -249,22 +265,22 @@ const untilWatched = (states: Ref.Ref<ReadonlyArray<string>>, state: string) =>
     Effect.timeout("20 seconds"),
   );
 
-const firstLiveEvent = Effect.fnUntraced(function* (
-  url: string,
-  target: string,
-  handshake: Layer.Layer<Socket.WebSocketConstructor>,
-) {
+const firstLiveEvent = Effect.fnUntraced(function* (input: {
+  readonly url: string;
+  readonly target: string;
+  readonly handshake: Layer.Layer<Socket.WebSocketConstructor>;
+}) {
   const http = yield* HttpClient.HttpClient;
 
   const protocol = yield* Layer.build(
-    Domain.protocolWebSocket(url).pipe(
-      Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), handshake)),
+    Domain.protocolWebSocket(input.url).pipe(
+      Layer.provide([Layer.succeed(HttpClient.HttpClient, http), input.handshake]),
     ),
   );
 
   const client = yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
 
-  return yield* client.ClientProgress.events(UserId.make(target)).pipe(
+  return yield* client.ClientProgress.events(UserId.make(input.target)).pipe(
     Stream.take(1),
     Stream.runCollect,
     Effect.flip,
@@ -277,12 +293,12 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const userId = "u-led-watched";
-    const client = yield* clientFor(url, userId);
+    const client = yield* clientFor({ url, userId });
 
     yield* client.StartOnboarding({ userId: UserId.make(userId) }).pipe(untilReady);
 
-    const foreign = yield* firstLiveEvent(url, userId, handshakeAs("u-led-intruder"));
-    const anonymous = yield* firstLiveEvent(url, userId, NodeWS.layerWebSocketConstructor);
+    const foreign = yield* firstLiveEvent({ url, target: userId, handshake: handshakeAs("u-led-intruder") });
+    const anonymous = yield* firstLiveEvent({ url, target: userId, handshake: NodeWS.layerWebSocketConstructor });
 
     expect([foreign._tag, anonymous._tag]).toStrictEqual(["OnboardingForbidden", "Unauthorized"]);
   }),
@@ -294,16 +310,17 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const userId = "u-led-before-case";
+    const target = { url, userId };
 
-    yield* openCase(url, userId);
+    yield* openCase(target);
     // The case's erase is confirmed by CaseErased at version 9.
-    const erased = yield* viewAt(url, userId, 9);
-    const restored = yield* restoreTo(url, userId, "before-case");
-    const first = yield* reapply(url, userId);
-    const shown = yield* viewAt(url, userId, 11);
-    const after = yield* touch(url, userId);
-    const again = yield* reapply(url, userId);
-    const entries = yield* ledgerOf(url, userId);
+    const erased = yield* viewAt({ ...target, version: 9 });
+    const restored = yield* restoreTo({ ...target, point: "before-case" });
+    const first = yield* reapply(target);
+    const shown = yield* viewAt({ ...target, version: 11 });
+    const after = yield* touch(target);
+    const again = yield* reapply(target);
+    const entries = yield* ledgerOf(target);
 
     expect({
       erased,
@@ -312,7 +329,7 @@ test(
         version: restored.version,
         events: restored.events,
         receipts: restored.receipts,
-        caseTimers: Array.filter(restored.scheduled, (id) => String.startsWith("case-")(id)),
+        caseTimers: Array.filter(restored.scheduled, (id) => Function.pipe(id, String.startsWith("case-"))),
         recheck: restored.scheduled.includes("recheck:4"),
       },
       first: answered(first),
@@ -351,21 +368,27 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const userId = "u-led-restart";
-    const target = UserId.make(userId);
+    const target = { url, userId };
+    const id = UserId.make(userId);
 
-    yield* openCase(url, userId);
-    yield* viewAt(url, userId, 9);
-    const restored = yield* restoreTo(url, userId, "before-profile");
-    const watched = yield* watching(url, userId);
+    yield* openCase(target);
+    yield* viewAt({ ...target, version: 9 });
+    const restored = yield* restoreTo({ ...target, point: "before-profile" });
+    const watched = yield* watching(target);
     yield* untilWatched(watched, "not-started");
-    const first = yield* reapply(url, userId);
-    const client = yield* clientFor(url, userId);
-    yield* client.SaveProfile({ userId: target, profile });
-    yield* client.AcceptTerms({ userId: target });
-    yield* client.Submit({ userId: target });
+    const first = yield* reapply(target);
+    const client = yield* clientFor(target);
+    yield* client.SaveProfile({ userId: id, profile });
+    yield* client.AcceptTerms({ userId: id });
+    yield* client.Submit({ userId: id });
+
     // The review timer fires 3 seconds after the case opens, so the timers are read from the first observation that holds
     // them, never from a later read.
-    const submitted = yield* firstObserved(url, userId, ({ scheduled }) => scheduled.includes("case-expire:13"));
+    const submitted = yield* firstObserved({
+      ...target,
+      found: (row) => row.scheduled.includes("case-expire:13"),
+    });
+
     const states = yield* untilWatched(watched, "finishing");
 
     expect({
@@ -405,18 +428,19 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const userId = "u-led-expiry";
+    const target = { url, userId };
 
     yield* HttpClient.get(`${url}/record/${userId}?through=3`);
-    const entries = yield* ledgerOf(url, userId);
-    const entry = yield* Effect.fromNullishOr(Array.head(entries).pipe(Option.getOrUndefined));
+    const entries = yield* ledgerOf(target);
+    const entry = yield* Effect.fromOption(Array.head(entries));
 
-    yield* ledgerOf(url, userId).pipe(
+    yield* ledgerOf(target).pipe(
       Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (held) => held.length === 0 }),
       Effect.timeout("37 seconds"),
     );
 
     const goneAt = yield* Clock.currentTimeMillis;
-    const afterExpiry = yield* reapply(url, userId);
+    const afterExpiry = yield* reapply(target);
     const heldFor = goneAt - DateTime.toEpochMillis(DateTime.makeUnsafe(entry.recordedAt));
 
     expect({

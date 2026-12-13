@@ -16,7 +16,7 @@ import { expect, it } from "@effect/vitest";
 import type { Progress } from "@pourover/onboarding/Progress";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { openAppOnboarding, openBrowser, openOnboarding, sessionCookie, watchProgress } from "../Scenario.ts";
+import * as Scenario from "../Scenario.ts";
 
 const appOrigin = "https://app.example";
 
@@ -44,12 +44,12 @@ const signedInBrowser = Effect.gen(function* () {
 
   const currentStep = yield* Ref.make("start the scenario");
 
-  const browser = yield* openBrowser({ origin: appOrigin, currentStep }).pipe(
+  const browser = yield* Scenario.openBrowser({ origin: appOrigin, currentStep }).pipe(
     Effect.provideService(HttpClient.HttpClient, recording),
   );
 
   const now = yield* Clock.currentTimeMillis;
-  const signedIn = Cookies.fromSetCookie([`${sessionCookie}=signed-session; Path=/; Secure; HttpOnly`]);
+  const signedIn = Cookies.fromSetCookie([`${Scenario.sessionCookie}=signed-session; Path=/; Secure; HttpOnly`]);
 
   yield* browser.replaceCookies(Cookies.mergeIntoArray([], appOrigin, signedIn, now));
 
@@ -60,7 +60,7 @@ const commandSent: ReadonlyArray<Sent> = [
   {
     method: "POST",
     url: `${appOrigin}/api/onboarding/client/`,
-    cookie: `${sessionCookie}=signed-session`,
+    cookie: `${Scenario.sessionCookie}=signed-session`,
     origin: appOrigin,
   },
 ];
@@ -68,7 +68,10 @@ const commandSent: ReadonlyArray<Sent> = [
 it.effect("the app's Onboarding service sends its commands with the browser's session cookie and Origin", () =>
   Effect.gen(function* () {
     const { browser, sent, anonymous } = yield* signedInBrowser;
-    const onboarding = yield* openAppOnboarding(browser).pipe(Effect.provideService(HttpClient.HttpClient, anonymous));
+
+    const onboarding = yield* Scenario.openAppOnboarding(browser).pipe(
+      Effect.provideService(HttpClient.HttpClient, anonymous),
+    );
 
     yield* Effect.exit(onboarding.start({ userId: UserId.make("u-ada") }));
 
@@ -81,7 +84,10 @@ it.effect("the app's Onboarding service sends its commands with the browser's se
 it.effect("the onboarding Api client sends its commands with the browser's session cookie and Origin", () =>
   Effect.gen(function* () {
     const { browser, sent, anonymous } = yield* signedInBrowser;
-    const client = yield* openOnboarding(browser).pipe(Effect.provideService(HttpClient.HttpClient, anonymous));
+
+    const client = yield* Scenario.openOnboarding(browser).pipe(
+      Effect.provideService(HttpClient.HttpClient, anonymous),
+    );
 
     yield* Effect.exit(client.StartOnboarding({ userId: UserId.make("u-ada") }));
 
@@ -116,7 +122,7 @@ it.effect("a watch that repeats a state between steps waits for completed and ke
   Effect.gen(function* () {
     const currentStep = yield* Ref.make("start the scenario");
     const frames = yield* Queue.unbounded<Progress>();
-    const watched = yield* watchProgress({ currentStep }, Stream.fromQueue(frames));
+    const watched = yield* Scenario.watchProgress({ currentStep }, Stream.fromQueue(frames));
 
     yield* Queue.offerAll(frames, [notStarted, started, started, saved, saved, accepted, finishing, finishing]);
 
@@ -145,7 +151,7 @@ it.effect("a watch that never reaches completed fails the step that awaits it", 
   Effect.gen(function* () {
     const currentStep = yield* Ref.make("start the scenario");
 
-    const watched = yield* watchProgress(
+    const watched = yield* Scenario.watchProgress(
       { currentStep },
       Stream.fromIterable([notStarted, started, started, saved, accepted, accepted, finishing, finishing]),
     );
@@ -169,7 +175,7 @@ it.effect("a watch that skips a transition fails the step that awaits it", () =>
   Effect.gen(function* () {
     const currentStep = yield* Ref.make("start the scenario");
 
-    const watched = yield* watchProgress(
+    const watched = yield* Scenario.watchProgress(
       { currentStep },
       Stream.fromIterable([notStarted, started, started, accepted, finishing, completed]),
     );

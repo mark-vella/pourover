@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Jsonc from "effect/encoding/Jsonc";
 import * as Yaml from "effect/encoding/Yaml";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Record from "effect/Record";
@@ -15,36 +16,17 @@ import { describe, expect, it } from "@effect/vitest";
 // `pourover-import-boundaries/dependency-direction` resolves a `@pourover/*` import through its hand-kept
 // `workspaces` map, and fails an unmapped name, so the map must name every workspace and nothing else.
 
-const Workspace = Schema.Struct({ packages: Schema.Array(Schema.String) });
-
-const PackageName = Schema.Struct({ name: Schema.String });
-
-const RootConfig = Schema.Struct({
-  rules: Schema.Struct({
-    "pourover-import-boundaries/dependency-direction": Schema.Tuple([
-      Schema.String,
-      Schema.Struct({ workspaces: Schema.Record(Schema.String, Schema.String) }),
-    ]),
-  }),
-});
-
-// `pourover-test-placement/in-test-folder` finds a file's workspace through these patterns.
-const PlacementConfig = Schema.Struct({
-  rules: Schema.Struct({
-    "pourover-test-placement/in-test-folder": Schema.Tuple([
-      Schema.String,
-      Schema.Struct({ workspaces: Schema.Array(Schema.String) }),
-    ]),
-  }),
-});
-
 const readPatterns = Effect.fn("readPatterns")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const yaml = yield* fs.readFileString(path.join(root, "pnpm-workspace.yaml"));
   const parsed = yield* Effect.fromResult(Yaml.parse(yaml));
-  const { packages } = yield* Schema.decodeUnknownEffect(Workspace)(parsed);
+
+  const { packages } = yield* Function.pipe(
+    parsed,
+    Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Array(Schema.String) })),
+  );
 
   return packages;
 });
@@ -69,17 +51,17 @@ const readWorkspaces = Effect.fn("readWorkspaces")(function* (root: string) {
     (pattern) =>
       Effect.gen(function* () {
         // Every pattern today is `<folder>/*`; another form needs its own reading here.
-        expect(String.endsWith("/*")(pattern)).toBe(true);
+        expect(String.endsWith(pattern, "/*")).toBe(true);
 
-        const folder = String.slice(0, -2)(pattern);
+        const folder = String.slice(pattern, 0, -2);
         const entries = yield* fs.readDirectory(path.join(root, folder));
 
         const workspaces = yield* Effect.forEach(
           entries,
           (entry) =>
-            Effect.map(fs.exists(path.join(root, folder, entry, "package.json")), (isWorkspace) =>
-              isWorkspace ? Option.some(path.join(folder, entry)) : Option.none(),
-            ),
+            fs
+              .exists(path.join(root, folder, entry, "package.json"))
+              .pipe(Effect.map((isWorkspace) => (isWorkspace ? Option.some(path.join(folder, entry)) : Option.none()))),
           { concurrency: 1 },
         );
 
@@ -93,7 +75,11 @@ const readWorkspaces = Effect.fn("readWorkspaces")(function* (root: string) {
     (directory) =>
       Effect.gen(function* () {
         const json = yield* fs.readFileString(path.join(root, directory, "package.json"));
-        const { name } = yield* Schema.decodeEffect(Schema.fromJsonString(PackageName))(json);
+
+        const { name } = yield* Function.pipe(
+          json,
+          Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.String }))),
+        );
 
         return [name, directory] as const;
       }),
@@ -105,7 +91,21 @@ const readWorkspaces = Effect.fn("readWorkspaces")(function* (root: string) {
 
 const readMap = Effect.fn("readMap")(function* (root: string) {
   const parsed = yield* readRootConfig(root);
-  const config = yield* Schema.decodeUnknownEffect(RootConfig)(parsed);
+
+  const config = yield* Function.pipe(
+    parsed,
+    Schema.decodeUnknownEffect(
+      Schema.Struct({
+        rules: Schema.Struct({
+          "pourover-import-boundaries/dependency-direction": Schema.Tuple([
+            Schema.String,
+            Schema.Struct({ workspaces: Schema.Record(Schema.String, Schema.String) }),
+          ]),
+        }),
+      }),
+    ),
+  );
+
   const [, { workspaces }] = config.rules["pourover-import-boundaries/dependency-direction"];
 
   return workspaces;
@@ -132,7 +132,21 @@ describe("the dependency-direction workspace map", () => {
 
         const patterns = yield* readPatterns(root);
         const parsed = yield* readRootConfig(root);
-        const config = yield* Schema.decodeUnknownEffect(PlacementConfig)(parsed);
+
+        const config = yield* Function.pipe(
+          parsed,
+          Schema.decodeUnknownEffect(
+            Schema.Struct({
+              rules: Schema.Struct({
+                "pourover-test-placement/in-test-folder": Schema.Tuple([
+                  Schema.String,
+                  Schema.Struct({ workspaces: Schema.Array(Schema.String) }),
+                ]),
+              }),
+            }),
+          ),
+        );
+
         const [, { workspaces }] = config.rules["pourover-test-placement/in-test-folder"];
 
         expect(workspaces).toEqual(patterns);

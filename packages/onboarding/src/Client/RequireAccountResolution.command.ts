@@ -8,6 +8,7 @@ import { AccountResolutionDisabled } from "./AccountResolutionDisabled.rejection
 import { AccountResolutionGate } from "./AccountResolutionGate.middleware.ts";
 import { AccountWriteAttempt } from "./AccountWriteOutcome.ts";
 
+/** Event recording that the auth account could not be marked onboarded and now awaits resolution, opening a case if none is open. */
 export class AccountResolutionRequired extends Domain.Event(
   "AccountResolutionRequired",
   {
@@ -21,6 +22,7 @@ export class AccountResolutionRequired extends Domain.Event(
   },
 ) {}
 
+/** Command that moves a pending account write attempt into resolution required when authorized to record resolutions. */
 export class RequireAccountResolution extends Domain.Command(
   "RequireAccountResolution",
   {

@@ -6,17 +6,20 @@ import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Locator from "effect/ui/testing/Locator";
 import * as UiSchema from "effect/ui/UiSchema";
 
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { Input } from "../src/Input.ts";
 
 const Message = UiSchema.TaggedEnum({ ChangedEmail: { value: Schema.String } });
 
-const Props = Schema.Struct({ isDisabled: Schema.Boolean, isInvalid: Schema.Boolean });
-
-const Email = Html.component({ name: "Email", props: Props, model: Schema.String, message: Message }).make({
+const Email = Html.component({
+  name: "Email",
+  props: Schema.Struct({ isDisabled: Schema.Boolean, isInvalid: Schema.Boolean }),
+  model: Schema.String,
+  message: Message,
+}).make({
   init: () => "ada",
-  update: (_, { value }) => value,
+  update: (_, message) => message.value,
   view: (h, value) => {
     const email = Input(h, {
       id: "email",
@@ -39,48 +42,46 @@ const Email = Html.component({ name: "Email", props: Props, model: Schema.String
 
 const input = Locator.tag("input");
 
-describe("Input", () => {
-  it.effect("ties the label to the input and sends what is typed", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(Email, { isDisabled: false, isInvalid: false });
+it.effect("ties the label to the input and sends what is typed", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Email, { isDisabled: false, isInvalid: false });
 
-      s.expect(input)
-        .toHaveAttributes({
-          id: "email",
-          type: "email",
-          placeholder: "you@example.com",
-          "aria-describedby": false,
-          "aria-invalid": false,
-          "data-invalid": false,
-          disabled: false,
-          "data-disabled": false,
-        })
-        .expect(Locator.tag("label"))
-        .toHaveAttribute("for", "email")
-        .type(HtmlLocator.label("Email"), "ada@example.test")
-        .expect(input)
-        .toHaveValue("ada@example.test");
-    }),
-  );
+    s.expect(input)
+      .toHaveAttributes({
+        id: "email",
+        type: "email",
+        placeholder: "you@example.com",
+        "aria-describedby": false,
+        "aria-invalid": false,
+        "data-invalid": false,
+        disabled: false,
+        "data-disabled": false,
+      })
+      .expect(Locator.tag("label"))
+      .toHaveAttribute("for", "email")
+      .type(HtmlLocator.label("Email"), "ada@example.test")
+      .expect(input)
+      .toHaveValue("ada@example.test");
+  }),
+);
 
-  it.effect("marks an invalid input and points it at its description", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(Email, { isDisabled: false, isInvalid: true });
+it.effect("marks an invalid input and points it at its description", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Email, { isDisabled: false, isInvalid: true });
 
-      s.expect(input)
-        .toHaveAttributes({ "aria-invalid": "true", "data-invalid": "", "aria-describedby": "email-description" })
-        .expect(Locator.tag("p"))
-        .toHaveAttribute("id", "email-description");
-    }),
-  );
+    s.expect(input)
+      .toHaveAttributes({ "aria-invalid": "true", "data-invalid": "", "aria-describedby": "email-description" })
+      .expect(Locator.tag("p"))
+      .toHaveAttribute("id", "email-description");
+  }),
+);
 
-  it.effect("disables a disabled input and drops its input handler", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(Email, { isDisabled: true, isInvalid: false });
+it.effect("disables a disabled input and drops its input handler", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Email, { isDisabled: true, isInvalid: false });
 
-      s.expect(input).toHaveAttributes({ disabled: "", "data-disabled": "" }).expect(input).toHaveValue("ada");
+    s.expect(input).toHaveAttributes({ disabled: "", "data-disabled": "" }).expect(input).toHaveValue("ada");
 
-      expect(() => s.fire(input, "input", { value: "eve" })).toThrow('nothing handles "input" at <input>');
-    }),
-  );
-});
+    expect(() => s.fire(input, "input", { value: "eve" })).toThrow('nothing handles "input" at <input>');
+  }),
+);

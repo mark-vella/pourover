@@ -48,35 +48,29 @@ const Stack = Alchemy.Stack(
   }),
 );
 
-const stack = beforeAll(deploy(Stack).pipe(Effect.tap(({ app }) => awaitAppReady(app))), { timeout: 300_000 });
+const stack = beforeAll(
+  Effect.gen(function* () {
+    const deployed = yield* deploy(Stack);
+
+    yield* awaitAppReady(deployed.app);
+
+    return deployed;
+  }),
+  { timeout: 300_000 },
+);
 
 afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
 const manual = Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" });
 
-/** One request from `address`, as Cloudflare's edge names the client in `CF-Connecting-IP`. */
+/** Sends one request from `address` via `CF-Connecting-IP` without following redirects. */
 const from = (address: string, request: HttpClientRequest.HttpClientRequest) =>
   HttpClient.execute(request.pipe(HttpClientRequest.setHeader("cf-connecting-ip", address))).pipe(
     Effect.map((response) => ({
       status: response.status,
-      cookies: Array.map(response.cookies.cookies, ({ name }) => name),
+      cookies: Array.map(response.cookies.cookies, (cookie) => cookie.name),
     })),
     manual,
-  );
-
-const signIn = (app: string, name: string) =>
-  HttpClientRequest.post(`${app}/api/auth/sign-in/email`).pipe(
-    HttpClientRequest.bodyJsonUnsafe({ email: browserEmail(name), password: BROWSER_PASSWORD }),
-  );
-
-const signUp = (app: string, name: string) =>
-  HttpClientRequest.post(`${app}/api/auth/sign-up/email`).pipe(
-    HttpClientRequest.bodyJsonUnsafe({ name, email: browserEmail(name), password: BROWSER_PASSWORD }),
-  );
-
-const magicLink = (app: string, name: string) =>
-  HttpClientRequest.post(`${app}/api/auth/sign-in/magic-link`).pipe(
-    HttpClientRequest.bodyJsonUnsafe({ email: browserEmail(name), callbackURL: "/" }),
   );
 
 test(
@@ -85,25 +79,40 @@ test(
     const { app } = yield* stack;
     const limited = "203.0.113.10";
 
+    const signIn = (name: string) =>
+      HttpClientRequest.post(`${app}/api/auth/sign-in/email`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ email: browserEmail(name), password: BROWSER_PASSWORD }),
+      );
+
+    const signUp = (name: string) =>
+      HttpClientRequest.post(`${app}/api/auth/sign-up/email`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ name, email: browserEmail(name), password: BROWSER_PASSWORD }),
+      );
+
+    const magicLink = (name: string) =>
+      HttpClientRequest.post(`${app}/api/auth/sign-in/magic-link`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ email: browserEmail(name), callbackURL: "/" }),
+      );
+
     const admitted = yield* Effect.forEach(
       [
-        signIn(app, "ada"),
-        signIn(app, "ada"),
-        signIn(app, "ada"),
-        signIn(app, "ada"),
-        signUp(app, "bea"),
-        signUp(app, "bea"),
-        signUp(app, "bea"),
-        magicLink(app, "cy"),
-        magicLink(app, "cy"),
-        magicLink(app, "cy"),
+        signIn("ada"),
+        signIn("ada"),
+        signIn("ada"),
+        signIn("ada"),
+        signUp("bea"),
+        signUp("bea"),
+        signUp("bea"),
+        magicLink("cy"),
+        magicLink("cy"),
+        magicLink("cy"),
       ],
       (request) => from(limited, request),
       { concurrency: 1 },
     );
 
     const eleventh = yield* HttpClient.execute(
-      signIn(app, "ada").pipe(HttpClientRequest.setHeader("cf-connecting-ip", limited)),
+      signIn("ada").pipe(HttpClientRequest.setHeader("cf-connecting-ip", limited)),
     ).pipe(manual);
 
     const eleventhBody = yield* eleventh.text;
@@ -111,7 +120,7 @@ test(
     const signInsFrom = (subnet: string, hosts: number) =>
       Effect.forEach(
         Array.range(1, hosts),
-        (host) => Effect.map(from(`${subnet}::${host.toString(16)}`, signIn(app, "ada")), ({ status }) => status),
+        (host) => Effect.map(from(`${subnet}::${host.toString(16)}`, signIn("ada")), (result) => result.status),
         { concurrency: 1 },
       );
 
@@ -126,10 +135,10 @@ test(
       { concurrency: 1 },
     );
 
-    const eleventhSlash64 = yield* from("2001:db8:2:a::1", signIn(app, "ada"));
-    const otherSlash48 = yield* from("2001:db8:3::1", signIn(app, "ada"));
+    const eleventhSlash64 = yield* from("2001:db8:2:a::1", signIn("ada"));
+    const otherSlash48 = yield* from("2001:db8:3::1", signIn("ada"));
 
-    const otherAddress = yield* from("203.0.113.11", signIn(app, "ada"));
+    const otherAddress = yield* from("203.0.113.11", signIn("ada"));
     const read = yield* from(limited, HttpClientRequest.get(`${app}/api/auth/get-session`));
     const onboarding = yield* from(limited, HttpClientRequest.post(`${app}/api/onboarding/client`));
 

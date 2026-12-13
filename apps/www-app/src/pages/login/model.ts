@@ -6,8 +6,12 @@ import { Field, NotValidated } from "@pourover/ui-www/Field";
 
 import { Password, redactPassword } from "../../domain/Password.ts";
 import { ResetToken } from "../../domain/ResetToken.ts";
-import { ApplicationRoute, type LoginPageRoute, carriesStopReminders, resetTokenOf } from "../../routes.ts";
+import * as Routes from "../../routes.ts";
 
+/** Active form mode of the login page. */
+export type Mode = typeof Mode.Type;
+
+/** Schema for the login page's active form mode, carrying a redacted reset token when choosing a new password. */
 export const Mode = UiSchema.TaggedEnum({
   SignIn: {},
   SignUp: {},
@@ -15,8 +19,10 @@ export const Mode = UiSchema.TaggedEnum({
   ChooseNewPassword: { token: ResetToken },
 });
 
-export type Mode = typeof Mode.Type;
+/** Failure classification for sign-in, sign-up, magic-link, and password-reset commands. */
+export type AuthProblem = typeof AuthProblem.Type;
 
+/** Schema for authentication command failure classifications shown on the login page. */
 export const AuthProblem = UiSchema.TaggedEnum({
   InvalidCredentials: {},
   EmailNotVerified: {},
@@ -27,8 +33,10 @@ export const AuthProblem = UiSchema.TaggedEnum({
   PasswordRejected: {},
 });
 
-export type AuthProblem = typeof AuthProblem.Type;
+/** Submission lifecycle state for the login page form. */
+export type Submission = typeof Submission.Type;
 
+/** Schema for the login page's form submission lifecycle state. */
 export const Submission = UiSchema.TaggedEnum({
   Idle: {},
   Submitting: {},
@@ -39,9 +47,10 @@ export const Submission = UiSchema.TaggedEnum({
   PasswordReset: {},
 });
 
-export type Submission = typeof Submission.Type;
+/** Login page model keeping passwords and password-reset tokens redacted from history, hydration, and DevTools records. */
+export type LoginPageModel = typeof LoginPageModel.Type;
 
-/** The page's state. The password, and a reset link's token in `mode`, are `Schema.Redacted`, so no history entry, hydration or DevTools record holds them. */
+/** Schema for the login page model, with redacted password and reset-token values. */
 export const LoginPageModel = Schema.Struct({
   mode: Mode,
   name: Field(Schema.String),
@@ -51,8 +60,7 @@ export const LoginPageModel = Schema.Struct({
   stopReminders: Schema.Boolean,
 });
 
-export type LoginPageModel = typeof LoginPageModel.Type;
-
+/** Creates the default signed-out login page model in sign-in mode with empty unvalidated fields. */
 export const initModel = (): LoginPageModel => ({
   mode: Mode.SignIn(),
   name: NotValidated({ value: "" }),
@@ -62,21 +70,21 @@ export const initModel = (): LoginPageModel => ({
   stopReminders: false,
 });
 
-/** A link's token opens the new-password form. Whether it is still live, only the reset itself finds out. */
+/** Builds the mode and idle submission fields for landing on a password-reset link carrying `token`. */
 export const landedOn = (token: ResetToken) => ({
   mode: Mode.ChooseNewPassword({ token }),
   submission: Submission.Idle(),
 });
 
-/** The reset page without a token, as after a reload once the address is cleared, asks for a new link. */
+// The reset page without a token, as after a reload once the address is cleared, asks for a new link.
 const withoutToken = { mode: Mode.RequestReset(), submission: Submission.Idle() };
 
-/** The page as an address opens it. */
-export const initModelAt = (route: LoginPageRoute): LoginPageModel => ({
+/** Creates the initial login page model derived from `route`, preserving reminder opt-out and any reset token. */
+export const initModelAt = (route: Routes.LoginPageRoute): LoginPageModel => ({
   ...initModel(),
-  stopReminders: carriesStopReminders(route),
-  ...Option.match(resetTokenOf(route), {
-    onNone: () => (ApplicationRoute.guards.ResetPassword(route) ? withoutToken : {}),
+  stopReminders: Routes.carriesStopReminders(route),
+  ...Option.match(Routes.resetTokenOf(route), {
+    onNone: () => (Routes.ApplicationRoute.guards.ResetPassword(route) ? withoutToken : {}),
     onSome: landedOn,
   }),
 });

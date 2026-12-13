@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import * as String from "effect/String";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { listTracked } from "../src/Citations.ts";
 
@@ -88,10 +88,12 @@ const HIDDEN =
 const visible = String.replace(HIDDEN, "");
 
 const targetsOf = (text: string) =>
-  Array.getSomes(
-    Array.map(Array.fromIterable(String.matchAll(LINK)(visible(text))), ({ groups }) =>
-      Option.fromNullishOr(groups?.target),
-    ),
+  Function.pipe(
+    visible(text),
+    String.matchAll(LINK),
+    Array.fromIterable,
+    Array.map((match) => Option.fromNullishOr(match.groups?.target)),
+    Array.getSomes,
   );
 
 const isHeading = String.startsWith("#");
@@ -101,11 +103,14 @@ const isHeading = String.startsWith("#");
 const entriesOf = (text: string) => {
   const lines = String.split(visible(text), "\n");
 
-  return Array.getSomes(
-    Array.map(lines, (line, index) =>
-      Option.map(
-        Option.flatMap(String.match(ENTRY)(line), ({ groups }) => Option.fromNullishOr(groups?.term)),
-        (term) => ({
+  return Function.pipe(
+    lines,
+    Array.map((line, index) =>
+      Function.pipe(
+        line,
+        String.match(ENTRY),
+        Option.flatMap((match) => Option.fromNullishOr(match.groups?.term)),
+        Option.map((term) => ({
           term: String.toLowerCase(term),
           hasText: Function.pipe(
             lines,
@@ -113,9 +118,10 @@ const entriesOf = (text: string) => {
             Array.takeWhile((next) => !isHeading(next)),
             Array.some((next) => String.isNonEmpty(String.trim(next))),
           ),
-        }),
+        })),
       ),
     ),
+    Array.getSomes,
   );
 };
 
@@ -131,8 +137,8 @@ const docs = Effect.gen(function* () {
 
   const files = Function.pipe(
     tracked,
-    Array.filter(({ link, file }) => !link && String.startsWith("docs/")(file) && file !== "docs/README.md"),
-    Array.map(({ file }) => file),
+    Array.filter((entry) => !entry.link && String.startsWith(entry.file, "docs/") && entry.file !== "docs/README.md"),
+    Array.map((entry) => entry.file),
   );
 
   const linked = Array.map(targetsOf(index), (target) => path.join("docs", target));
@@ -140,50 +146,48 @@ const docs = Effect.gen(function* () {
   return { files, linked, entries: entriesOf(glossary) };
 });
 
-describe("docs", () => {
-  it.layer(NodeServices.layer, { excludeTestServices: true })((live) => {
-    live.effect("links every tracked file under docs/ from docs/README.md", () =>
-      Effect.gen(function* () {
-        const { files, linked } = yield* docs;
+it.layer(NodeServices.layer, { excludeTestServices: true })((live) => {
+  live.effect("links every tracked file under docs/ from docs/README.md", () =>
+    Effect.gen(function* () {
+      const { files, linked } = yield* docs;
 
-        expect(files).toContain("docs/guides/onboarding.md");
-        expect(Array.difference(files, linked)).toEqual([]);
-      }),
-    );
+      expect(files).toContain("docs/guides/onboarding.md");
+      expect(Array.difference(files, linked)).toEqual([]);
+    }),
+  );
 
-    live.effect("links from docs/README.md only tracked files under docs/", () =>
-      Effect.gen(function* () {
-        const { files, linked } = yield* docs;
+  live.effect("links from docs/README.md only tracked files under docs/", () =>
+    Effect.gen(function* () {
+      const { files, linked } = yield* docs;
 
-        expect(Array.difference(linked, files)).toEqual([]);
-      }),
-    );
+      expect(Array.difference(linked, files)).toEqual([]);
+    }),
+  );
 
-    live.effect("has a glossary entry for every required term", () =>
-      Effect.gen(function* () {
-        const { entries } = yield* docs;
+  live.effect("has a glossary entry for every required term", () =>
+    Effect.gen(function* () {
+      const { entries } = yield* docs;
 
-        const terms = Array.map(entries, ({ term }) => term);
-        const missing = Array.filter(requiredTerms, (term) => !Array.contains(terms, String.toLowerCase(term)));
+      const terms = Array.map(entries, (entry) => entry.term);
+      const missing = Array.filter(requiredTerms, (term) => !Array.contains(terms, String.toLowerCase(term)));
 
-        expect(missing).toEqual([]);
-      }),
-    );
+      expect(missing).toEqual([]);
+    }),
+  );
 
-    live.effect("has text under every required term's entry", () =>
-      Effect.gen(function* () {
-        const { entries } = yield* docs;
+  live.effect("has text under every required term's entry", () =>
+    Effect.gen(function* () {
+      const { entries } = yield* docs;
 
-        const required = Array.map(requiredTerms, String.toLowerCase);
+      const required = Array.map(requiredTerms, String.toLowerCase);
 
-        const empty = Function.pipe(
-          entries,
-          Array.filter(({ term, hasText }) => !hasText && Array.contains(required, term)),
-          Array.map(({ term }) => term),
-        );
+      const empty = Function.pipe(
+        entries,
+        Array.filter((entry) => !entry.hasText && Array.contains(required, entry.term)),
+        Array.map((entry) => entry.term),
+      );
 
-        expect(empty).toEqual([]);
-      }),
-    );
-  });
+      expect(empty).toEqual([]);
+    }),
+  );
 });

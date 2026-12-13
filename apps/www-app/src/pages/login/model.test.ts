@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -9,35 +10,38 @@ import * as UiStruct from "effect/ui/UiStruct";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { Invalid, NotValidated, Valid, Validating } from "@pourover/ui-www/Field";
+import * as FieldModule from "@pourover/ui-www/Field";
 
-import { redactPassword } from "../../domain/Password.ts";
+import { type Password, redactPassword } from "../../domain/Password.ts";
 import { LoginPage } from "./LoginPage.ts";
-import { LoginPageModel, Submission, initModel } from "./model.ts";
+import * as Model from "./model.ts";
 
 const marker = "marker-c2-preserved-password";
 
 // The codec the message log, and so DevTools, writes a Model with: every `Schema.Redacted` becomes a placeholder.
-const RecordedModel = Schema.make<Schema.Codec<unknown, unknown>>(MessageLog.redactSchema(LoginPageModel).ast).pipe(
-  Schema.toCodecJson,
-  Schema.fromJsonString,
-);
+const RecordedModel = Schema.make<Schema.Codec<unknown, unknown>>(
+  MessageLog.redactSchema(Model.LoginPageModel).ast,
+).pipe(Schema.toCodecJson, Schema.fromJsonString);
 
 const record = Schema.encodeUnknownEffect(RecordedModel);
 
 const restore = Schema.decodeUnknownEffect(RecordedModel);
 
-const withEmail = UiStruct.evolve(initModel(), { email: Valid({ value: "sam@example.com" }) });
+const decodeJson = Schema.Unknown.pipe(Schema.fromJsonString, Schema.decodeEffect);
 
-const withPassword = (password: LoginPageModel["password"]) => UiStruct.evolve(withEmail, { password });
+const withEmail = UiStruct.evolve(Model.initModel(), { email: FieldModule.Valid({ value: "sam@example.com" }) });
+
+const withPassword = (password: FieldModule.Field<Password>) => UiStruct.evolve(withEmail, { password });
 
 const forms = {
-  notValidated: withPassword(NotValidated({ value: redactPassword(marker) })),
-  validating: withPassword(Validating({ value: redactPassword(marker) })),
-  valid: withPassword(Valid({ value: redactPassword(marker) })),
-  invalid: withPassword(Invalid({ value: redactPassword(marker), errors: ["Must be at least 8 characters"] })),
-  held: UiStruct.evolve(withPassword(Valid({ value: redactPassword(marker) })), {
-    submission: Submission.Submitting(),
+  notValidated: withPassword(FieldModule.NotValidated({ value: redactPassword(marker) })),
+  validating: withPassword(FieldModule.Validating({ value: redactPassword(marker) })),
+  valid: withPassword(FieldModule.Valid({ value: redactPassword(marker) })),
+  invalid: withPassword(
+    FieldModule.Invalid({ value: redactPassword(marker), errors: ["Must be at least 8 characters"] }),
+  ),
+  held: UiStruct.evolve(withPassword(FieldModule.Valid({ value: redactPassword(marker) })), {
+    submission: Model.Submission.Submitting(),
   }),
 };
 
@@ -51,7 +55,11 @@ describe("login model in records", () => {
             const payload = yield* record(form);
             const restored = yield* Effect.exit(restore(payload));
 
-            return { state, carriesPassword: String.includes(marker)(payload), restores: Exit.isSuccess(restored) };
+            return {
+              state,
+              carriesPassword: Function.pipe(payload, String.includes(marker)),
+              restores: Exit.isSuccess(restored),
+            };
           }),
         { concurrency: 1 },
       );
@@ -69,7 +77,7 @@ describe("login model in records", () => {
   it.effect("the recorded page keeps every field, with the password's value as a placeholder", () =>
     Effect.gen(function* () {
       const payload = yield* record(forms.valid);
-      const saved = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(payload);
+      const saved = yield* decodeJson(payload);
 
       expect({
         fields: Predicate.isObject(saved) ? Record.keys(saved) : saved,

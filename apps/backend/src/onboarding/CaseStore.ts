@@ -3,6 +3,7 @@ import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -62,7 +63,8 @@ const erasedViews = Onboarding.views;
 
 const historyOf = (request: CaseErasureRequest): DomainCloudflare.EraseHistory<typeof ClientOnboarding> =>
   Match.valueTags(request, {
-    Case: ({ through, openedSeq, mode }) => {
+    Case: (caseRequest) => {
+      const { through, openedSeq, mode } = caseRequest;
       const { review, finalNotice, expiry } = caseTimerIds(openedSeq);
       const cancelScheduledIds = [review, finalNotice, expiry];
 
@@ -70,13 +72,13 @@ const historyOf = (request: CaseErasureRequest): DomainCloudflare.EraseHistory<t
         ? { through, cancelAllScheduledInState: "Expired" as const, cancelScheduledIds }
         : { through, cancelScheduledIds };
     },
-    Deletion: ({ through }) => ({
-      through,
+    Deletion: (deletion) => ({
+      through: deletion.through,
       cancelAllScheduledInState: "Deleted" as const,
       cancelScheduledIds: [],
       unlistInState: "Deleted" as const,
     }),
-    Churn: ({ through }) => ({ through, cancelScheduledIds: [] }),
+    Churn: (churn) => ({ through: churn.through, cancelScheduledIds: [] }),
   });
 
 const viewErasureOf = (request: CaseErasureRequest): DomainCloudflare.EraseView<typeof ClientProgress> =>
@@ -99,7 +101,7 @@ const eraseRows = (erasure: DomainCloudflare.DomainErasure["Service"]) =>
       { concurrency: 1 },
     );
 
-    const inbox = Array.reduce(purged, 0, (total, { purged: count }) => total + count);
+    const inbox = Array.reduce(purged, 0, (total, result) => total + result.purged);
 
     yield* Effect.forEach(
       erasedViews,
@@ -125,6 +127,7 @@ const eraseRows = (erasure: DomainCloudflare.DomainErasure["Service"]) =>
     return CaseErasureResult.cases.Erased.make({ counts: { ...erased.counts, inbox } });
   });
 
+/** Layer that implements `CaseStore` by recording each erasure in `CaseErasureLedger` before erasing Domain rows. */
 export const CaseStoreFromLedger = CaseStore.toLayer(
   Effect.gen(function* () {
     const erasure = yield* DomainCloudflare.DomainErasure;
@@ -152,18 +155,20 @@ export const CaseStoreFromLedger = CaseStore.toLayer(
   }),
 );
 
+/** Layer that wires `CaseStoreFromLedger` to `CaseErasureLedger.layer`. */
 export const CaseStoreLive = CaseStoreFromLedger.pipe(Layer.provide(CaseErasureLedger.layer));
 
+/** Layer that wires `CaseStoreLive` to Cloudflare's `DomainErasure` host layer. */
 export const HostedCaseStore = CaseStoreLive.pipe(Layer.provide(DomainCloudflare.layerErasure));
 
+/** Typed errors that reapplying recorded case erasures for a user can raise. */
+export type CaseReapplyError = CaseErasureLedgerUnavailable | AccountUpdateFailed | AccountWriteConfigurationFailed;
+
+/** Service contract for reapplying recorded case erasures and deletions onto a restored workflow. */
 export type CaseReapplyService = {
   readonly reapply: (input: {
     readonly userId: UserId;
-  }) => Effect.Effect<
-    ReapplyAnswer,
-    CaseErasureLedgerUnavailable | AccountUpdateFailed | AccountWriteConfigurationFailed,
-    Alchemy.RuntimeContext
-  >;
+  }) => Effect.Effect<ReapplyAnswer, CaseReapplyError, Alchemy.RuntimeContext>;
 };
 
 type Receipt = {
@@ -178,45 +183,90 @@ const committedIn = (receipt: Receipt, tag: ErasingEvent) =>
     ? Option.some(ErasedThrough.make(receipt.version))
     : Option.none();
 
-const byThrough = Order.mapInput(Order.Number, ({ through }: CaseErasureRequest) => through);
+const byThrough = Order.mapInput(Order.Number, (request: CaseErasureRequest) => request.through);
 
 type ErasedEntry = Types.ExcludeTag<CaseErasureEntry, "Deletion">;
 
 type EntryResult = { readonly entry: CaseErasureEntry; readonly result: ReapplyResult };
 
-type Completion = { readonly completed: ReadonlyArray<EntryResult>; readonly confirmed: Option.Option<ErasedThrough> };
+type Completion = {
+  readonly completed: ReadonlyArray<EntryResult>;
+  readonly maybeConfirmed: Option.Option<ErasedThrough>;
+};
 
 const requestOf = (entry: CaseErasureEntry): CaseErasureRequest =>
   CaseErasureEntry.match(entry, {
-    Case: ({ recordedAt: _recordedAt, ...request }) => CaseErasureRequest.cases.Case.make(request),
-    Deletion: ({ recordedAt: _recordedAt, ...request }) => CaseErasureRequest.cases.Deletion.make(request),
-    Churn: ({ recordedAt: _recordedAt, ...request }) => CaseErasureRequest.cases.Churn.make(request),
+    Case: (caseEntry) => {
+      const { recordedAt: _recordedAt, ...request } = caseEntry;
+
+      return CaseErasureRequest.cases.Case.make(request);
+    },
+    Deletion: (deletionEntry) => {
+      const { recordedAt: _recordedAt, ...request } = deletionEntry;
+
+      return CaseErasureRequest.cases.Deletion.make(request);
+    },
+    Churn: (churnEntry) => {
+      const { recordedAt: _recordedAt, ...request } = churnEntry;
+
+      return CaseErasureRequest.cases.Churn.make(request);
+    },
   });
 
-const reappliedOf = ({ entry, result }: EntryResult, authUser: Option.Option<AuthUserDeletion>): ReappliedErasure =>
-  CaseErasureEntry.match(entry, {
-    Case: ({ through, mode, recordedAt }) => ReappliedErasure.cases.Case.make({ through, mode, recordedAt, result }),
-    Deletion: ({ through, recordedAt }) =>
-      Option.match(authUser, {
-        onNone: () => ReappliedErasure.cases.Deletion.make({ through, recordedAt, result }),
-        onSome: (deleted) => ReappliedErasure.cases.Deletion.make({ through, recordedAt, result, authUser: deleted }),
+const reappliedOf = (entryResult: EntryResult, maybeAuthUser: Option.Option<AuthUserDeletion>): ReappliedErasure => {
+  const { entry, result } = entryResult;
+
+  return CaseErasureEntry.match(entry, {
+    Case: (caseEntry) =>
+      ReappliedErasure.cases.Case.make({
+        through: caseEntry.through,
+        mode: caseEntry.mode,
+        recordedAt: caseEntry.recordedAt,
+        result,
       }),
-    Churn: ({ through, recordedAt }) => ReappliedErasure.cases.Churn.make({ through, recordedAt, result }),
+    Deletion: (deletionEntry) =>
+      Option.match(maybeAuthUser, {
+        onNone: () =>
+          ReappliedErasure.cases.Deletion.make({
+            through: deletionEntry.through,
+            recordedAt: deletionEntry.recordedAt,
+            result,
+          }),
+        onSome: (deleted) =>
+          ReappliedErasure.cases.Deletion.make({
+            through: deletionEntry.through,
+            recordedAt: deletionEntry.recordedAt,
+            result,
+            authUser: deleted,
+          }),
+      }),
+    Churn: (churnEntry) =>
+      ReappliedErasure.cases.Churn.make({
+        through: churnEntry.through,
+        recordedAt: churnEntry.recordedAt,
+        result,
+      }),
   });
+};
 
-const byEntry = Order.mapInput(byThrough, ({ entry }: EntryResult) => entry);
+const byEntry = Order.mapInput(byThrough, (entryResult: EntryResult) => entryResult.entry);
 
 const logReapplied = (userId: UserId, completed: ReadonlyArray<EntryResult>) =>
   Effect.forEach(
     Array.sort(completed, byEntry),
-    ({ entry, result }) =>
+    (entryResult) =>
       Effect.logInfo("Account case erase reapplied").pipe(
-        Effect.annotateLogs({ userId, through: entry.through, kind: entry._tag, result: result._tag }),
+        Effect.annotateLogs({
+          userId,
+          through: entryResult.entry.through,
+          kind: entryResult.entry._tag,
+          result: entryResult.result._tag,
+        }),
       ),
     { concurrency: 1, discard: true },
   );
 
-const nothingCompleted: Completion = { completed: [], confirmed: Option.none() };
+const nothingCompleted: Completion = { completed: [], maybeConfirmed: Option.none() };
 
 const decodeExpiry = Schema.decodeUnknownOption(Schema.toCodecJson(AccountCaseExpired));
 
@@ -236,10 +286,10 @@ const workflowExpiryAt = (stored: DomainCloudflare.LastEventThroughResult, throu
 
 const isOwnExpiry = (stored: DomainCloudflare.LastEventThroughResult, entry: ErasedEntry) =>
   Predicate.isTagged(entry, "Churn")
-    ? Option.exists(workflowExpiryAt(stored, entry.through), ({ generation }) => generation === entry.generation)
+    ? Option.exists(workflowExpiryAt(stored, entry.through), (expiry) => expiry.generation === entry.generation)
     : Option.exists(
         expiryAt(stored, entry.through),
-        ({ openedSeq, outcome }) => openedSeq === entry.openedSeq && outcome === entry.mode,
+        (expiry) => expiry.openedSeq === entry.openedSeq && expiry.outcome === entry.mode,
       );
 
 const makeReapply = Effect.gen(function* () {
@@ -256,7 +306,7 @@ const makeReapply = Effect.gen(function* () {
   const advance = Effect.fnUntraced(function* (userId: UserId, entries: ReadonlyArray<CaseErasureEntry>) {
     const source = ClientOnboarding.ref(userId);
     const seen = yield* erasure.seenThrough(source);
-    const floor = Array.reduce(entries, seen, (highest, { through }) => Math.max(highest, through));
+    const floor = Array.reduce(entries, seen, (highest, entry) => Math.max(highest, entry.through));
     const version = yield* erasure.advanceVersion(source, floor);
 
     yield* Effect.logInfo("Account case version advanced").pipe(
@@ -265,9 +315,9 @@ const makeReapply = Effect.gen(function* () {
     yield* Effect.forEach(
       erasedViews,
       (view) =>
-        Effect.flatMap(erasure.seedView(view, source), ({ before, after }) =>
+        Effect.flatMap(erasure.seedView(view, source), (seeded) =>
           Effect.logInfo("Progress view seeded").pipe(
-            Effect.annotateLogs({ userId, view: view.viewName, before, after }),
+            Effect.annotateLogs({ userId, view: view.viewName, before: seeded.before, after: seeded.after }),
           ),
         ),
       { concurrency: 1, discard: true },
@@ -294,7 +344,8 @@ const makeReapply = Effect.gen(function* () {
     return ReapplyResult.cases.Erased.make({ counts: erased.counts });
   });
 
-  const reExpire = Effect.fnUntraced(function* (entry: CaseEntry, version: number) {
+  const reExpire = Effect.fnUntraced(function* (input: { readonly entry: CaseEntry; readonly version: number }) {
+    const { entry, version } = input;
     const current = yield* onboardings.get(entry.userId);
 
     if (Predicate.isTagged(current, "NotStarted")) {
@@ -305,7 +356,7 @@ const makeReapply = Effect.gen(function* () {
       ExpireAccountCase.make({ userId: entry.userId, openedSeq: entry.openedSeq }),
     );
 
-    const expiry = yield* Option.match(committedIn(withCase, "AccountCaseExpired"), {
+    const maybeExpiry = yield* Option.match(committedIn(withCase, "AccountCaseExpired"), {
       onSome: Effect.succeedSome,
       onNone: () =>
         onboardings
@@ -317,17 +368,18 @@ const makeReapply = Effect.gen(function* () {
           ),
     });
 
-    return Option.match(expiry, {
+    return Option.match(maybeExpiry, {
       onNone: () => ReapplyResult.cases.BehindUnhandled.make({ version, state: current._tag }),
       onSome: (through) => ReapplyResult.cases.ReExpired.make({ through }),
     });
   });
 
-  const reExpireWorkflow = Effect.fnUntraced(function* (
-    userId: UserId,
-    churns: Array.NonEmptyReadonlyArray<ErasedEntry>,
-    version: number,
-  ) {
+  const reExpireWorkflow = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly churns: Array.NonEmptyReadonlyArray<ErasedEntry>;
+    readonly version: number;
+  }) {
+    const { userId, churns, version } = input;
     const current = yield* onboardings.get(userId);
     const newest = Array.max(churns, byThrough);
 
@@ -351,7 +403,9 @@ const makeReapply = Effect.gen(function* () {
     return Array.map(churns, (entry): EntryResult => ({ entry, result }));
   });
 
-  const erasureHolds = Effect.fnUntraced(function* (entry: ErasedEntry, before: number) {
+  const erasureHolds = Effect.fnUntraced(function* (input: { readonly entry: ErasedEntry; readonly before: number }) {
+    const { entry, before } = input;
+
     if (entry.through > before) {
       return false;
     }
@@ -361,11 +415,12 @@ const makeReapply = Effect.gen(function* () {
     return Predicate.isTagged(stored, "None") || isOwnExpiry(stored, entry);
   });
 
-  const completeExpiry = Effect.fnUntraced(function* (
-    userId: UserId,
-    before: number,
-    entries: ReadonlyArray<CaseErasureEntry>,
-  ) {
+  const completeExpiry = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly before: number;
+    readonly entries: ReadonlyArray<CaseErasureEntry>;
+  }) {
+    const { userId, before, entries } = input;
     const current = yield* onboardings.get(userId);
 
     // A case-expire timer can commit between the advance and this read, above `before`; CaseErasure has not seen it.
@@ -373,115 +428,135 @@ const makeReapply = Effect.gen(function* () {
       return nothingCompleted;
     }
 
-    const through = current.erasedThrough;
-    const stored = yield* erasure.lastEventThrough(ClientOnboarding.ref(userId), through);
+    const { erasedThrough } = current;
+    const stored = yield* erasure.lastEventThrough(ClientOnboarding.ref(userId), erasedThrough);
 
     if (Predicate.isTagged(stored, "None")) {
-      if (Array.some(entries, (entry) => entry.through === through)) {
+      if (Array.some(entries, (entry) => entry.through === erasedThrough)) {
         return nothingCompleted;
       }
 
-      yield* onboardings.send(ConfirmCaseErased.make({ userId, through }));
+      yield* onboardings.send(ConfirmCaseErased.make({ userId, through: erasedThrough }));
 
-      return { completed: [], confirmed: Option.some(through) };
+      return { completed: [], maybeConfirmed: Option.some(erasedThrough) };
     }
 
-    const expiry = yield* Option.match(expiryAt(stored, through), {
-      onNone: () => Effect.die(new Error("An Expired workflow's stored history at its seq is not its expiry")),
-      onSome: Effect.succeed,
-    });
-
-    if (expiry.outcome !== "unresolved") {
-      return yield* Effect.die(new Error("An Expired workflow's stored expiry is resolved"));
-    }
+    const expiry = yield* Effect.fromOption(expiryAt(stored, erasedThrough)).pipe(
+      Effect.mapError(() => new Error("An Expired workflow's stored history at its seq is not its expiry")),
+      Effect.filterOrFail(
+        (matched) => matched.outcome === "unresolved",
+        () => new Error("An Expired workflow's stored expiry is resolved"),
+      ),
+      Effect.orDie,
+    );
 
     const { openedSeq, openedAt } = expiry;
 
     const entry = yield* ledger.record(
-      CaseErasureRequest.cases.Case.make({ userId, through, openedSeq, openedAt, mode: "unresolved" }),
+      CaseErasureRequest.cases.Case.make({
+        userId,
+        through: erasedThrough,
+        openedSeq,
+        openedAt,
+        mode: "unresolved",
+      }),
     );
 
     const result = yield* eraseAgain(entry);
 
     yield* alert.raise({ userId, stage: "expired", expiresAt: caseClock(expiry, timings).expiresAt });
 
-    return { completed: [{ entry, result }], confirmed: Option.none() };
+    return { completed: [{ entry, result }], maybeConfirmed: Option.none() };
   });
 
-  const reapplyErasures = Effect.fnUntraced(function* (
-    userId: UserId,
-    before: number,
-    entries: ReadonlyArray<ErasedEntry>,
-  ) {
-    const { completed, confirmed } = yield* completeExpiry(userId, before, entries);
+  const reapplyErasures = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly before: number;
+    readonly entries: ReadonlyArray<ErasedEntry>;
+  }) {
+    const { userId, before, entries } = input;
+    const { completed, maybeConfirmed } = yield* completeExpiry({ userId, before, entries });
 
     const remaining = Array.filter(
       entries,
-      ({ through }) => !Array.some(completed, ({ entry }) => entry.through === through),
+      (entry) => !Array.some(completed, (done) => done.entry.through === entry.through),
     );
 
     const recorded = yield* Effect.forEach(
       Array.sort(remaining, byThrough),
       (entry) =>
-        Effect.map(ledger.record(requestOf(entry)), ({ recordedAt }): ErasedEntry => ({ ...entry, recordedAt })),
+        Effect.map(ledger.record(requestOf(entry)), (saved): ErasedEntry => ({
+          ...entry,
+          recordedAt: saved.recordedAt,
+        })),
       { concurrency: 1 },
     );
 
     const classified = yield* Effect.forEach(
       recorded,
-      (entry) => Effect.map(erasureHolds(entry, before), (held) => ({ entry, held })),
+      (entry) => Effect.map(erasureHolds({ entry, before }), (held) => ({ entry, held })),
       { concurrency: 1 },
     );
 
     const erased = yield* Effect.forEach(
-      Array.filter(classified, ({ held }) => held),
-      ({ entry }) => Effect.map(eraseAgain(entry), (result) => ({ entry, result })),
+      Array.filter(classified, (item) => item.held),
+      (item) => Effect.map(eraseAgain(item.entry), (result) => ({ entry: item.entry, result })),
       { concurrency: 1 },
     );
 
-    const diverged = Array.filterMap(classified, ({ entry, held }) => (held ? Result.failVoid : Result.succeed(entry)));
+    const diverged = Array.filterMap(classified, (item) => (item.held ? Result.failVoid : Result.succeed(item.entry)));
 
     const [divergedCases, divergedChurns] = Array.partition(diverged, (entry) =>
       Predicate.isTagged(entry, "Case") ? Result.succeed(entry) : Result.fail(entry),
     );
 
-    const reExpired = yield* Array.matchLeft(divergedCases, {
+    const reExpired: ReadonlyArray<EntryResult> = yield* Array.matchLeft(divergedCases, {
       onNonEmpty: (oldest) =>
-        Effect.map(reExpire(oldest, before), (result) =>
-          Array.map(diverged, (entry): EntryResult => ({ entry, result })),
+        Effect.map(reExpire({ entry: oldest, version: before }), (result) =>
+          Array.map(diverged, (entry) => ({ entry, result })),
         ),
       onEmpty: () =>
         Array.isReadonlyArrayNonEmpty(divergedChurns)
-          ? reExpireWorkflow(userId, divergedChurns, before)
-          : Effect.succeed<ReadonlyArray<EntryResult>>([]),
+          ? reExpireWorkflow({ userId, churns: divergedChurns, version: before })
+          : Effect.succeed([]),
     });
 
-    return { completed: Array.appendAll(Array.appendAll(completed, erased), reExpired), confirmed };
+    return {
+      completed: Function.pipe(completed, Array.appendAll(erased), Array.appendAll(reExpired)),
+      maybeConfirmed,
+    };
   });
 
-  const strandedDeletion = Effect.fnUntraced(function* (
-    userId: UserId,
-    current: ClientOnboardingState,
-    entries: ReadonlyArray<CaseErasureEntry>,
-  ) {
+  const strandedDeletion = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly current: ClientOnboardingState;
+    readonly entries: ReadonlyArray<CaseErasureEntry>;
+  }) {
+    const { userId, current, entries } = input;
+
     if (!Predicate.isTagged(current, "Deleted")) {
       return Option.none();
     }
 
-    const { erasedThrough: through, requestedAt } = current;
+    const { erasedThrough, requestedAt } = current;
 
-    if (Array.some(entries, (entry) => Predicate.isTagged(entry, "Deletion") && entry.through === through)) {
+    if (Array.some(entries, (entry) => Predicate.isTagged(entry, "Deletion") && entry.through === erasedThrough)) {
       return Option.none();
     }
 
-    const stored = yield* erasure.lastEventThrough(ClientOnboarding.ref(userId), through);
+    const stored = yield* erasure.lastEventThrough(ClientOnboarding.ref(userId), erasedThrough);
 
     return Predicate.isTagged(stored, "Stored")
-      ? Option.some(CaseErasureRequest.cases.Deletion.make({ userId, through, requestedAt }))
+      ? Option.some(CaseErasureRequest.cases.Deletion.make({ userId, through: erasedThrough, requestedAt }))
       : Option.none();
   });
 
-  const deleteAgain = Effect.fnUntraced(function* (userId: UserId, requestedAt: DateTime.Utc) {
+  const deleteAgain = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly requestedAt: DateTime.Utc;
+  }) {
+    const { userId, requestedAt } = input;
+
     const sent = yield* onboardings
       .send(DeleteRestoredAccount.make({ userId, requestedAt }))
       .pipe(asReapply, Effect.orDie);
@@ -499,30 +574,35 @@ const makeReapply = Effect.gen(function* () {
     return ReapplyResult.cases.ReDeleted.make({ through: deletion });
   });
 
-  const deleteAuthUser = (userId: UserId) =>
+  const deleteAuthUser = (
+    userId: UserId,
+  ): Effect.Effect<AuthUserDeletion, AccountUpdateFailed | AccountWriteConfigurationFailed, Alchemy.RuntimeContext> =>
     accountStatus.deleteAuthUser({ userId }).pipe(
-      Effect.as<AuthUserDeletion>("deleted"),
+      Effect.as("deleted" as const),
       Effect.catchTag("AccountNotDeletable", () =>
         Effect.logError("Account not deletable").pipe(
           Effect.annotateLogs({ userId }),
-          Effect.as<AuthUserDeletion>("not-deletable"),
+          Effect.as("not-deletable" as const),
         ),
       ),
     );
 
-  const reapplyDeletion = Effect.fnUntraced(function* (
-    userId: UserId,
-    current: ClientOnboardingState,
-    requests: ReadonlyArray<CaseErasureRequest>,
-    requestedAt: DateTime.Utc,
-  ) {
+  const reapplyDeletion = Effect.fnUntraced(function* (input: {
+    readonly userId: UserId;
+    readonly current: ClientOnboardingState;
+    readonly requests: ReadonlyArray<CaseErasureRequest>;
+    readonly requestedAt: DateTime.Utc;
+  }) {
+    const { userId, current, requests, requestedAt } = input;
     const recorded = yield* Effect.forEach(Array.sort(requests, byThrough), ledger.record, { concurrency: 1 });
 
     const redo = Predicate.isTagged(current, "Deleted")
       ? Effect.forEach(recorded, (entry) => Effect.map(eraseAgain(entry), (result) => ({ entry, result })), {
           concurrency: 1,
         })
-      : Effect.map(deleteAgain(userId, requestedAt), (result) => Array.map(recorded, (entry) => ({ entry, result })));
+      : Effect.map(deleteAgain({ userId, requestedAt }), (result) =>
+          Array.map(recorded, (entry) => ({ entry, result })),
+        );
 
     const completed = yield* redo;
 
@@ -533,13 +613,13 @@ const makeReapply = Effect.gen(function* () {
 
   const armChurnExpiry = Effect.fnUntraced(function* (userId: UserId) {
     const current = yield* onboardings.get(userId);
-    const job = Option.flatMap(offsets.expireAfterChurn, (period) => churnExpiry(userId, current, period));
+    const maybeJob = Option.flatMap(offsets.expireAfterChurn, (period) => churnExpiry(userId, current, period));
 
-    if (Option.isNone(job)) {
+    if (Option.isNone(maybeJob)) {
       return;
     }
 
-    const { command, options } = job.value;
+    const { command, options } = maybeJob.value;
 
     yield* onboardings.schedule(command, options);
     yield* Effect.logInfo("Workflow expiry armed").pipe(
@@ -551,39 +631,46 @@ const makeReapply = Effect.gen(function* () {
     );
   });
 
-  const reapply = Effect.fn("CaseReapply.reapply")(function* ({ userId }: { readonly userId: UserId }) {
+  const reapply = Effect.fn("CaseReapply.reapply")(function* (input: { readonly userId: UserId }) {
+    const { userId } = input;
     const entries = yield* ledger.entries({ userId });
     const version = yield* advance(userId, entries);
     const current = yield* onboardings.get(userId);
-    const stranded = yield* strandedDeletion(userId, current, entries);
+    const maybeStranded = yield* strandedDeletion({ userId, current, entries });
 
     const [erasedEntries, deletionEntries] = Array.partition(entries, (entry) =>
       Predicate.isTagged(entry, "Deletion") ? Result.fail(entry) : Result.succeed(entry),
     );
 
-    const deletions = Array.sort(
-      Array.appendAll(
-        Array.map(deletionEntries, ({ recordedAt: _recordedAt, ...request }) =>
-          CaseErasureRequest.cases.Deletion.make(request),
-        ),
-        Option.toArray(stranded),
-      ),
-      byThrough,
+    const deletions = Function.pipe(
+      deletionEntries,
+      Array.map((entry) => {
+        const { recordedAt: _recordedAt, ...request } = entry;
+
+        return CaseErasureRequest.cases.Deletion.make(request);
+      }),
+      Array.appendAll(Option.toArray(maybeStranded)),
+      Array.sort(byThrough),
     );
 
-    const { completed, confirmed, authUser } = yield* Array.matchLeft(deletions, {
+    const { completed, maybeConfirmed, maybeAuthUser } = yield* Array.matchLeft(deletions, {
       onEmpty: () =>
-        Effect.map(reapplyErasures(userId, version.before, erasedEntries), (erasures) => ({
+        Effect.map(reapplyErasures({ userId, before: version.before, entries: erasedEntries }), (erasures) => ({
           ...erasures,
-          authUser: Option.none<AuthUserDeletion>(),
+          maybeAuthUser: Option.none<AuthUserDeletion>(),
         })),
-      onNonEmpty: ({ requestedAt }) =>
+      onNonEmpty: (first) =>
         Effect.map(
-          reapplyDeletion(userId, current, [...Array.map(erasedEntries, requestOf), ...deletions], requestedAt),
-          ({ completed: deleted, authUser: answered }) => ({
-            completed: deleted,
-            confirmed: Option.none<ErasedThrough>(),
-            authUser: Option.some(answered),
+          reapplyDeletion({
+            userId,
+            current,
+            requests: [...Array.map(erasedEntries, requestOf), ...deletions],
+            requestedAt: first.requestedAt,
+          }),
+          (reapplied) => ({
+            completed: reapplied.completed,
+            maybeConfirmed: Option.none<ErasedThrough>(),
+            maybeAuthUser: Option.some(reapplied.authUser),
           }),
         ),
     });
@@ -591,11 +678,15 @@ const makeReapply = Effect.gen(function* () {
     yield* logReapplied(userId, completed);
     yield* armChurnExpiry(userId);
 
-    const reapplied = Array.map(Array.sort(completed, byEntry), (entryResult) => reappliedOf(entryResult, authUser));
+    const reapplied = Function.pipe(
+      completed,
+      Array.sort(byEntry),
+      Array.map((entryResult) => reappliedOf(entryResult, maybeAuthUser)),
+    );
 
     const answer = { version, reapplied } satisfies ReapplyAnswer;
 
-    return Option.match(confirmed, {
+    return Option.match(maybeConfirmed, {
       onNone: () => answer,
       onSome: (through) => ({ ...answer, confirmed: through }) satisfies ReapplyAnswer,
     });
@@ -604,13 +695,16 @@ const makeReapply = Effect.gen(function* () {
   return { reapply } satisfies CaseReapplyService;
 });
 
+/** Service that reapplies recorded case erasures and deletions onto a restored workflow. */
 export class CaseReapply extends Context.Service<CaseReapply, CaseReapplyService>()(
   "@pourover/backend/onboarding/CaseStore/CaseReapply",
   { make: makeReapply },
 ) {
+  /** Layer that constructs `CaseReapply` from its Domain and ledger dependencies. */
   static readonly layer = Layer.effect(this, this.make);
 }
 
+/** Layer that wires `CaseReapply.layer` to Cloudflare's `DomainErasure` and `CaseErasureLedger.layer`. */
 export const HostedCaseReapply = CaseReapply.layer.pipe(
-  Layer.provide(Layer.mergeAll(DomainCloudflare.layerErasure, CaseErasureLedger.layer)),
+  Layer.provide([DomainCloudflare.layerErasure, CaseErasureLedger.layer]),
 );

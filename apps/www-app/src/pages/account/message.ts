@@ -5,8 +5,12 @@ import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
 
 import { Password } from "../../domain/Password.ts";
 import { LoggedInRoute } from "../../routes.ts";
-import { PasswordChangeProblem, PasswordProblem, Problem } from "./model.ts";
+import * as Model from "./model.ts";
 
+/** Tagged union of messages handled by the account page update loop. */
+export type AccountPageMessage = typeof AccountPageMessage.Type;
+
+/** Schema for messages handled by the account page update loop. */
 export const AccountPageMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: LoggedInRoute },
   SucceededLoadSignedInEmail: { maybeEmail: Schema.Option(Schema.String) },
@@ -15,11 +19,11 @@ export const AccountPageMessage = UiSchema.TaggedEnum({
   ChangedConfirmation: { value: Schema.String },
   SubmittedDeletion: {},
   SucceededDeleteAccount: {},
-  FailedDeleteAccount: { problem: Problem, commandId: ClientCommandId },
+  FailedDeleteAccount: { problem: Model.Problem, commandId: ClientCommandId },
   ChangedPassword: { value: Password },
   SubmittedPassword: {},
   SucceededSignInAgain: { commandId: ClientCommandId },
-  FailedSignInAgain: { commandId: ClientCommandId, problem: PasswordProblem },
+  FailedSignInAgain: { commandId: ClientCommandId, problem: Model.PasswordProblem },
   ClickedSendSignInLink: {},
   SucceededSendSignInLink: { commandId: ClientCommandId },
   FailedSendSignInLink: { commandId: ClientCommandId },
@@ -32,14 +36,14 @@ export const AccountPageMessage = UiSchema.TaggedEnum({
   ChangedNewPassword: { value: Password },
   SubmittedPasswordChange: {},
   SucceededChangePassword: {},
-  FailedChangePassword: { problem: PasswordChangeProblem },
+  FailedChangePassword: { problem: Model.PasswordChangeProblem },
 });
 
-export type AccountPageMessage = typeof AccountPageMessage.Type;
+/** Tagged union of parent-visible events emitted by the account page. */
+export type AccountPageEvents = typeof AccountPageEvents.Type;
 
+/** Schema for parent-visible events emitted by the account page. */
 export const AccountPageEvents = UiSchema.TaggedEnum({
   LostSession: {},
   DeletedAccount: {},
 });
-
-export type AccountPageEvents = typeof AccountPageEvents.Type;

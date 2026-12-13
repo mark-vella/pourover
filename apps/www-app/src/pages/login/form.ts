@@ -38,14 +38,19 @@ const passwordRules = (mode: Mode) =>
     ChooseNewPassword: () => signUpPasswordRules,
   });
 
+/** Validator that checks the sign-up display name field is non-empty and returns a Field state. */
 export const validateName = validate(nameRules);
 
+/** Validator that checks an email address is non-empty and matches email syntax. */
 export const validateEmail = validate(emailRules);
 
+/** Returns a password field validator enforcing minimum length only in sign-up and reset-password modes. */
 export const validatePassword = (mode: Mode) => validate(passwordRules(mode));
 
+/** Reports whether the login page's email field currently satisfies email validation rules. */
 export const isEmailValid = (model: LoginPageModel): boolean => allValid([[model.email, emailRules]]);
 
+/** Reports whether all fields required by the active login page mode are currently valid. */
 export const isFormValid = (model: LoginPageModel): boolean =>
   Mode.match(model.mode, {
     SignIn: () => allValid([[model.email, emailRules]]) && allValid([[model.password, signInPasswordRules]]),

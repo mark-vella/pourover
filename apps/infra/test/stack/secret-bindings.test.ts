@@ -124,42 +124,52 @@ const Env = Schema.Record(Schema.String, Schema.Unknown);
 // The decodes below refuse a key they do not list, so a new place a value can travel fails the test until it is read.
 const strict = { onExcessProperty: "error" } as const;
 
+type WorkerProps = typeof WorkerProps.Type;
+
 // The Worker props the stack sets. `env` is read as the provider deploys it. `main` and `exports` are the Worker's
 // code, and every other prop is searched for a secret, since a value there can reach the bundle or its assets.
 const WorkerProps = Schema.Struct({
-  env: Schema.optional(Env),
-  main: Schema.optional(Schema.Unknown),
-  compatibility: Schema.optional(Schema.Unknown),
-  workersDev: Schema.optional(Schema.Unknown),
-  observability: Schema.optional(Schema.Unknown),
-  exports: Schema.optional(Schema.Unknown),
-  assets: Schema.optional(Schema.Unknown),
-  vite: Schema.optional(Schema.Unknown),
+  env: Env.pipe(Schema.optional),
+  main: Schema.Unknown.pipe(Schema.optional),
+  compatibility: Schema.Unknown.pipe(Schema.optional),
+  workersDev: Schema.Unknown.pipe(Schema.optional),
+  observability: Schema.Unknown.pipe(Schema.optional),
+  exports: Schema.Unknown.pipe(Schema.optional),
+  assets: Schema.Unknown.pipe(Schema.optional),
+  vite: Schema.Unknown.pipe(Schema.optional),
   // `Website.Vite` copies its props, `rootDir` included, beside `vite` (`@alchemy.run/cloudflare/src/Website/Vite.ts:298`).
-  rootDir: Schema.optional(Schema.Unknown),
-  isExternal: Schema.optional(Schema.Unknown),
-  access: Schema.optional(Schema.Unknown),
+  rootDir: Schema.Unknown.pipe(Schema.optional),
+  isExternal: Schema.Unknown.pipe(Schema.optional),
+  access: Schema.Unknown.pipe(Schema.optional),
 });
+
+type BoundDatum = typeof BoundData.Type;
 
 // A Worker's binding contract (`@alchemy.run/cloudflare/src/Workers/Worker.ts:1498-1558`). `cache`, `observability`
 // and `crons` are settings, `retiringClasses` names Durable Object classes whose objects move to another class
 // (`Workers/DurableObjectRetirement.ts:7-35`), and `hyperdrives` and `devRemote` are read only by `alchemy dev`.
 // `containers` must be empty, so a container fails the test until its holdings are read.
 const BoundData = Schema.Struct({
-  env: Schema.optional(Env),
+  env: Env.pipe(Schema.optional),
   bindings: Schema.Unknown.pipe(Schema.Array, Schema.optional),
-  cache: Schema.optional(Schema.Unknown),
-  observability: Schema.optional(Schema.Unknown),
-  crons: Schema.optional(Schema.Unknown),
-  retiringClasses: Schema.optional(Schema.Unknown),
-  hyperdrives: Schema.optional(Schema.Unknown),
-  devRemote: Schema.optional(Schema.Unknown),
-  containers: Schema.optional(Schema.Tuple([])),
+  cache: Schema.Unknown.pipe(Schema.optional),
+  observability: Schema.Unknown.pipe(Schema.optional),
+  crons: Schema.Unknown.pipe(Schema.optional),
+  retiringClasses: Schema.Unknown.pipe(Schema.optional),
+  hyperdrives: Schema.Unknown.pipe(Schema.optional),
+  devRemote: Schema.Unknown.pipe(Schema.optional),
+  containers: Schema.Tuple([]).pipe(Schema.optional),
 });
 
-type BoundDatum = typeof BoundData.Type;
+type NativeBinding = typeof NativeBinding.Type;
 
 const NativeBinding = Schema.Struct({ type: Schema.String, name: Schema.String });
+
+const decodeWorkerProps = Schema.decodeUnknownEffect(WorkerProps);
+
+const decodeBoundData = Schema.decodeUnknownEffect(BoundData);
+
+const decodeNativeBinding = Schema.decodeUnknownEffect(NativeBinding);
 
 // The provider deploys a `Redacted`, or the redacted marker a runtime context parses, as `secret_text`
 // (`secretTextFromEnvValue`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2470-2479`).
@@ -173,35 +183,42 @@ const markerPattern = /<<(secret|resource) ([^>]+)>>/gu;
 
 const plainValueOf = (fqn: string, attribute: string) => `${fqn}.${attribute}.example.test`;
 
+type PlainValue = { readonly source: string; readonly value: string };
+
 /** Each plain attribute of the stack's resources, by the value the stand-in answers for it. */
-const plainValuesOf = <A>(declared: CompiledStack<A>) =>
-  Array.flatMap(Record.values(declared.resources), ({ FQN, Type }) =>
-    Array.map(plainAttributes[Type] ?? [], (attribute) => ({
-      source: `${FQN}.${attribute}`,
-      value: plainValueOf(FQN, attribute),
+const plainValuesOf = <A>(declared: CompiledStack<A>): ReadonlyArray<PlainValue> =>
+  Array.flatMap(Record.values(declared.resources), (resource) =>
+    Array.map(plainAttributes[resource.Type] ?? [], (attribute) => ({
+      source: `${resource.FQN}.${attribute}`,
+      value: plainValueOf(resource.FQN, attribute),
     })),
   );
 
 /**
- * What each resource resolves to. A plain attribute is a string. Every other attribute is a `Redacted` of a marker
- * naming its resource and attribute, as a deploy hands over a secret attribute: the provider routes an env value by
- * that wrapper, `Redacted.value` gives the marker, and the marker is the wrapper's label, so JSON prints it wherever it
- * sits in a native binding or another prop. A resource bound whole serializes to a marker of its own, which the test
- * cannot classify.
+ * What each resource resolves to.
+ *
+ * A plain attribute is a string. Every other attribute is a `Redacted` of a marker naming its resource and attribute,
+ * as a deploy hands over a secret attribute: the provider routes an env value by that wrapper, `Redacted.value` gives
+ * the marker, and the marker is the wrapper's label, so JSON prints it wherever it sits in a native binding or another
+ * prop. A resource bound whole serializes to a marker of its own, which the test cannot classify.
  */
 const upstreamOf = <A>(declared: CompiledStack<A>) =>
-  Record.fromEntries(
-    Array.map(Record.values(declared.resources), ({ FQN, Type }) => {
-      const plain = plainAttributes[Type] ?? [];
+  Function.pipe(
+    declared.resources,
+    Record.values,
+    Array.map((resource) => {
+      const plain = plainAttributes[resource.Type] ?? [];
 
       const attribute = (name: string) => {
         if (name === "toJSON") {
-          return () => `<<resource ${FQN}>>`;
+          return () => `<<resource ${resource.FQN}>>`;
         }
 
-        const marker = `<<secret ${FQN}.${name}>>`;
+        const marker = `<<secret ${resource.FQN}.${name}>>`;
 
-        return Array.contains(plain, name) ? plainValueOf(FQN, name) : Redacted.make(marker, { label: marker });
+        return Array.contains(plain, name)
+          ? plainValueOf(resource.FQN, name)
+          : Redacted.make(marker, { label: marker });
       };
 
       const standIn = new Proxy(
@@ -209,13 +226,16 @@ const upstreamOf = <A>(declared: CompiledStack<A>) =>
         { get: (_target, name) => (Predicate.isString(name) ? attribute(name) : undefined) },
       );
 
-      return [FQN, standIn];
+      return [resource.FQN, standIn] as const;
     }),
+    Record.fromEntries,
   );
 
 const markersIn = (text: string, kind: "secret" | "resource") =>
   Function.pipe(
-    Array.fromIterable(String.matchAll(markerPattern)(text)),
+    text,
+    String.matchAll(markerPattern),
+    Array.fromIterable,
     Array.flatMap(([, found, source]) => (found === kind && source !== undefined ? [source] : [])),
     Array.dedupe,
   );
@@ -223,90 +243,107 @@ const markersIn = (text: string, kind: "secret" | "resource") =>
 const sourcesOf = (sources: ReadonlyArray<string>) => Array.join(sources, " + ");
 
 /**
- * The line a deployed binding called `name` adds, from its value as the provider serializes it: none for a plain value
- * that carries no secret, and one for a secret, a secret in plain text, or a resource bound whole.
+ * The line a deployed binding called `name` adds, from its value as the provider serializes it.
+ *
+ * Returns none for a plain value that carries no secret, and one for a secret, a secret in plain text, or a resource
+ * bound whole.
  */
-const holdings = (name: string, text: string, secret: boolean): ReadonlyArray<string> => {
-  const resources = markersIn(text, "resource");
-  const sources = markersIn(text, "secret");
+const holdings = (input: {
+  readonly name: string;
+  readonly text: string;
+  readonly secret: boolean;
+}): ReadonlyArray<string> => {
+  const resources = markersIn(input.text, "resource");
+  const sources = markersIn(input.text, "secret");
 
   if (Array.isReadonlyArrayNonEmpty(resources)) {
-    return [`${name}: unclassified, holds the resource ${sourcesOf(resources)}`];
+    return [`${input.name}: unclassified, holds the resource ${sourcesOf(resources)}`];
   }
 
-  if (secret) {
+  if (input.secret) {
     return [
-      `${name}: secret ${Array.isReadonlyArrayNonEmpty(sources) ? sourcesOf(sources) : "from Config or a literal"}`,
+      `${input.name}: secret ${Array.isReadonlyArrayNonEmpty(sources) ? sourcesOf(sources) : "from Config or a literal"}`,
     ];
   }
 
-  return Array.isReadonlyArrayNonEmpty(sources) ? [`${name}: plain text of ${sourcesOf(sources)}`] : [];
+  return Array.isReadonlyArrayNonEmpty(sources) ? [`${input.name}: plain text of ${sourcesOf(sources)}`] : [];
 };
 
 /**
- * The line a native binding adds. A secret type is a secret, a type that carries no credential is read as a value, and
- * any other type is a line naming it and the attributes it is given, secret or plain, which its Worker's row must name.
+ * The line a native binding adds.
+ *
+ * A secret type is a secret, a type that carries no credential is read as a value, and any other type is a line naming
+ * it and the attributes it is given, secret or plain, which its Worker's row must name.
  */
-const nativeHoldings = (
-  binding: typeof NativeBinding.Type,
-  text: string,
-  plainValues: ReadonlyArray<{ readonly source: string; readonly value: string }>,
-): ReadonlyArray<string> => {
-  const { type, name } = binding;
+const nativeHoldings = (input: {
+  readonly binding: NativeBinding;
+  readonly text: string;
+  readonly plainValues: ReadonlyArray<PlainValue>;
+}): ReadonlyArray<string> => {
+  const { type, name } = input.binding;
 
   if (Array.contains(secretTypes, type) || Array.contains(credentialFreeTypes, type)) {
-    return holdings(name, text, Array.contains(secretTypes, type));
+    return holdings({ name, text: input.text, secret: Array.contains(secretTypes, type) });
   }
 
-  const resources = markersIn(text, "resource");
+  const resources = markersIn(input.text, "resource");
 
   if (Array.isReadonlyArrayNonEmpty(resources)) {
     return [`${name}: unclassified, holds the resource ${sourcesOf(resources)}`];
   }
 
-  const plain = Array.flatMap(plainValues, ({ source, value }) => (String.includes(value)(text) ? [source] : []));
-  const sources = Array.dedupe([...markersIn(text, "secret"), ...plain]);
+  const plain = Array.flatMap(input.plainValues, (entry) =>
+    Function.pipe(input.text, String.includes(entry.value)) ? [entry.source] : [],
+  );
+
+  const sources = Array.dedupe([...markersIn(input.text, "secret"), ...plain]);
 
   return [`${name}: ${type} binding${Array.isReadonlyArrayNonEmpty(sources) ? ` of ${sourcesOf(sources)}` : ""}`];
 };
 
 /**
  * What each Worker or Website would deploy, as one line per binding that holds a secret or a value the test cannot
- * classify. Every `Cloudflare.Worker` is read, and a resource of a type `inertTypes` does not list is unclassified.
- * The provider merges every bound `env` into the Worker's own, skips an env name a native binding already has, skips an undefined value, and routes a resolved
- * `Redacted` to `secret_text`, a string to `plain_text` and anything else to `json` (`newsWithBoundEnv` and
- * `appendAlchemyAndEnvBindings`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2481-2529`). A native binding
- * counts by its type (`nativeHoldings`), and a secret in any other prop but `main` and `exports` counts wherever it
- * sits. A value that fails to
- * decode or to serialize fails the test, and an env value an Output or Config resolves to nothing is unclassified.
+ * classify.
+ *
+ * Every `Cloudflare.Worker` is read, and a resource of a type `inertTypes` does not list is unclassified. The provider
+ * merges every bound `env` into the Worker's own, skips an env name a native binding already has, skips an undefined
+ * value, and routes a resolved `Redacted` to `secret_text`, a string to `plain_text` and anything else to `json`
+ * (`newsWithBoundEnv` and `appendAlchemyAndEnvBindings`,
+ * `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2481-2529`). A native binding counts by its type
+ * (`nativeHoldings`), and a secret in any other prop but `main` and `exports` counts wherever it sits. A value that
+ * fails to decode or to serialize fails the test, and an env value an Output or Config resolves to nothing is
+ * unclassified.
  */
 const heldSecrets = Effect.fnUntraced(function* <A>(declared: CompiledStack<A>) {
   const upstream = upstreamOf(declared);
   const plainValues = plainValuesOf(declared);
 
   const resources = Record.values(declared.resources);
-  const readers = Array.filter(resources, ({ Type }) => Type === "Cloudflare.Worker");
+  const readers = Array.filter(resources, (resource) => resource.Type === "Cloudflare.Worker");
 
-  const unknown = Array.flatMap(resources, ({ FQN, Type }) =>
-    Type === "Cloudflare.Worker" || Array.contains(inertTypes, Type)
+  const unknown = Array.flatMap(resources, (resource) =>
+    resource.Type === "Cloudflare.Worker" || Array.contains(inertTypes, resource.Type)
       ? []
-      : [[FQN, [`unclassified, a resource of type ${Type}`]] as const],
+      : [[resource.FQN, [`unclassified, a resource of type ${resource.Type}`]] as const],
   );
+
+  const readNative = (entry: { readonly binding: NativeBinding; readonly text: string }) =>
+    nativeHoldings({ binding: entry.binding, text: entry.text, plainValues });
 
   const held = yield* Effect.forEach(
     readers,
-    ({ FQN, Props }) =>
+    (resource) =>
       Effect.gen(function* () {
         const {
           env: ownEnv,
           main: _main,
           exports: _exports,
           ...settings
-        } = yield* Schema.decodeUnknownEffect(WorkerProps)(Props, strict);
+        } = yield* decodeWorkerProps(resource.Props, strict);
 
         const bound = yield* Effect.forEach(
-          declared.bindings[FQN] ?? [],
-          ({ data }) => Schema.decodeUnknownEffect(BoundData)(data, strict),
+          declared.bindings[resource.FQN] ?? [],
+          (entry) => decodeBoundData(entry.data, strict),
           { concurrency: 1 },
         );
 
@@ -320,24 +357,21 @@ const heldSecrets = Effect.fnUntraced(function* <A>(declared: CompiledStack<A>) 
           : [];
 
         const resolvedNatives = yield* Output.evaluate(
-          Array.flatMap(bound, ({ bindings }) => bindings ?? []),
+          Array.flatMap(bound, (entry) => entry.bindings ?? []),
           upstream,
         );
 
         const natives = yield* Effect.forEach(
           resolvedNatives,
           (native) =>
-            Effect.all(
-              { binding: Schema.decodeUnknownEffect(NativeBinding)(native), text: encodeJson(native) },
-              { concurrency: 1 },
-            ),
+            Effect.all({ binding: decodeNativeBinding(native), text: encodeJson(native) }, { concurrency: 1 }),
           { concurrency: 1 },
         );
 
-        const fromNatives = Array.flatMap(natives, ({ binding, text }) => nativeHoldings(binding, text, plainValues));
+        const fromNatives = Array.flatMap(natives, readNative);
 
-        const nativeNames = Array.map(natives, ({ binding }) => binding.name);
-        const env = Array.reduce(bound, ownEnv ?? {}, (merged, { env: added }) => ({ ...merged, ...added }));
+        const nativeNames = Array.map(natives, (entry) => entry.binding.name);
+        const env = Array.reduce(bound, ownEnv ?? {}, (merged, entry) => ({ ...merged, ...entry.env }));
         const deployedEnv = Record.filter(env, (_value, name) => !Array.contains(nativeNames, name));
         const resolvedEnv = yield* Output.evaluate(deployedEnv, upstream);
 
@@ -351,23 +385,23 @@ const heldSecrets = Effect.fnUntraced(function* <A>(declared: CompiledStack<A>) 
                 return declaredValue === undefined ? [] : [`${name}: unclassified, resolves to nothing`];
               }
 
-              const secret = decodeSecret(resolved);
+              const maybeSecret = decodeSecret(resolved);
 
-              const deployed = Option.match(secret, {
+              const deployed = Option.match(maybeSecret, {
                 onNone: () => resolved,
                 onSome: (value) => (Redacted.isRedacted(value) ? Redacted.value(value) : value.value),
               });
 
               const text = yield* encodeJson(deployed);
 
-              return holdings(name, text, Option.isSome(secret));
+              return holdings({ name, text, secret: Option.isSome(maybeSecret) });
             }),
           { concurrency: 1 },
         );
 
         const lines = [...Array.flatten(fromEnv), ...fromNatives, ...fromSettings];
 
-        return [FQN, Array.sort(Array.dedupe(lines), Order.String)] as const;
+        return [resource.FQN, Function.pipe(lines, Array.dedupe, Array.sort(Order.String))] as const;
       }),
     { concurrency: 1 },
   );
@@ -376,13 +410,14 @@ const heldSecrets = Effect.fnUntraced(function* <A>(declared: CompiledStack<A>) 
 });
 
 /**
- * The compile's ConfigProvider, extended to follow every key it leaves unset but the unfollowed ones. A deploy binds
- * each key a Worker's startup reads to that Worker as a `Redacted` when the deploying environment holds it
- * (`alchemy/src/Platform.ts:559-599`, merged into the Worker's `env` at `:654-660`), so a startup read binds a secret
- * marker named `Config.<KEY>` through the same runtime context, under the key Alchemy sanitizes (`:572`), and still
- * answers nothing: answering would feed the marker to the Worker's typed reads. So a startup read always sees its key
- * unset, and a read or binding a Worker's startup makes only when another key is set is not compiled. A read outside
- * any Worker is answered with the marker, so the value shows wherever the stack sends it, unless its key is in
+ * The compile's ConfigProvider, extended to follow every key it leaves unset but the unfollowed ones.
+ *
+ * A deploy binds each key a Worker's startup reads to that Worker as a `Redacted` when the deploying environment holds
+ * it (`alchemy/src/Platform.ts:559-599`, merged into the Worker's `env` at `:654-660`), so a startup read binds a
+ * secret marker named `Config.<KEY>` through the same runtime context, under the key Alchemy sanitizes (`:572`), and
+ * still answers nothing: answering would feed the marker to the Worker's typed reads. So a startup read always sees its
+ * key unset, and a read or binding a Worker's startup makes only when another key is set is not compiled. A read
+ * outside any Worker is answered with the marker, so the value shows wherever the stack sends it, unless its key is in
  * `unset`. `answered` records each key answered so.
  */
 const followingConfig =
@@ -392,11 +427,11 @@ const followingConfig =
       Effect.fnUntraced(function* (path) {
         const node = yield* provided.load(path);
 
-        const key = sanitizeKey(
-          Array.join(
-            Array.map(path, (segment) => `${segment}`),
-            "_",
-          ),
+        const key = Function.pipe(
+          path,
+          Array.map((segment) => `${segment}`),
+          Array.join("_"),
+          sanitizeKey,
         );
 
         if (node !== undefined || Array.contains(unfollowedConfigKeys, key)) {
@@ -426,35 +461,53 @@ type Holdings = globalThis.Record<string, ReadonlyArray<string>>;
 
 type StackOf<A> = StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>;
 
+type StackReader<A, E> = (declared: CompiledStack<A>) => Effect.Effect<Holdings, E, State>;
+
 /** A stack read that could not decode the marker the test answered for one of its keys. */
 class FollowedKeyUndecodable extends Schema.TaggedError<FollowedKeyUndecodable, { readonly brand: unique symbol }>()(
   "FollowedKeyUndecodable",
-  { message: Schema.String },
-) {}
+  {
+    keys: Schema.Array(Schema.String),
+    causeMessage: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `${this.causeMessage}\nThe secrets test answers ${Array.join(this.keys, ", ")} with a secret marker, which this read cannot decode. If it holds no secret, add it to unfollowedConfigKeys in apps/infra/test/stack/secret-bindings.test.ts with a reason.`;
+  }
+}
 
-const namesKey = (error: Config.ConfigError, key: string) => String.includes(`at ["${key}"]`)(error.message);
+const namesKey = (error: Config.ConfigError, key: string) =>
+  Function.pipe(error.message, String.includes(`at ["${key}"]`));
 
 /**
  * One compile, with the keys in `unset` left unset and every other followed key a read outside any Worker makes
- * answered. None when the stack fails naming a key in `unset`, since a stage cannot deploy it so. A read outside any
+ * answered.
+ *
+ * Returns none when the stack fails naming a key in `unset`, since a stage cannot deploy it so. A read outside any
  * Worker that cannot decode its marker, and whose error the stack does not catch, fails with the key to list, or with
  * Effect's bare `ConfigError` when the key is nested or dashed, which the error names otherwise than `answered` does.
  */
-const compileOnce = Effect.fnUntraced(function* <A, E>(
-  stack: StackOf<A>,
-  stage: string,
-  read: (declared: CompiledStack<A>) => Effect.Effect<Holdings, E, State>,
-  env: globalThis.Record<string, string>,
-  unset: ReadonlyArray<string>,
-) {
+const compileOnce = Effect.fnUntraced(function* <A, E>(input: {
+  readonly stack: StackOf<A>;
+  readonly stage: string;
+  readonly read: StackReader<A, E>;
+  readonly env: globalThis.Record<string, string>;
+  readonly unset: ReadonlyArray<string>;
+}) {
   const answered = yield* Ref.make<ReadonlyArray<string>>([]);
 
-  const held = yield* evaluated(stack, stage, read, env, followingConfig(unset, answered)).pipe(
+  const maybeHeld = yield* evaluated(
+    input.stack,
+    input.stage,
+    input.read,
+    input.env,
+    followingConfig(input.unset, answered),
+  ).pipe(
     Effect.asSome,
     Effect.catchIf(
       (error): error is Config.ConfigError => error instanceof Config.ConfigError,
       Effect.fnUntraced(function* (error) {
-        if (Array.some(unset, (key) => namesKey(error, key))) {
+        if (Array.some(input.unset, (key) => namesKey(error, key))) {
           return Option.none<Holdings>();
         }
 
@@ -466,7 +519,8 @@ const compileOnce = Effect.fnUntraced(function* <A, E>(
         }
 
         return yield* FollowedKeyUndecodable.make({
-          message: `${error.message}\nThe secrets test answers ${Array.join(undecodable, ", ")} with a secret marker, which this read cannot decode. If it holds no secret, add it to unfollowedConfigKeys in apps/infra/test/stack/secret-bindings.test.ts with a reason.`,
+          keys: undecodable,
+          causeMessage: error.message,
         });
       }),
     ),
@@ -474,72 +528,84 @@ const compileOnce = Effect.fnUntraced(function* <A, E>(
 
   const keys = yield* Ref.get(answered);
 
-  return { held, answered: Array.dedupe(keys) };
+  return { maybeHeld, answered: Array.dedupe(keys) };
 });
 
 const unionOf = (held: ReadonlyArray<Holdings>) =>
   Array.reduce(held, {}, (all: Holdings, one) =>
-    Record.union(all, one, (first, second) => Array.sort(Array.union(first, second), Order.String)),
+    Record.union(all, one, (first, second) => Function.pipe(first, Array.union(second), Array.sort(Order.String))),
   );
 
 /**
- * The holdings of a stack across the compiles below, which are not all its Config branches. It compiles once with every
- * followed key a read outside any Worker makes answered, then once per such key with that key alone unset, as a stage
- * that leaves it unset deploys, and joins what each compile holds. No compile leaves two such keys unset or gives a key
- * a value other than its marker, so the branches those would take are not compiled.
+ * The holdings of a stack across the compiles below, which are not all its Config branches.
+ *
+ * It compiles once with every followed key a read outside any Worker makes answered, then once per such key with that
+ * key alone unset, as a stage that leaves it unset deploys, and joins what each compile holds. No compile leaves two
+ * such keys unset or gives a key a value other than its marker, so the branches those would take are not compiled.
  */
-const compiled = Effect.fnUntraced(function* <A, E>(
-  stack: StackOf<A>,
-  stage: string,
-  read: (declared: CompiledStack<A>) => Effect.Effect<Holdings, E, State>,
-  env: globalThis.Record<string, string> = {},
-) {
-  const first = yield* compileOnce(stack, stage, read, env, []);
+const compiled = Effect.fnUntraced(function* <A, E>(input: {
+  readonly stack: StackOf<A>;
+  readonly stage: string;
+  readonly read: StackReader<A, E>;
+  readonly env?: globalThis.Record<string, string> | undefined;
+}) {
+  const env = input.env ?? {};
 
-  const branches = yield* Effect.forEach(first.answered, (key) => compileOnce(stack, stage, read, env, [key]), {
+  const runOnce = (unset: ReadonlyArray<string>) =>
+    compileOnce({ stack: input.stack, stage: input.stage, read: input.read, env, unset });
+
+  const first = yield* runOnce([]);
+
+  const branches = yield* Effect.forEach(first.answered, (key) => runOnce([key]), {
     concurrency: 1,
   });
 
-  return unionOf(Array.getSomes([first.held, ...Array.map(branches, ({ held }) => held)]));
+  return Function.pipe(
+    [first.maybeHeld, ...Array.map(branches, (branch) => branch.maybeHeld)],
+    Array.getSomes,
+    unionOf,
+  );
 });
 
 const granted = (worker: string) => secretBindings[worker] ?? [];
 
 /** Each Worker's holdings beyond its row, keeping only the Workers that hold one. */
 const beyondTheTable = (held: Holdings) =>
-  Record.filter(
-    Record.map(held, (secrets, worker) => Array.difference(secrets, granted(worker))),
-    Array.isReadonlyArrayNonEmpty,
+  Function.pipe(
+    held,
+    Record.map((secrets, worker) => Array.difference(secrets, granted(worker))),
+    Record.filter(Array.isReadonlyArrayNonEmpty),
   );
 
 /** Each row's secrets its Worker does not hold, keeping only the rows that miss one. */
 const missingFromWorkers = (held: Holdings): Holdings =>
-  Record.filter(
-    Record.map(secretBindings, (secrets, worker) => Array.difference(secrets, held[worker] ?? [])),
-    Array.isReadonlyArrayNonEmpty,
+  Function.pipe(
+    secretBindings,
+    Record.map((secrets, worker) => Array.difference(secrets, held[worker] ?? [])),
+    Record.filter(Array.isReadonlyArrayNonEmpty),
   );
 
 const tablePath = "apps/infra/test/stack/secret-bindings.test.ts";
 
 /** What to change for one line a Worker, or a resource of an unlisted type, holds beyond its row. */
 const remedyOf = (holder: string, line: string) => {
-  if (String.includes(": plain text of Config.")(line)) {
+  if (Function.pipe(line, String.includes(": plain text of Config."))) {
     return `a Config setting reaches it as text. If its key holds no secret, add the key to unfollowedConfigKeys with a reason. If it holds one, read it with Config.Redacted and add the secret line it then reports to the ${holder} row of secretBindings.`;
   }
 
-  if (String.includes(": plain text of ")(line)) {
+  if (Function.pipe(line, String.includes(": plain text of "))) {
     return `a secret reaches it as plain text, which no row should grant. Bind the Redacted value itself, which deploys as secret_text, and add the secret line it then reports to the ${holder} row of secretBindings, or remove the binding.`;
   }
 
-  if (String.startsWith("unclassified, a resource of type ")(line)) {
+  if (Function.pipe(line, String.startsWith("unclassified, a resource of type "))) {
     return "a resource of a type the test has not reviewed. If it runs none of the stack's code and hands no Worker a value, add its type to inertTypes with a reason; otherwise teach heldSecrets to read it.";
   }
 
-  if (String.includes(": unclassified, ")(line)) {
+  if (Function.pipe(line, String.includes(": unclassified, "))) {
     return "a value the test cannot classify. Bind a resource attribute or a value that resolves, not a resource whole or nothing.";
   }
 
-  if (String.startsWith("props: ")(line)) {
+  if (Function.pipe(line, String.startsWith("props: "))) {
     return "a secret in a Worker prop other than env reaches its code or assets. Bind it through env instead.";
   }
 
@@ -565,7 +631,7 @@ it.effect.each(Record.keys(stageSettings) satisfies ReadonlyArray<DeployStage>)(
   "no Worker of the %s stack holds a secret its row of the table leaves out",
   (stage) =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, stage, heldSecrets);
+      const held = yield* compiled({ stack: Pourover, stage, read: heldSecrets });
       const beyond = beyondTheTable(held);
 
       expect(beyond, explain(beyond)).toEqual({});
@@ -588,10 +654,15 @@ const everyOptionalWorker = Alchemy.Stack(
 
 it.effect("with every optional Worker declared, each Worker holds exactly the secrets its row grants", () =>
   Effect.gen(function* () {
-    const held = yield* compiled(everyOptionalWorker, "prod", heldSecrets, {
-      BACKOFFICE_OWNER_EMAIL: "owner@example.test",
-      BACKOFFICE_ACCESS_ISSUER: "https://pourover-test.cloudflareaccess.com",
-      MAIL_ZONE_ID: "planted-zone",
+    const held = yield* compiled({
+      stack: everyOptionalWorker,
+      stage: "prod",
+      read: heldSecrets,
+      env: {
+        BACKOFFICE_OWNER_EMAIL: "owner@example.test",
+        BACKOFFICE_ACCESS_ISSUER: "https://pourover-test.cloudflareaccess.com",
+        MAIL_ZONE_ID: "planted-zone",
+      },
     });
 
     expect(Function.pipe(Record.keys(held), Array.sort(Order.String))).toEqual([
@@ -611,26 +682,31 @@ it.effect("with every optional Worker declared, each Worker holds exactly the se
 );
 
 /** A copy of the compiled stack with one more datum bound to `worker`, as `worker.bind` would add it. */
-const withBound = <A>(declared: CompiledStack<A>, worker: string, data: BoundDatum): CompiledStack<A> => {
-  const existing = declared.bindings[worker] ?? [];
+const withBound = <A>(input: {
+  readonly declared: CompiledStack<A>;
+  readonly worker: string;
+  readonly data: BoundDatum;
+}): CompiledStack<A> => {
+  const existing = input.declared.bindings[input.worker] ?? [];
 
   return {
-    ...declared,
-    bindings: { ...declared.bindings, [worker]: Array.append(existing, { sid: "Planted", data }) },
+    ...input.declared,
+    bindings: {
+      ...input.declared.bindings,
+      [input.worker]: Array.append(existing, { sid: "Planted", data: input.data }),
+    },
   };
 };
 
 /** The account write key's Output, as `composeAuth` binds it on the auth Worker. */
 const accountWriteKeyOf = Effect.fnUntraced(function* <A>(declared: CompiledStack<A>) {
-  const bound = yield* Effect.forEach(
-    declared.bindings.Auth ?? [],
-    ({ data }) => Schema.decodeUnknownEffect(BoundData)(data),
-    { concurrency: 1 },
-  );
+  const bound = yield* Effect.forEach(declared.bindings.Auth ?? [], (entry) => decodeBoundData(entry.data), {
+    concurrency: 1,
+  });
 
   return yield* Function.pipe(
-    Array.findFirst(bound, ({ env }) => env?.ACCOUNT_WRITE_KEY !== undefined),
-    Option.flatMap(({ env }) => Option.fromNullishOr(env?.ACCOUNT_WRITE_KEY)),
+    Array.findFirst(bound, (entry) => entry.env?.ACCOUNT_WRITE_KEY !== undefined),
+    Option.flatMap((entry) => Option.fromNullishOr(entry.env?.ACCOUNT_WRITE_KEY)),
     Option.filter(Output.isOutput),
     Effect.fromOption,
   );
@@ -653,15 +729,19 @@ const rolePasswordOnTheGateway = Alchemy.Stack(
 );
 
 /** A copy of the compiled stack with more props on `worker`'s declaration, which fails when no such Worker exists. */
-const withProps = <A>(declared: CompiledStack<A>, worker: string, props: typeof WorkerProps.Type) =>
+const withProps = <A>(input: {
+  readonly declared: CompiledStack<A>;
+  readonly worker: string;
+  readonly props: WorkerProps;
+}) =>
   Effect.map(
     Effect.fromOption(
-      Record.modify(declared.resources, worker, (resource) => ({
+      Record.modify(input.declared.resources, input.worker, (resource) => ({
         ...resource,
-        Props: { ...resource.Props, ...props },
+        Props: { ...resource.Props, ...input.props },
       })),
     ),
-    (resources): CompiledStack<A> => ({ ...declared, resources }),
+    (resources): CompiledStack<A> => ({ ...input.declared, resources }),
   );
 
 // The auth database's Hyperdrive bound on the gateway, as `Cloudflare.Hyperdrive.Connect` binds it.
@@ -754,44 +834,44 @@ const withPlant = (
 
 // The auth database role's password on the gateway only while an optional setting is unset, as every stage that
 // leaves it unset deploys, and its mirror, only while the setting is set.
-const passwordUnlessProxied = withPlant("PouroverPlantedUnsetBranch", ({ api, authDatabase }) =>
+const passwordUnlessProxied = withPlant("PouroverPlantedUnsetBranch", (declared) =>
   Effect.gen(function* () {
-    const proxy = yield* Config.option(Config.String("DB_PROXY_URL"));
+    const maybeProxy = yield* Config.option(Config.String("DB_PROXY_URL"));
 
-    if (Option.isNone(proxy)) {
-      yield* api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: authDatabase.role.password } });
+    if (Option.isNone(maybeProxy)) {
+      yield* declared.api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: declared.authDatabase.role.password } });
     }
   }),
 );
 
-const passwordWhenProxied = withPlant("PouroverPlantedSetBranch", ({ api, authDatabase }) =>
+const passwordWhenProxied = withPlant("PouroverPlantedSetBranch", (declared) =>
   Effect.gen(function* () {
-    const proxy = yield* Config.option(Config.String("DB_PROXY_URL"));
+    const maybeProxy = yield* Config.option(Config.String("DB_PROXY_URL"));
 
-    if (Option.isSome(proxy)) {
-      yield* api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: authDatabase.role.password } });
+    if (Option.isSome(maybeProxy)) {
+      yield* declared.api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: declared.authDatabase.role.password } });
     }
   }),
 );
 
 // The unset branch of an optional setting in a stack that also requires another setting.
-const passwordUnlessProxiedBesideARequiredKey = withPlant("PouroverPlantedRequiredKey", ({ api, authDatabase }) =>
+const passwordUnlessProxiedBesideARequiredKey = withPlant("PouroverPlantedRequiredKey", (declared) =>
   Effect.gen(function* () {
     yield* Config.String("DB_REGION");
-    const proxy = yield* Config.option(Config.String("DB_PROXY_URL"));
+    const maybeProxy = yield* Config.option(Config.String("DB_PROXY_URL"));
 
-    if (Option.isNone(proxy)) {
-      yield* api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: authDatabase.role.password } });
+    if (Option.isNone(maybeProxy)) {
+      yield* declared.api.bind`DB_PASSWORD`({ env: { DB_PASSWORD: declared.authDatabase.role.password } });
     }
   }),
 );
 
 // The auth database role's password, unwrapped with `Redacted.value`, in a secret and a plain native binding.
-const unwrappedPasswordOnTheGateway = withPlant("PouroverPlantedUnwrappedPassword", ({ api, authDatabase }) =>
+const unwrappedPasswordOnTheGateway = withPlant("PouroverPlantedUnwrappedPassword", (declared) =>
   Effect.gen(function* () {
-    const password = authDatabase.role.password.pipe(Output.map(Redacted.value));
+    const password = declared.authDatabase.role.password.pipe(Output.map(Redacted.value));
 
-    yield* api.bind`S`({
+    yield* declared.api.bind`S`({
       bindings: [
         { type: "secret_text", name: "S", text: password },
         { type: "plain_text", name: "P", text: password },
@@ -806,11 +886,11 @@ const typedSetting = withPlant("PouroverPlantedTypedSetting", () =>
 );
 
 // A plain stack setting bound on the gateway.
-const plainSettingOnTheGateway = withPlant("PouroverPlantedPlainSetting", ({ api }) =>
+const plainSettingOnTheGateway = withPlant("PouroverPlantedPlainSetting", (declared) =>
   Effect.gen(function* () {
     const level = yield* Config.String("LOG_LEVEL_NAME").pipe(Config.withDefault("info"));
 
-    yield* api.bind`LOG`({ env: { LOG: level } });
+    yield* declared.api.bind`LOG`({ env: { LOG: level } });
   }),
 );
 
@@ -821,7 +901,7 @@ describe("the check finds a secret wherever it is bound", () => {
     ["only while an optional setting is unset, beside a required one", passwordUnlessProxiedBesideARequiredKey],
   ] as const)("a database role's password on the gateway %s", ([, stack]) =>
     Effect.gen(function* () {
-      const held = yield* compiled(stack, "prod", heldSecrets);
+      const held = yield* compiled({ stack, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["DB_PASSWORD: secret AuthRuntimeRestricted.password"] });
     }),
@@ -829,11 +909,20 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("the account write key on the gateway as plain text through env", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.flatMap(accountWriteKeyOf(declared), (key) =>
-          heldSecrets(withBound(declared, "Api", { env: { ACCOUNT_WRITE_KEY: Output.map(key, Redacted.value) } })),
-        ),
-      );
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          Effect.flatMap(accountWriteKeyOf(declared), (key) =>
+            heldSecrets(
+              withBound({
+                declared,
+                worker: "Api",
+                data: { env: { ACCOUNT_WRITE_KEY: Output.map(key, Redacted.value) } },
+              }),
+            ),
+          ),
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["ACCOUNT_WRITE_KEY: plain text of AccountWriteKey.text"] });
     }),
@@ -841,15 +930,22 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("the account write key on the gateway through a plain_text binding", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.flatMap(accountWriteKeyOf(declared), (key) =>
-          heldSecrets(
-            withBound(declared, "Api", {
-              bindings: [{ type: "plain_text", name: "WRITE_KEY", text: key }],
-            }),
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          Effect.flatMap(accountWriteKeyOf(declared), (key) =>
+            heldSecrets(
+              withBound({
+                declared,
+                worker: "Api",
+                data: {
+                  bindings: [{ type: "plain_text", name: "WRITE_KEY", text: key }],
+                },
+              }),
+            ),
           ),
-        ),
-      );
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["WRITE_KEY: plain text of AccountWriteKey.text"] });
     }),
@@ -857,7 +953,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a database role's password on the gateway", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(rolePasswordOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: rolePasswordOnTheGateway, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["DB_PASSWORD: secret AuthRuntimeRestricted.password"] });
     }),
@@ -865,9 +961,18 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a redacted marker on the gateway, as a runtime context parses one", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        heldSecrets(withBound(declared, "Api", { env: { MARKED: RedactedMarker.make({ value: "secret" }) } })),
-      );
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          heldSecrets(
+            withBound({
+              declared,
+              worker: "Api",
+              data: { env: { MARKED: RedactedMarker.make({ value: "secret" }) } },
+            }),
+          ),
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["MARKED: secret from Config or a literal"] });
     }),
@@ -875,13 +980,15 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a resource bound as a value, which the test cannot classify", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.gen(function* () {
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: Effect.fnUntraced(function* (declared) {
           const role = yield* Effect.fromOption(Record.get(declared.resources, "AuthRuntimeRestricted"));
 
-          return yield* heldSecrets(withBound(declared, "Api", { env: { ROLE: role } }));
+          return yield* heldSecrets(withBound({ declared, worker: "Api", data: { env: { ROLE: role } } }));
         }),
-      );
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["ROLE: unclassified, holds the resource AuthRuntimeRestricted"] });
     }),
@@ -889,11 +996,16 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("an Output that resolves to nothing, which the test cannot classify", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.flatMap(accountWriteKeyOf(declared), (key) =>
-          heldSecrets(withBound(declared, "Api", { env: { NOTHING: Output.map(key, () => undefined) } })),
-        ),
-      );
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          Effect.flatMap(accountWriteKeyOf(declared), (key) =>
+            heldSecrets(
+              withBound({ declared, worker: "Api", data: { env: { NOTHING: Output.map(key, () => undefined) } } }),
+            ),
+          ),
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["NOTHING: unclassified, resolves to nothing"] });
     }),
@@ -901,18 +1013,25 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("fails on a malformed entry beside the account write key", () =>
     Effect.gen(function* () {
-      const error = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.flatMap(accountWriteKeyOf(declared), (key) =>
-          heldSecrets(
-            withBound(declared, "Api", {
-              env: { ACCOUNT_WRITE_KEY: key },
-              bindings: [{ type: "plain_text", text: "x" }],
-            }),
+      const error = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          Effect.flatMap(accountWriteKeyOf(declared), (key) =>
+            heldSecrets(
+              withBound({
+                declared,
+                worker: "Api",
+                data: {
+                  env: { ACCOUNT_WRITE_KEY: key },
+                  bindings: [{ type: "plain_text", text: "x" }],
+                },
+              }),
+            ),
           ),
-        ),
-      ).pipe(Effect.flip);
+      }).pipe(Effect.flip);
 
-      expect({ tag: error._tag, at: String.includes('at ["name"]')(error.message) }).toEqual({
+      expect({ tag: error._tag, at: Function.pipe(error.message, String.includes('at ["name"]')) }).toEqual({
         tag: "SchemaError",
         at: true,
       });
@@ -921,7 +1040,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("the auth database's Hyperdrive on the gateway", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(authHyperdriveOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: authHyperdriveOnTheGateway, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["DB: hyperdrive binding of AuthHyperdrive.hyperdriveId"] });
     }),
@@ -929,7 +1048,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a Secrets Store secret on the gateway", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(storeSecretOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: storeSecretOnTheGateway, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({
         Api: ["SECRET: secrets_store_secret binding of PlantedSecret.secretName + PlantedSecret.storeId"],
@@ -941,11 +1060,18 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a native binding of a type the test does not know", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        heldSecrets(
-          withBound(declared, "Api", { bindings: [{ type: "kv_namespace", name: "CACHE", namespaceId: "planted" }] }),
-        ),
-      );
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          heldSecrets(
+            withBound({
+              declared,
+              worker: "Api",
+              data: { bindings: [{ type: "kv_namespace", name: "CACHE", namespaceId: "planted" }] },
+            }),
+          ),
+      });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["CACHE: kv_namespace binding"] });
     }),
@@ -953,7 +1079,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a Config key the stack reads and binds on the gateway", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(configKeyOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: configKeyOnTheGateway, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({ Api: ["DEPLOY_TOKEN: secret Config.DEPLOY_TOKEN"] });
     }),
@@ -961,7 +1087,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a Config key a Worker reads at startup", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(startupConfigReader, "prod", heldSecrets);
+      const held = yield* compiled({ stack: startupConfigReader, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({ PlantedReader: ["DEPLOY_TOKEN: secret Config.DEPLOY_TOKEN"] });
     }),
@@ -969,11 +1095,17 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a secret in a Worker prop other than env", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(Pourover, "prod", (declared) =>
-        Effect.flatMap(accountWriteKeyOf(declared), (key) =>
-          Effect.flatMap(withProps(declared, "WwwApp", { vite: { define: { WRITE_KEY: key } } }), heldSecrets),
-        ),
-      );
+      const held = yield* compiled({
+        stack: Pourover,
+        stage: "prod",
+        read: (declared) =>
+          Effect.flatMap(accountWriteKeyOf(declared), (key) =>
+            Effect.flatMap(
+              withProps({ declared, worker: "WwwApp", props: { vite: { define: { WRITE_KEY: key } } } }),
+              heldSecrets,
+            ),
+          ),
+      });
 
       expect(beyondTheTable(held)).toEqual({ WwwApp: ["props: hold AccountWriteKey.text"] });
     }),
@@ -981,7 +1113,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("fails on a Worker prop the test does not read", () =>
     Effect.gen(function* () {
-      const error = yield* compiled(placedWorker, "prod", heldSecrets).pipe(Effect.flip);
+      const error = yield* compiled({ stack: placedWorker, stage: "prod", read: heldSecrets }).pipe(Effect.flip);
 
       expect(error.message).toBe('Expected no excess property\n  at ["placement"]');
     }),
@@ -989,7 +1121,7 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("a secret_text binding built with Redacted.value is a secret its row can grant", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(unwrappedPasswordOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: unwrappedPasswordOnTheGateway, stage: "prod", read: heldSecrets });
 
       expect(beyondTheTable(held)).toEqual({
         Api: ["P: plain text of AuthRuntimeRestricted.password", "S: secret AuthRuntimeRestricted.password"],
@@ -999,9 +1131,12 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("fails on a typed stack setting, naming the key and the list it belongs in", () =>
     Effect.gen(function* () {
-      const error = yield* compiled(typedSetting, "prod", heldSecrets).pipe(Effect.flip);
+      const error = yield* compiled({ stack: typedSetting, stage: "prod", read: heldSecrets }).pipe(Effect.flip);
 
-      expect({ tag: error._tag, hint: String.includes("ENABLE_FOO with a secret marker")(error.message) }).toEqual({
+      expect({
+        tag: error._tag,
+        hint: Function.pipe(error.message, String.includes("ENABLE_FOO with a secret marker")),
+      }).toEqual({
         tag: "FollowedKeyUndecodable",
         hint: true,
       });
@@ -1010,10 +1145,13 @@ describe("the check finds a secret wherever it is bound", () => {
 
   it.effect("names the list a plain stack setting on the gateway belongs in", () =>
     Effect.gen(function* () {
-      const held = yield* compiled(plainSettingOnTheGateway, "prod", heldSecrets);
+      const held = yield* compiled({ stack: plainSettingOnTheGateway, stage: "prod", read: heldSecrets });
       const beyond = beyondTheTable(held);
 
-      expect({ beyond, hint: String.includes("add the key to unfollowedConfigKeys")(explain(beyond)) }).toEqual({
+      expect({
+        beyond,
+        hint: Function.pipe(explain(beyond), String.includes("add the key to unfollowedConfigKeys")),
+      }).toEqual({
         beyond: { Api: ["LOG: plain text of Config.LOG_LEVEL_NAME"] },
         hint: true,
       });

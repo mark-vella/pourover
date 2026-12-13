@@ -19,7 +19,7 @@ import { OnboardingCompleted } from "../src/Client/CompleteOnboarding.command.ts
 import { WorkflowExpired } from "../src/Client/ExpireWorkflow.command.ts";
 import { Generation } from "../src/Client/Generation.ts";
 import { OnboardingResumed } from "../src/Client/OnboardingResumed.event.ts";
-import { RemindClient, ReminderDue } from "../src/Client/RemindClient.command.ts";
+import * as RemindClient from "../src/Client/RemindClient.command.ts";
 import { DeliveryKey, ReminderMail } from "../src/Client/ReminderMail.external.ts";
 import { ReminderOffsets } from "../src/Client/ReminderOffsets.ts";
 import { ProfileSaved, SaveProfile } from "../src/Client/SaveProfile.command.ts";
@@ -37,7 +37,7 @@ const sendsEveryReminder = ReminderMail.toLayer(Effect.succeed({ send: () => Eff
 
 const story = Story.make(Onboarding, {
   layer: onboardingHandlers("record", accountCaseTimings).pipe(
-    Layer.provide(Layer.mergeAll(ReminderOffsets.layer, sendsEveryReminder)),
+    Layer.provide([ReminderOffsets.layer, sendsEveryReminder]),
   ),
   stub: [AccountStatus, AccountCaseAlert, CaseStore],
 });
@@ -50,12 +50,10 @@ const profile: Profile = { displayName: "Sam", countryCode: "MT" };
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
-const due = (stage: "12h" | "1w" | "1m", generation: number) =>
-  ReminderDue.make({ stage, generation: Generation.make(generation) });
+const due = (stage: RemindClient.ReminderStage, generation: number) =>
+  RemindClient.ReminderDue.make({ stage, generation: Generation.make(generation) });
 
-const { Churned: ChurnedState, NeedsProfile, NeedsTerms, ReadyToSubmit } = ClientOnboardingState.cases;
-
-const mailed = (stage: "12h" | "1w" | "1m", seq: number) =>
+const mailed = (stage: RemindClient.ReminderStage, seq: number) =>
   [
     Story.call(`${stage}:${seq}`, ReminderMail.send, {
       userId: UserId.make("u-sam"),
@@ -89,7 +87,7 @@ describe("Reminders after the last activity", () => {
       ...mailed("1m", 4),
       Story.state(sam, (state) =>
         expect(state).toEqual(
-          NeedsProfile.make({
+          ClientOnboardingState.cases.NeedsProfile.make({
             startedAt: at("2026-10-27T09:00:00Z"),
             generation: Generation.make(1),
             reminders: "active",
@@ -122,7 +120,9 @@ describe("Reminders after the last activity", () => {
       Story.clock("2026-11-27T09:00:00Z"),
       Story.then(sam),
       Story.state(sam, (state) =>
-        expect(state).toEqual(NeedsTerms.make({ profile, generation: Generation.make(3), reminders: "active" })),
+        expect(state).toEqual(
+          ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: Generation.make(3), reminders: "active" }),
+        ),
       ),
       Story.clock("2026-11-29T09:00:00Z"),
       Story.then(sam, due("1m", 3)),
@@ -220,9 +220,9 @@ describe("Churn", () => {
       Story.then(sam, Churned.make({ at: at("2026-11-27T09:00:00Z") })),
       Story.state(sam, (state) =>
         expect(state).toEqual(
-          ChurnedState.make({
+          ClientOnboardingState.cases.Churned.make({
             churnedAt: at("2026-11-27T09:00:00Z"),
-            resume: NeedsProfile.make({
+            resume: ClientOnboardingState.cases.NeedsProfile.make({
               startedAt: at("2026-10-27T09:00:00Z"),
               generation: Generation.make(1),
               reminders: "active",
@@ -232,7 +232,7 @@ describe("Churn", () => {
       ),
       Story.when(ChurnClient.make({ userId: sam.id, generation: Generation.make(1) })),
       Story.then(sam),
-      Story.when(RemindClient.make({ userId: sam.id, stage: "1m", generation: Generation.make(1) })),
+      Story.when(RemindClient.RemindClient.make({ userId: sam.id, stage: "1m", generation: Generation.make(1) })),
       Story.then(sam),
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(StepNotAllowed.make({ step: "terms", progress: { state: "churned", next: ["profile"] } })),
@@ -257,7 +257,9 @@ describe("Resuming after churn", () => {
       Story.then(sam, OnboardingResumed.make({ at: at("2026-12-01T10:00:00Z") })),
       Story.replied<Progress>({ state: "in-progress", profile, next: ["profile", "terms"] }),
       Story.state(sam, (state) =>
-        expect(state).toEqual(NeedsTerms.make({ profile, generation: Generation.make(3), reminders: "active" })),
+        expect(state).toEqual(
+          ClientOnboardingState.cases.NeedsTerms.make({ profile, generation: Generation.make(3), reminders: "active" }),
+        ),
       ),
       Story.clock("2026-12-01T22:00:00Z"),
       Story.then(sam, due("12h", 3)),
@@ -284,7 +286,7 @@ describe("Resuming after churn", () => {
       }),
       Story.state(sam, (state) =>
         expect(state).toEqual(
-          ReadyToSubmit.make({
+          ClientOnboardingState.cases.ReadyToSubmit.make({
             profile,
             termsAcceptedAt: at("2026-12-01T10:00:00Z"),
             generation: Generation.make(4),
@@ -346,15 +348,13 @@ describe("Resuming after churn", () => {
   );
 });
 
-const storyWith = (expireAfterChurn: Option.Option<Duration.Duration>) =>
+const storyWith = (maybeExpireAfterChurn: Option.Option<Duration.Duration>) =>
   Story.make(Onboarding, {
     layer: onboardingHandlers("record", accountCaseTimings).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(ReminderOffsets, { ...ReminderOffsets.defaults, expireAfterChurn }),
-          sendsEveryReminder,
-        ),
-      ),
+      Layer.provide([
+        Layer.succeed(ReminderOffsets, { ...ReminderOffsets.defaults, expireAfterChurn: maybeExpireAfterChurn }),
+        sendsEveryReminder,
+      ]),
     ),
     stub: [AccountStatus, AccountCaseAlert, CaseStore],
   });
@@ -424,9 +424,13 @@ describe("Workflow expiry after churn", () => {
       Story.then(sam),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
-          ChurnedState.make({
+          ClientOnboardingState.cases.Churned.make({
             churnedAt: at("2027-01-01T10:00:00Z"),
-            resume: NeedsTerms.make({ profile, generation: Generation.make(6), reminders: "active" }),
+            resume: ClientOnboardingState.cases.NeedsTerms.make({
+              profile,
+              generation: Generation.make(6),
+              reminders: "active",
+            }),
           }),
         ),
       ),

@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 
 import { Story } from "@alchemy.run/domain/Story";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
@@ -50,8 +50,6 @@ const reapplying = Story.provide(CaseReapplyAuthority, "reapply");
 const expireRestored = (through: number) =>
   Story.when(ExpireRestoredWorkflow.make({ userId: sam.id, through: ErasedThrough.make(through) }));
 
-const { NotStarted } = ClientOnboardingState.cases;
-
 const erasedThrough = (through: number, generation: number) =>
   [
     Story.call(CaseStore.eraseChurn, {
@@ -65,69 +63,71 @@ const erasedThrough = (through: number, generation: number) =>
     ),
   ] as const;
 
-describe("ExpireRestoredWorkflow", () => {
-  it.effect(
-    "expires a churned workflow restored before its expiry, under its own generation, keeping its preference",
-    () =>
-      story(
-        Story.given(
-          sam,
-          OnboardingStarted.make({ at: startedAt }),
-          ProfileSaved.make({ profile }),
-          RemindersStopped.make({ at: startedAt }),
-          Churned.make({ at: churnedAt }),
-        ),
-        reapplying,
-        Story.clock("2026-12-01T09:00:00Z"),
-        expireRestored(6),
-        Story.then(sam, WorkflowExpired.make({ generation: Generation.make(2), at: reappliedAt })),
-        ...erasedThrough(5, 2),
-        Story.state(sam, (state) => expect(state).toStrictEqual(NotStarted.make({ reminders: "stopped" }))),
+it.effect(
+  "expires a churned workflow restored before its expiry, under its own generation, keeping its preference",
+  () =>
+    story(
+      Story.given(
+        sam,
+        OnboardingStarted.make({ at: startedAt }),
+        ProfileSaved.make({ profile }),
+        RemindersStopped.make({ at: startedAt }),
+        Churned.make({ at: churnedAt }),
       ),
-  );
-
-  it.effect("expires an incomplete workflow restored to an earlier generation than the erased one", () =>
-    story(
-      Story.given(sam, OnboardingStarted.make({ at: startedAt })),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      expireRestored(4),
-      Story.then(sam, WorkflowExpired.make({ generation: Generation.make(1), at: reappliedAt })),
-      ...erasedThrough(2, 1),
-      Story.state(sam, (state) => expect(state).toStrictEqual(NotStarted.make({ reminders: "active" }))),
-    ),
-  );
-
-  it.effect("records nothing for a workflow whose generation started after the erased expiry it names", () =>
-    story(
-      Story.given(sam, OnboardingStarted.make({ at: startedAt }), ProfileSaved.make({ profile })),
-      reapplying,
-      Story.clock("2026-12-01T09:00:00Z"),
-      expireRestored(1),
-      Story.then(sam),
-      Story.state(sam, (state) => expect(state._tag).toBe("NeedsTerms")),
-      expireRestored(2),
+      expireRestored(6),
       Story.then(sam, WorkflowExpired.make({ generation: Generation.make(2), at: reappliedAt })),
-      ...erasedThrough(3, 2),
+      ...erasedThrough(5, 2),
+      Story.state(sam, (state) =>
+        expect(state).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" })),
+      ),
     ),
-  );
+);
 
-  it.effect("records nothing before the workflow starts, once it is submitted, completed or deleted", () =>
-    story(
-      reapplying,
-      expireRestored(9),
-      Story.then(sam),
-      Story.given(sam, ProfileSaved.make({ profile }), TermsAccepted.make({ at: startedAt })),
-      Story.given(sam, OnboardingSubmitted.make({ at: startedAt })),
-      expireRestored(9),
-      Story.then(sam),
-      Story.given(sam, OnboardingCompleted.make({ at: startedAt })),
-      expireRestored(9),
-      Story.then(sam),
-      Story.given(sam, AccountDeletionRequested.make({ at: churnedAt })),
-      expireRestored(9),
-      Story.then(sam),
-      Story.state(sam, (state) => expect(state._tag).toBe("Deleted")),
+it.effect("expires an incomplete workflow restored to an earlier generation than the erased one", () =>
+  story(
+    Story.given(sam, OnboardingStarted.make({ at: startedAt })),
+    reapplying,
+    Story.clock("2026-12-01T09:00:00Z"),
+    expireRestored(4),
+    Story.then(sam, WorkflowExpired.make({ generation: Generation.make(1), at: reappliedAt })),
+    ...erasedThrough(2, 1),
+    Story.state(sam, (state) =>
+      expect(state).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "active" })),
     ),
-  );
-});
+  ),
+);
+
+it.effect("records nothing for a workflow whose generation started after the erased expiry it names", () =>
+  story(
+    Story.given(sam, OnboardingStarted.make({ at: startedAt }), ProfileSaved.make({ profile })),
+    reapplying,
+    Story.clock("2026-12-01T09:00:00Z"),
+    expireRestored(1),
+    Story.then(sam),
+    Story.state(sam, (state) => expect(state._tag).toBe("NeedsTerms")),
+    expireRestored(2),
+    Story.then(sam, WorkflowExpired.make({ generation: Generation.make(2), at: reappliedAt })),
+    ...erasedThrough(3, 2),
+  ),
+);
+
+it.effect("records nothing before the workflow starts, once it is submitted, completed or deleted", () =>
+  story(
+    reapplying,
+    expireRestored(9),
+    Story.then(sam),
+    Story.given(sam, ProfileSaved.make({ profile }), TermsAccepted.make({ at: startedAt })),
+    Story.given(sam, OnboardingSubmitted.make({ at: startedAt })),
+    expireRestored(9),
+    Story.then(sam),
+    Story.given(sam, OnboardingCompleted.make({ at: startedAt })),
+    expireRestored(9),
+    Story.then(sam),
+    Story.given(sam, AccountDeletionRequested.make({ at: churnedAt })),
+    expireRestored(9),
+    Story.then(sam),
+    Story.state(sam, (state) => expect(state._tag).toBe("Deleted")),
+  ),
+);

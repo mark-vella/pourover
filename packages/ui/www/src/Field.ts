@@ -1,19 +1,16 @@
 import * as Array from "effect/Array";
 import * as Data from "effect/Data";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 
-/** A form field as the Model stores it: the value as typed, and what the last validation made of it. */
+/** Tagged union of a form field's stored value and last validation outcome. */
 export type Field<A> = Data.TaggedEnum<{
-  /** Before any rule has run on the value. */
   NotValidated: { readonly value: A };
-  /** While a check outside the rules runs. */
   Validating: { readonly value: A };
-  /** The value passed every rule. */
   Valid: { readonly value: A };
-  /** The value failed a rule; `errors` holds that rule's message. */
   Invalid: { readonly value: A; readonly errors: Array.NonEmptyReadonlyArray<string> };
 }>;
 
@@ -23,9 +20,19 @@ interface FieldDefinition extends Data.TaggedEnum.WithGenerics<1> {
 
 const fields = Data.taggedEnum<FieldDefinition>();
 
-export const { NotValidated, Validating, Valid, Invalid } = fields;
+/** Constructs a `NotValidated` field state before any rule has run. */
+export const NotValidated = fields.NotValidated;
 
-/** The Schema of a field whose control holds a value of `value`, for a Model. */
+/** Constructs a `Validating` field state while an external check runs. */
+export const Validating = fields.Validating;
+
+/** Constructs a `Valid` field state after every rule passes. */
+export const Valid = fields.Valid;
+
+/** Constructs an `Invalid` field state carrying the failing rule messages. */
+export const Invalid = fields.Invalid;
+
+/** Builds a Schema for a `Field` whose control stores values decoded by `value`. */
 export const Field = <A, I>(value: Schema.Codec<A, I>) =>
   Schema.Union([
     Schema.TaggedStruct("NotValidated", { value }),
@@ -34,19 +41,18 @@ export const Field = <A, I>(value: Schema.Codec<A, I>) =>
     Schema.TaggedStruct("Invalid", { value, errors: Schema.NonEmptyArray(Schema.String) }),
   ]);
 
-/** A predicate a field's value must pass, and the message shown when it fails. */
+/** Pair of a value predicate and the error message shown when it returns false. */
 export type Rule<A> = readonly [predicate: Predicate.Predicate<A>, message: string];
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
-const decodesWith =
-  <A, I>(schema: Schema.Codec<A, I>) =>
-  (value: I): boolean =>
-    Option.isSome(Schema.decodeOption(schema)(value));
+const decodesWith = <A, I>(schema: Schema.Codec<A, I>): Predicate.Predicate<I> =>
+  Function.flow(Schema.decodeOption(schema), Option.isSome);
 
+/** Built-in field validation rule constructors. */
 export const Rule = {
   /** Passes an address with one `@`, a dot after it, and no whitespace. */
-  email: (message: string): Rule<string> => [(value) => Option.isSome(String.match(EMAIL)(value)), message],
+  email: (message: string): Rule<string> => [Function.flow(String.match(EMAIL), Option.isSome), message],
   /** Passes one of `values`, compared exactly. */
   oneOf: (values: ReadonlyArray<string>, message: string): Rule<string> => [
     (value) => Array.contains(values, value),
@@ -56,26 +62,26 @@ export const Rule = {
   fromSchema: <A, I>(schema: Schema.Codec<A, I>, message: string): Rule<I> => [decodesWith(schema), message],
 };
 
-/** A field's rules: the message for an empty required value, the rules in order, and what counts as empty. */
+/** Validation configuration specifying optional requiredness, ordered rules, and emptiness check for a field. */
 export type Rules<A> = {
-  readonly required: Option.Option<string>;
+  readonly maybeRequired: Option.Option<string>;
   readonly rules: ReadonlyArray<Rule<A>>;
   readonly isEmpty: Predicate.Predicate<A>;
 };
 
 /**
- * Builds a field's rules. With `required`, an empty value is `Invalid` with that message, and only `Valid` passes
- * `allValid`; without it, an empty value stays `NotValidated`, which passes. Empty means an empty string or array
- * unless `isEmpty` says otherwise.
+ * Builds a field's validation rules, treating empty strings or arrays as empty unless `isEmpty` overrides it.
+ * When `required` is set, empty values become `Invalid` and only `Valid` passes `allValid`; otherwise empty values
+ * stay `NotValidated` and pass.
  */
 export const makeRules = <A = string>(
   options: {
-    readonly required?: string;
-    readonly rules?: ReadonlyArray<Rule<A>>;
-    readonly isEmpty?: Predicate.Predicate<A>;
+    readonly required?: string | undefined;
+    readonly rules?: ReadonlyArray<Rule<A>> | undefined;
+    readonly isEmpty?: Predicate.Predicate<A> | undefined;
   } = {},
 ): Rules<A> => ({
-  required: Option.fromNullishOr(options.required),
+  maybeRequired: Option.fromNullishOr(options.required),
   rules: options.rules ?? [],
   isEmpty:
     options.isEmpty ??
@@ -83,22 +89,22 @@ export const makeRules = <A = string>(
       Predicate.isString(value) ? String.isEmpty(value) : Array.isArray(value) && Array.isReadonlyArrayEmpty(value)),
 });
 
-/** The field `value` makes under `rules`: the first rule it fails decides its message. */
+/** Validates `value` under `rules`, returning `Invalid` with the first failing rule's message. */
 export const validate =
   <A>(rules: Rules<A>) =>
   (value: A): Field<A> => {
     if (rules.isEmpty(value)) {
-      return Option.match(rules.required, {
-        onNone: () => NotValidated({ value }),
-        onSome: (message) => Invalid({ value, errors: [message] }),
+      return Option.match(rules.maybeRequired, {
+        onNone: () => fields.NotValidated({ value }),
+        onSome: (message) => fields.Invalid({ value, errors: [message] }),
       });
     }
 
     return Option.match(
       Array.findFirst(rules.rules, ([predicate]) => !predicate(value)),
       {
-        onNone: () => Valid({ value }),
-        onSome: ([, message]) => Invalid({ value, errors: [message] }),
+        onNone: () => fields.Valid({ value }),
+        onSome: ([, message]) => fields.Invalid({ value, errors: [message] }),
       },
     );
   };
@@ -107,20 +113,20 @@ const isValid =
   <A>(rules: Rules<A>) =>
   (field: Field<A>): boolean =>
     fields.$match(field, {
-      NotValidated: () => Option.isNone(rules.required),
+      NotValidated: () => Option.isNone(rules.maybeRequired),
       Validating: () => false,
       Valid: () => true,
       Invalid: () => false,
     });
 
-/** Whether every field is acceptable under its rules, for a form's submit gate. */
+/** Returns whether every paired field satisfies its rules, accepting `NotValidated` only when not required. */
 export const allValid = <A>(pairs: ReadonlyArray<readonly [field: Field<A>, rules: Rules<A>]>): boolean =>
-  Array.every(pairs, ([field, rules]) => isValid(rules)(field));
+  Array.every(pairs, ([field, rules]) => Function.pipe(field, isValid(rules)));
 
-/** Whether the field failed a rule, for a red border or an error message. */
-export const isInvalid = <A>(field: Field<A>): boolean => fields.$is("Invalid")(field);
+/** Returns whether `field` is in the `Invalid` state. */
+export const isInvalid: <A>(field: Field<A>) => boolean = fields.$is("Invalid");
 
-/** Handles every state of a field; only `Invalid` carries its errors. */
+/** Matches `field` across all four validation states, exposing `errors` only on `onInvalid`. */
 export const match = <A, B, C = B, D = B, E = B>(
   field: Field<A>,
   handlers: {
@@ -131,8 +137,8 @@ export const match = <A, B, C = B, D = B, E = B>(
   },
 ) =>
   fields.$match(field, {
-    NotValidated: ({ value }) => handlers.onNotValidated(value),
-    Validating: ({ value }) => handlers.onValidating(value),
-    Valid: ({ value }) => handlers.onValid(value),
-    Invalid: ({ value, errors }) => handlers.onInvalid({ value, errors }),
+    NotValidated: (state) => handlers.onNotValidated(state.value),
+    Validating: (state) => handlers.onValidating(state.value),
+    Valid: (state) => handlers.onValid(state.value),
+    Invalid: (state) => handlers.onInvalid({ value: state.value, errors: state.errors }),
   });

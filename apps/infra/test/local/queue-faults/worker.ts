@@ -5,6 +5,7 @@ import * as Config from "effect/Config";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
@@ -36,13 +37,11 @@ import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.ap
 
 import { aggregateStateRoute } from "../onboardingState.ts";
 
+/** Binding name toggling fault injection in the local queue-faults fixture Worker. */
 export const QUEUE_FAULTS = "QUEUE_FAULTS";
 
+/** Synthetic user ID targeted by the lost-answer queue fault injection. */
 export const lostAnswerUser = "u-lost-answer";
-
-type NativeState = Cloudflare.DurableObjectState["Service"]["raw"];
-
-type NativeStorage = NativeState["storage"];
 
 type CallbackRow = { readonly callback: string; readonly version: string; readonly runAt: number };
 
@@ -93,42 +92,47 @@ const completions: Record<string, OutboxSnapshot> = {};
 const isCommand = (input: HandleInput, userId: string, tag: string) =>
   input.id === userId && Predicate.isObject(input.command) && input.command._tag === tag;
 
-const callbackRows = (native: NativeStorage) =>
-  Array.map(
-    native.sql
-      .exec<{ callback: string; version: string; run_at: number }>(
-        "SELECT callback, version, run_at FROM alchemy_alarm_callbacks",
-      )
-      .toArray(),
-    (row) => ({ callback: row.callback, version: row.version, runAt: row.run_at }),
-  );
-
-const outboxOf = (native: NativeStorage, get: NativeStorage["get"]) =>
-  Promise.all([native.list({ prefix: "outbox:" }), native.list({ prefix: "receipt:" }), get("outbox-lease")]).then(
-    ([rows, receipts, lease]) =>
-      native.getAlarm().then((alarm): OutboxSnapshot => ({
-        at: Date.now(),
-        rows: Array.fromIterable(rows.keys()),
-        receipts: receipts.size,
-        lease: lease ?? null,
-        callbacks: callbackRows(native),
-        alarm,
-      })),
-  );
-
-const nativeState = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (state) =>
-  Option.match(state, {
+const nativeState = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (maybeState) =>
+  Option.match(maybeState, {
     onNone: () => Effect.die(new Error("The fixture ran outside a Durable Object")),
     onSome: Effect.succeed,
   }),
 );
 
+const readOutbox = Effect.gen(function* () {
+  const state = yield* nativeState;
+  const native = state.raw.storage;
+  const get = native.get.bind(native);
+
+  const callbackRows = () =>
+    Array.map(
+      native.sql
+        .exec<{ callback: string; version: string; run_at: number }>(
+          "SELECT callback, version, run_at FROM alchemy_alarm_callbacks",
+        )
+        .toArray(),
+      (row) => ({ callback: row.callback, version: row.version, runAt: row.run_at }),
+    );
+
+  return yield* Effect.promise(() =>
+    Promise.all([native.list({ prefix: "outbox:" }), native.list({ prefix: "receipt:" }), get("outbox-lease")]).then(
+      ([rows, receipts, lease]) =>
+        native.getAlarm().then((alarm): OutboxSnapshot => ({
+          at: Date.now(),
+          rows: Array.fromIterable(rows.keys()),
+          receipts: receipts.size,
+          lease: lease ?? null,
+          callbacks: callbackRows(),
+          alarm,
+        })),
+    ),
+  );
+});
+
 const observedHandle = (kit: AggregateKit) => (input: HandleInput) =>
   Effect.gen(function* () {
     if (isCommand(input, lostAnswerUser, "CompleteOnboarding")) {
-      const state = yield* nativeState;
-      const native = state.raw.storage;
-      completions[lostAnswerUser] = yield* Effect.promise(() => outboxOf(native, native.get.bind(native)));
+      completions[lostAnswerUser] = yield* readOutbox;
     }
 
     return yield* kit.handle(input);
@@ -137,7 +141,7 @@ const observedHandle = (kit: AggregateKit) => (input: HandleInput) =>
 const isLostAnswerDelivery = (delivery: Delivery) =>
   delivery.target.name === "AccountWrite" &&
   delivery.tag === "OnboardingSubmitted" &&
-  String.endsWith(`/${lostAnswerUser}`)(delivery.source);
+  Function.pipe(delivery.source, String.endsWith(`/${lostAnswerUser}`));
 
 // The aggregate's outbox calls this store from the aggregate's own object (`deliver` in @alchemy.run/domain
 // src/Model.ts, `queue("outbox", kit.deliver)` in @alchemy.run/domain src/DurableObjects.ts).
@@ -149,9 +153,7 @@ const losingReceive = (store: PolicyStore, faults: boolean) => (delivery: Delive
 
     yield* store.receive(delivery);
 
-    const state = yield* nativeState;
-    const native = state.raw.storage;
-    const outbox = yield* Effect.promise(() => outboxOf(native, native.get.bind(native)));
+    const outbox = yield* readOutbox;
     const recorded = (receives[lostAnswerUser] ??= []);
     const answer = recorded.length === 0 ? "lost" : "returned";
     recorded.push({ at: outbox.at, seq: delivery.seq, answer, outbox });
@@ -200,11 +202,11 @@ const HoldingAccountStatus = Layer.unwrap(
     return AccountStatus.toLayer(
       Effect.succeed({
         deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-        markOnboarded: Effect.fnUntraced(function* ({ userId }) {
+        markOnboarded: Effect.fnUntraced(function* (input) {
           const startedAt = yield* Clock.currentTimeMillis;
           const inbox = yield* policyInbox;
-          const held = faults && userId === lostAnswerUser;
-          (writes[userId] ??= []).push({ startedAt, held, inbox });
+          const held = faults && input.userId === lostAnswerUser;
+          (writes[input.userId] ??= []).push({ startedAt, held, inbox });
 
           return yield* held ? Effect.never : Effect.void;
         }),
@@ -241,6 +243,7 @@ const QueueFaultsLive = composeOnboarding("retry", accountCaseTimings).pipe(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
+/** Local fixture Worker injecting lost-answer queue delivery faults into the Onboarding domain. */
 export default class QueueFaultsWorker extends Cloudflare.Worker<QueueFaultsWorker>()(
   "OnboardingQueueFaults",
   { main: import.meta.url },
@@ -254,10 +257,10 @@ export default class QueueFaultsWorker extends Cloudflare.Worker<QueueFaultsWork
 
         const { pathname } = new URL(request.url, "http://localhost");
 
-        const served = yield* aggregateState(pathname);
+        const maybeServed = yield* aggregateState(pathname);
 
-        if (Option.isSome(served)) {
-          return served.value;
+        if (Option.isSome(maybeServed)) {
+          return maybeServed.value;
         }
 
         if (pathname === "/records") {

@@ -2,6 +2,7 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import type * as OpenApi from "effect/http-api/OpenApi";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -20,24 +21,25 @@ const regenerate = "pnpm openapi";
 
 // Every Api the onboarding package exports, found by its `kind` (@alchemy.run/domain/src/Api.ts:1108), so a new one
 // without a document fails. Vitest expands `import.meta.glob` (vite/types/importMeta.d.ts:29).
-const apis = Array.filter(
-  Array.flatMap(
-    Record.values(
-      import.meta.glob<globalThis.Record<string, unknown>>("../../../packages/onboarding/src/**/*.ts", { eager: true }),
-    ),
-    Record.values,
+const apis = Function.pipe(
+  import.meta.glob<globalThis.Record<string, unknown>>("../../../packages/onboarding/src/**/*.ts", { eager: true }),
+  Record.values,
+  Array.flatMap(Record.values),
+  Array.filter(
+    (
+      value,
+    ): value is { readonly apiName: string; readonly group: { readonly requests: ReadonlyMap<string, unknown> } } =>
+      Predicate.hasProperty(value, "kind") &&
+      value.kind === "Api" &&
+      Predicate.hasProperty(value, "apiName") &&
+      Predicate.hasProperty(value, "group"),
   ),
-  (value): value is { readonly apiName: string; readonly group: { readonly requests: ReadonlyMap<string, unknown> } } =>
-    Predicate.hasProperty(value, "kind") &&
-    value.kind === "Api" &&
-    Predicate.hasProperty(value, "apiName") &&
-    Predicate.hasProperty(value, "group"),
 );
 
 // The requests each Api serves, by the name `toHttpApi` takes.
-const served = Array.map(apis, ({ apiName, group }) => ({
-  apiName,
-  requests: Array.fromIterable(group.requests.keys()),
+const served = Array.map(apis, (api) => ({
+  apiName: api.apiName,
+  requests: Array.fromIterable(api.group.requests.keys()),
 }));
 
 const methods: ReadonlyArray<OpenApi.OpenAPISpecMethodName> = [
@@ -65,7 +67,7 @@ const operationsOf = (spec: OpenApi.OpenAPISpec) =>
 
 // The documents follow the generator's order and the Apis the glob's, so both are compared by name.
 const byName = <A extends { readonly apiName: string }>(items: ReadonlyArray<A>) =>
-  Array.sortWith(items, ({ apiName }) => apiName, Order.String);
+  Array.sortWith(items, (item) => item.apiName, Order.String);
 
 const committed = Effect.fn("committed")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -77,33 +79,36 @@ const committed = Effect.fn("committed")(function* (file: string) {
 
 // The first line where the committed text and the generated one part, as `<line>: <committed> -> <generated>`.
 const firstDifference = (stored: string, generated: string) => {
-  const storedLines = String.split("\n")(stored);
-  const generatedLines = String.split("\n")(generated);
+  const storedLines = String.split(stored, "\n");
+  const generatedLines = String.split(generated, "\n");
   const count = Math.max(Array.length(storedLines), Array.length(generatedLines));
 
-  return Option.map(
+  return Function.pipe(
+    Array.range(0, count - 1),
     Array.findFirst(
-      Array.range(0, count - 1),
       (index) =>
         Array.get(storedLines, index).pipe(Option.getOrUndefined) !==
         Array.get(generatedLines, index).pipe(Option.getOrUndefined),
     ),
-    (index) =>
-      `${index + 1}: ${Option.getOrElse(Array.get(storedLines, index), () => "(end)")} -> ${Option.getOrElse(Array.get(generatedLines, index), () => "(end)")}`,
+    Option.map(
+      (index) =>
+        `${index + 1}: ${Option.getOrElse(Array.get(storedLines, index), () => "(end)")} -> ${Option.getOrElse(Array.get(generatedLines, index), () => "(end)")}`,
+    ),
   );
 };
 
-const operations = (apiName: string) => {
-  const named = Array.filter(documents, (document) => document.apiName === apiName);
-
-  return Array.flatMap(named, ({ spec }) =>
-    Array.map(operationsOf(spec), ({ method, path, operation }) => `${method} ${path} ${operation.operationId}`),
+const operations = (apiName: string) =>
+  Function.pipe(
+    documents,
+    Array.filter((document) => document.apiName === apiName),
+    Array.flatMap((document) =>
+      Array.map(operationsOf(document.spec), (entry) => `${entry.method} ${entry.path} ${entry.operation.operationId}`),
+    ),
   );
-};
 
 // A response without a description of its own reads as the generator's default, "Error", or as its error's bare
 // identifier (effect src/http-api/OpenApi.ts:443-447, :999-1001); neither holds a space, and a sentence does.
-const isMessage = (text: string) => String.includes(" ")(text);
+const isMessage = String.includes(" ");
 
 describe("the committed OpenAPI documents of the onboarding Apis", () => {
   it.layer(NodeServices.layer, { excludeTestServices: true })((live) => {
@@ -112,18 +117,17 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
         const files = yield* Effect.forEach(
           documents,
           (document) =>
-            Effect.map(
-              Effect.all([committed(document.file), textOf(document)], { concurrency: 1 }),
-              ([stored, text]) => ({
+            Effect.all([committed(document.file), textOf(document)], { concurrency: 1 }).pipe(
+              Effect.map(([stored, text]) => ({
                 file: document.file,
                 firstDifference: firstDifference(stored, text),
-              }),
+              })),
             ),
           { concurrency: 1 },
         );
 
         expect(files, `a committed document differs from the model; run \`${regenerate}\``).toStrictEqual(
-          Array.map(documents, ({ file }) => ({ file, firstDifference: Option.none() })),
+          Array.map(documents, (document) => ({ file: document.file, firstDifference: Option.none() })),
         );
       }),
     );
@@ -131,14 +135,14 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
 
   it("publish every Api the package exports, every request each serves, and nothing else", () => {
     expect(
-      Array.map(byName(documents), ({ apiName, spec }) => ({
-        apiName,
-        operations: Array.map(operationsOf(spec), ({ operation }) => operation.operationId),
+      Array.map(byName(documents), (document) => ({
+        apiName: document.apiName,
+        operations: Array.map(operationsOf(document.spec), (entry) => entry.operation.operationId),
       })),
     ).toStrictEqual(
-      Array.map(byName(served), ({ apiName, requests }) => ({
-        apiName,
-        operations: Array.map(requests, (request) => `${apiName}.${request}`),
+      Array.map(byName(served), (api) => ({
+        apiName: api.apiName,
+        operations: Array.map(api.requests, (request) => `${api.apiName}.${request}`),
       })),
     );
   });
@@ -170,19 +174,20 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
   it("describe every Api, every operation and every error response, but Domain's own ConsistencyTimeout and CommandIdReused", () => {
     const domainOwn = [Domain.ConsistencyTimeout.identifier, Domain.CommandIdReused.identifier];
 
-    const blankApis = Array.filter(documents, ({ spec }) => !isMessage(spec.info.description ?? ""));
+    const blankApis = Array.filter(documents, (document) => !isMessage(document.spec.info.description ?? ""));
 
-    const published = Array.flatMap(documents, ({ spec }) => operationsOf(spec));
+    const published = Array.flatMap(documents, (document) => operationsOf(document.spec));
 
-    const blankOperations = Array.filter(published, ({ operation }) => !isMessage(operation.description ?? ""));
+    const blankOperations = Array.filter(published, (entry) => !isMessage(entry.operation.description ?? ""));
 
-    const blankErrors = Array.flatMap(published, ({ operation }) =>
-      Array.flatMap(Record.toEntries(operation.responses), ([status, { description }]) => {
-        const parts = status === "200" ? [] : String.split(" | ")(description);
+    const blankErrors = Array.flatMap(published, (entry) =>
+      Array.flatMap(Record.toEntries(entry.operation.responses), ([status, response]) => {
+        const parts: ReadonlyArray<string> = status === "200" ? [] : String.split(response.description, " | ");
 
-        return Array.map(
-          Array.filter(parts, (part) => !Array.contains(domainOwn, part) && !isMessage(part)),
-          (part) => `${operation.operationId} ${status} ${part}`,
+        return Function.pipe(
+          parts,
+          Array.filter((part) => !Array.contains(domainOwn, part) && !isMessage(part)),
+          Array.map((part) => `${entry.operation.operationId} ${status} ${part}`),
         );
       }),
     );
@@ -193,8 +198,8 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
     // generator names each by its identifier. packages/onboarding/test/descriptions.test.ts lets the same classes
     // through.
     expect({
-      apis: Array.map(blankApis, ({ apiName }) => apiName),
-      operations: Array.map(blankOperations, ({ operation }) => operation.operationId),
+      apis: Array.map(blankApis, (document) => document.apiName),
+      operations: Array.map(blankOperations, (entry) => entry.operation.operationId),
       errors: blankErrors,
     }).toStrictEqual({
       apis: [],

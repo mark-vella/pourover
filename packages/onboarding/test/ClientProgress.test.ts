@@ -19,12 +19,13 @@ import type { Actor } from "@pourover/auth/Identity";
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { AccountWriteAbandoned } from "../src/Client/AbandonAccountResolution.command.ts";
 import { TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCaseSeq, ErasedThrough, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
-import { AccountResolutionRequestId, AccountWriteAttempt, firstAttempt } from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { CaseStore } from "../src/Client/CaseStore.external.ts";
 import { Churned } from "../src/Client/ChurnClient.command.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
+import type { ClientOnboardingState } from "../src/Client/ClientOnboardingState.ts";
 import { ClientProgress } from "../src/Client/ClientProgress.view.ts";
 import { OnboardingCompleted } from "../src/Client/CompleteOnboarding.command.ts";
 import { CaseErased } from "../src/Client/ConfirmCaseErased.command.ts";
@@ -71,9 +72,9 @@ const actors = {
 
 const SessionStub = Layer.succeed(
   Session,
-  Session.of((effect, { headers }) =>
-    Option.match(Record.get<string, Actor>(actors, headers["cookie"] ?? ""), {
-      onNone: () => Effect.fail(Unauthorized.make({})),
+  Session.of((effect, request) =>
+    Option.match(Record.get<string, Actor>(actors, request.headers["cookie"] ?? ""), {
+      onNone: () => Unauthorized.make({}),
       onSome: (actor) => Effect.provideService(effect, CurrentActor, actor),
     }),
   ),
@@ -84,23 +85,17 @@ const as = (cookie: string) => ({ headers: { cookie } });
 const sam = UserId.make("u-sam");
 
 const hostOnInMemory = Effect.fnUntraced(function* (platform: ReturnType<typeof InMemory.make>) {
-  const hosted = yield* Layer.build(
-    Onboarding.layer(
-      onboardingHandlers("retry", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-            AccountStatus.toLayer(
-              Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void }),
-            ),
-            erasesEveryCase,
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-          ),
-        ),
-      ),
-    ).pipe(Layer.provideMerge(SessionStub), Layer.provide(platform.layer)),
-  );
+  const hosted = yield* Onboarding.layer(
+    onboardingHandlers("retry", AccountCase.accountCaseTimings).pipe(
+      Layer.provide([
+        ReminderOffsets.layer,
+        ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+        AccountStatus.toLayer(Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void })),
+        erasesEveryCase,
+        AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+      ]),
+    ),
+  ).pipe(Layer.provideMerge(SessionStub), Layer.provide(platform.layer), Layer.build);
 
   yield* settle(platform.control);
 
@@ -125,7 +120,10 @@ describe("ClientProgress over the Onboarding model", () => {
 
       yield* settle(platform.control);
 
-      const pairs: globalThis.Array<readonly [unknown, unknown]> = [];
+      const pairs: globalThis.Array<{
+        readonly view: ClientOnboardingState | null;
+        readonly aggregate: ClientOnboardingState;
+      }> = [];
 
       const agreesAfter = Effect.fnUntraced(function* (receipt: { readonly stream: string; readonly version: number }) {
         yield* settle(platform.control);
@@ -133,7 +131,7 @@ describe("ClientProgress over the Onboarding model", () => {
         const snapshot = yield* api.ClientProgress.snapshot(sam, { ...as("session=sam"), atLeast: receipt });
         const aggregate = yield* onboardings.get(sam);
 
-        pairs.push([snapshot.state, aggregate]);
+        pairs.push({ view: snapshot.state, aggregate });
       });
 
       const saved = yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
@@ -157,7 +155,7 @@ describe("ClientProgress over the Onboarding model", () => {
 
       yield* Fiber.interrupt(watching);
 
-      Array.forEach(pairs, ([view, aggregate]) => expect(view).toStrictEqual(aggregate));
+      Array.forEach(pairs, (pair) => expect(pair.view).toStrictEqual(pair.aggregate));
 
       expect({
         untouched,
@@ -183,10 +181,12 @@ describe("ClientProgress over the Onboarding model", () => {
       yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
       yield* settle(platform.control);
 
-      const firstFrame = (cookie: { readonly headers: { readonly cookie?: string } }) =>
+      type CookieHeaders = { readonly headers: { readonly cookie?: string | undefined } };
+
+      const firstFrame = (cookie: CookieHeaders) =>
         api.ClientProgress.watch(sam, cookie).pipe(Stream.take(1), Stream.runCollect, Effect.flip);
 
-      const firstEvent = (cookie: { readonly headers: { readonly cookie?: string } }) =>
+      const firstEvent = (cookie: CookieHeaders) =>
         api.ClientProgress.events(sam, cookie).pipe(Stream.take(1), Stream.runCollect, Effect.flip);
 
       const foreignGet = yield* api.ClientProgress.get(sam, as("session=alex")).pipe(Effect.flip);
@@ -227,7 +227,7 @@ describe("ClientProgress over the Onboarding model", () => {
 });
 
 const story = Story.make(Onboarding, {
-  layer: onboardingHandlers("record", accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
+  layer: onboardingHandlers("record", AccountCase.accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
   stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore],
 });
 
@@ -235,13 +235,13 @@ const ref = ClientOnboarding.ref("u-sam");
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
-const secondAttempt = AccountWriteAttempt.make(2);
+const secondAttempt = AccountWriteOutcome.AccountWriteAttempt.make(2);
 
-const retry = AccountResolutionRequestId.make("retry-1");
+const retry = AccountWriteOutcome.AccountResolutionRequestId.make("retry-1");
 
 const openedAt = at("2026-10-27T10:00:05Z");
 
-const opened = AccountCaseSeq.make(4);
+const opened = AccountCase.AccountCaseSeq.make(4);
 
 const submitted: ReadonlyArray<ClientOnboardingEvent> = [
   ProfileSaved.make({ profile }),
@@ -253,23 +253,31 @@ const histories = {
   started: [OnboardingStarted.make({ at: at("2026-10-27T08:30:00Z") })],
   completed: [
     ...submitted,
-    SubmissionRepeated.make({ at: at("2026-10-27T10:00:10Z"), attempt: firstAttempt }),
-    AccountWriteRechecked.make({ at: at("2026-10-27T10:02:00Z"), attempt: firstAttempt }),
+    SubmissionRepeated.make({ at: at("2026-10-27T10:00:10Z"), attempt: AccountWriteOutcome.firstAttempt }),
+    AccountWriteRechecked.make({ at: at("2026-10-27T10:02:00Z"), attempt: AccountWriteOutcome.firstAttempt }),
     OnboardingCompleted.make({ at: at("2026-10-27T10:02:30Z") }),
   ],
   abandoned: [
     ...submitted,
-    AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
+    AccountResolutionRequired.make({
+      at: openedAt,
+      attempt: AccountWriteOutcome.firstAttempt,
+      reason: "missing-user",
+    }),
     AccountWriteRetried.make({ at: at("2026-10-28T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
     AccountResolutionRequired.make({ at: at("2026-10-28T09:00:05Z"), attempt: secondAttempt, reason: "missing-user" }),
     AccountWriteAbandoned.make({ at: at("2026-10-29T09:00:00Z"), attempt: secondAttempt, requestId: retry }),
   ],
   caseErased: [
     ...submitted,
-    AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" }),
+    AccountResolutionRequired.make({
+      at: openedAt,
+      attempt: AccountWriteOutcome.firstAttempt,
+      reason: "missing-user",
+    }),
     AccountCaseReviewDue.make({ stage: "review", openedSeq: opened, openedAt }),
     AccountCaseExpired.make({ at: at("2026-11-26T10:00:05Z"), openedSeq: opened, openedAt, outcome: "unresolved" }),
-    CaseErased.make({ at: at("2026-11-26T10:00:06Z"), through: ErasedThrough.make(6) }),
+    CaseErased.make({ at: at("2026-11-26T10:00:06Z"), through: AccountCase.ErasedThrough.make(6) }),
   ],
   churnedAndExpired: [
     OnboardingStarted.make({ at: at("2026-10-27T08:30:00Z") }),
@@ -286,27 +294,27 @@ const histories = {
 const namedHistories: ReadonlyArray<readonly [string, ReadonlyArray<ClientOnboardingEvent>]> =
   Record.toEntries(histories);
 
-const prefixes = Array.flatMap(namedHistories, ([name, events]) =>
-  Array.map(Array.range(1, events.length), (length) => ({
-    name: `${name} through event ${length}`,
-    events: Array.take(events, length),
+const prefixes = Array.flatMap(namedHistories, (entry) =>
+  Array.map(Array.range(1, entry[1].length), (length) => ({
+    name: `${entry[0]} through event ${length}`,
+    events: Array.take(entry[1], length),
   })),
 );
 
 describe("ClientProgress folds what the aggregate folds", () => {
   it("covers every event the aggregate records", () => {
-    const recorded = new Set(Array.flatMap(namedHistories, ([, events]) => Array.map(events, (event) => event._tag)));
+    const recorded = new Set(Array.flatMap(namedHistories, (entry) => Array.map(entry[1], (event) => event._tag)));
 
     expect(Array.sort(recorded, Order.String)).toStrictEqual(
       Array.sort(Record.keys(ClientOnboarding.definition.evolve), Order.String),
     );
   });
 
-  it.effect.each(prefixes)("holds the aggregate's state after $name", ({ events }) => {
-    const seen: globalThis.Array<unknown> = [];
+  it.effect.each(prefixes)("holds the aggregate's state after $name", (prefix) => {
+    const seen: globalThis.Array<ClientOnboardingState> = [];
 
     return story(
-      Story.given(ref, ...events),
+      Story.given(ref, ...prefix.events),
       Story.state(ref, (state) => void seen.push(state)),
       Story.view(ClientProgress, ref, (state) => expect(state).toStrictEqual(seen[0])),
     );

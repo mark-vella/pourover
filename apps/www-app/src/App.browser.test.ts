@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -24,11 +25,20 @@ import { App, appProps } from "./App.ts";
 import { ApplicationRouter } from "./router.ts";
 import { AuthSession, type AuthSessionService } from "./service/AuthSession.ts";
 import { Onboarding, type OnboardingService } from "./service/Onboarding.ts";
-import { clientOnInMemory, sam, samActor, signedInAsSam, signedInAt, signedOut } from "./testing/hostedOnboarding.ts";
+import * as HostedOnboarding from "./testing/hostedOnboarding.ts";
 
 type OnboardingClient = typeof ClientOnboardingApi.Client.Service;
 
-/** Runs `effect` in what `layer` builds, for this test's scope. */
+type SignOutWait = Option.Option<Deferred.Deferred<void>>;
+
+type StartEffect = ReturnType<OnboardingService["start"]>;
+
+type ServicesOptions = Readonly<{
+  session?: Layer.Layer<Session> | undefined;
+  maybeSignOut?: SignOutWait | undefined;
+  start?: ((started: StartEffect) => StartEffect) | undefined;
+}>;
+
 const within =
   <ROut, E2, RIn>(layer: Layer.Layer<ROut, E2, RIn>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -38,7 +48,6 @@ const unused = Effect.die("not used by this test");
 
 const notFound = (path: string) => `The path "${path}" was not found.`;
 
-/** Each start and end of the page's watch, in order, with the address it started at. */
 class WatchRuns extends Context.Service<WatchRuns, Queue.Queue<string>>()(
   "@pourover/www-app/App.browser.test/WatchRuns",
 ) {}
@@ -56,19 +65,22 @@ const authSession = (current: AuthSessionService["current"], signOut: AuthSessio
     changePassword: () => unused,
   });
 
-/** The real onboarding model on a platform of its own, its watch recorded in `WatchRuns`. */
-const hosted = (session: Layer.Layer<Session>, signOut: Option.Option<Deferred.Deferred<void>>) =>
+const hosted = (session: Layer.Layer<Session>, maybeSignOut: SignOutWait) =>
   Layer.effect(
     ClientOnboardingApi.Client,
     Effect.gen(function* () {
       const runs = yield* WatchRuns;
-      const context = yield* Layer.build(clientOnInMemory(session, InMemory.make({ now: () => signedInAt + 60_000 })));
+
+      const context = yield* Layer.build(
+        HostedOnboarding.clientOnInMemory(session, InMemory.make({ now: () => HostedOnboarding.signedInAt + 60_000 })),
+      );
+
       const client = Context.get(context, ClientOnboardingApi.Client);
 
       const ended = Effect.gen(function* () {
-        const answered = yield* Effect.transposeOption(Option.map(signOut, Deferred.isDone));
+        const maybeAnswered = yield* Effect.transposeOption(Option.map(maybeSignOut, Deferred.isDone));
 
-        const run = Option.match(answered, {
+        const run = Option.match(maybeAnswered, {
           onNone: () => "ended",
           onSome: (done) => `ended, sign-out answered: ${done}`,
         });
@@ -90,26 +102,21 @@ const hosted = (session: Layer.Layer<Session>, signOut: Option.Option<Deferred.D
     }),
   );
 
-/** The app's services over the real onboarding model, as `services.ts` composes them for the browser. */
-const services = (
-  current: AuthSessionService["current"],
-  session: Layer.Layer<Session> = signedInAsSam,
-  signOut: Option.Option<Deferred.Deferred<void>> = Option.none(),
-  start: (started: ReturnType<OnboardingService["start"]>) => ReturnType<OnboardingService["start"]> = (started) =>
-    started,
-) =>
-  Layer.mergeAll(
+const services = (current: AuthSessionService["current"], options: ServicesOptions = {}) => {
+  const { session = HostedOnboarding.signedInAsSam, maybeSignOut = Option.none(), start = Function.identity } = options;
+
+  return Layer.mergeAll(
     authSession(
       current,
-      Option.match(signOut, { onNone: () => Effect.void, onSome: (answered) => Deferred.await(answered) }),
+      Option.match(maybeSignOut, { onNone: () => Effect.void, onSome: (answered) => Deferred.await(answered) }),
     ),
     Layer.effect(
       Onboarding,
       Effect.map(Onboarding.make, (real) => ({ ...real, start: (input) => start(real.start(input)) })),
-    ).pipe(Layer.provideMerge(hosted(session, signOut))),
+    ).pipe(Layer.provideMerge(hosted(session, maybeSignOut))),
   ).pipe(Layer.provideMerge(Layer.effect(WatchRuns, Queue.unbounded<string>())));
+};
 
-/** Mounts the app at `path` in this document, as the entry does, on the app's own browser Router. */
 const openAt = Effect.fnUntraced(function* (path: string) {
   const container = yield* Effect.acquireRelease(
     Effect.sync(() => {
@@ -134,10 +141,9 @@ const openAt = Effect.fnUntraced(function* (path: string) {
   return container;
 });
 
-/** Completes once the container shows `text`, recording into `seen` what it shows after each change until then. */
 const shows = (container: Element, text: string, seen: globalThis.Array<string> = []) =>
   Effect.callback<void>((resume) => {
-    const isShown = () => String.includes(text)(container.textContent);
+    const isShown = () => Function.pipe(container.textContent, String.includes(text));
 
     const observer = new MutationObserver(() => {
       seen.push(container.textContent);
@@ -158,18 +164,15 @@ const shows = (container: Element, text: string, seen: globalThis.Array<string> 
     return Effect.sync(() => observer.disconnect());
   });
 
-const click = (container: Element, selector: string, text: string) =>
-  Effect.flatMap(
-    Effect.fromOption(
-      Array.findFirst(
-        Array.fromIterable(container.querySelectorAll<HTMLElement>(selector)),
-        (candidate) => String.trim(candidate.textContent) === text,
-      ),
-    ),
-    (target) => Effect.sync(() => target.click()),
+const click = (container: Element, target: { readonly selector: string; readonly text: string }) =>
+  Function.pipe(
+    container.querySelectorAll<HTMLElement>(target.selector),
+    Array.fromIterable,
+    Array.findFirst((candidate) => String.trim(candidate.textContent) === target.text),
+    Effect.fromOption,
+    Effect.flatMap((element) => Effect.sync(() => element.click())),
   );
 
-/** The address changes without a link, as through back, forward or a typed address. */
 const browseTo = (path: string) =>
   Effect.sync(() => {
     window.history.pushState(null, "", path);
@@ -182,13 +185,13 @@ const nextRun = Effect.gen(function* () {
   return yield* Queue.take(runs);
 });
 
-const signedIn = Effect.succeedSome(samActor);
+const signedIn = Effect.succeedSome(HostedOnboarding.samActor);
 
 describe("the progress watch", () => {
   it.live("runs only on the onboarding page: it ends when the client leaves and starts again on return", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding({ userId: sam });
+      yield* client.StartOnboarding({ userId: HostedOnboarding.sam });
 
       const app = yield* openAt("/onboarding");
       const onOnboarding = yield* nextRun;
@@ -198,11 +201,11 @@ describe("the progress watch", () => {
       const onMissing = yield* nextRun;
       yield* shows(app, notFound("/missing"));
 
-      yield* click(app, "a", "Go to onboarding");
+      yield* click(app, { selector: "a", text: "Go to onboarding" });
       const onReturn = yield* nextRun;
       yield* shows(app, "Tell us about you");
 
-      yield* click(app, "a", "Account");
+      yield* click(app, { selector: "a", text: "Account" });
       const onAccount = yield* nextRun;
       yield* shows(app, "Signed in as sam@example.com");
 
@@ -220,7 +223,7 @@ describe("the progress watch", () => {
       const app = yield* openAt("/missing");
       yield* shows(app, notFound("/missing"));
 
-      yield* click(app, "a", "Go to onboarding");
+      yield* click(app, { selector: "a", text: "Go to onboarding" });
       const first = yield* nextRun;
 
       expect(first).toBe("started u-sam at /onboarding");
@@ -235,7 +238,7 @@ describe("the progress watch", () => {
         const app = yield* openAt("/onboarding");
         const onOnboarding = yield* nextRun;
 
-        yield* click(app, "button", "Sign Out");
+        yield* click(app, { selector: "button", text: "Sign Out" });
         yield* shows(app, "Signing out...");
         yield* Deferred.succeed(answered, undefined);
         const onSignedOut = yield* nextRun;
@@ -245,7 +248,7 @@ describe("the progress watch", () => {
           onOnboarding: "started u-sam at /onboarding",
           onSignedOut: "ended, sign-out answered: true",
         });
-      }).pipe(Effect.scoped, within(services(signedIn, signedInAsSam, Option.some(answered))));
+      }).pipe(Effect.scoped, within(services(signedIn, { maybeSignOut: Option.some(answered) })));
     }),
   );
 
@@ -267,7 +270,10 @@ describe("the progress watch", () => {
     }).pipe(
       Effect.scoped,
       within(
-        services(signedIn, signedOut, Option.none(), () => Effect.succeed({ state: "not-started", next: ["profile"] })),
+        services(signedIn, {
+          session: HostedOnboarding.signedOut,
+          start: () => Effect.succeed({ state: "not-started", next: ["profile"] }),
+        }),
       ),
     ),
   );
@@ -278,10 +284,10 @@ describe("the progress watch", () => {
       yield* shows(app, "Tell us about you");
       const before = window.history.length;
 
-      yield* click(app, "a", "Account");
+      yield* click(app, { selector: "a", text: "Account" });
       yield* shows(app, "Signed in as sam@example.com");
-      yield* click(app, "a", "Account");
-      yield* click(app, "a", "Pourover");
+      yield* click(app, { selector: "a", text: "Account" });
+      yield* click(app, { selector: "a", text: "Pourover" });
       yield* shows(app, "Tell us about you");
 
       expect({ added: window.history.length - before, path: window.location.pathname }).toStrictEqual({
@@ -294,17 +300,17 @@ describe("the progress watch", () => {
   it.live("a watch that sees the account deleted elsewhere lands on the deleted notice", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding({ userId: sam });
+      yield* client.StartOnboarding({ userId: HostedOnboarding.sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");
 
-      yield* client.DeleteAccount({ userId: sam });
+      yield* client.DeleteAccount({ userId: HostedOnboarding.sam });
       yield* shows(app, "Your account has been deleted.");
 
       expect({
-        home: String.includes("Welcome to Pourover")(app.textContent),
-        onboarding: String.includes("Tell us about you")(app.textContent),
+        home: Function.pipe(app.textContent, String.includes("Welcome to Pourover")),
+        onboarding: Function.pipe(app.textContent, String.includes("Tell us about you")),
         path: window.location.pathname,
       }).toStrictEqual({ home: true, onboarding: false, path: "/" });
     }).pipe(Effect.scoped, within(services(signedIn))),
@@ -313,7 +319,7 @@ describe("the progress watch", () => {
   it.live("a display name typed but not saved is still in its field after the client visits the account page", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding({ userId: sam });
+      yield* client.StartOnboarding({ userId: HostedOnboarding.sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");
@@ -324,9 +330,9 @@ describe("the progress watch", () => {
         typed.value = "Sam Draft";
         typed.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      yield* click(app, "a", "Account");
+      yield* click(app, { selector: "a", text: "Account" });
       yield* shows(app, "Signed in as sam@example.com");
-      yield* click(app, "a", "Pourover");
+      yield* click(app, { selector: "a", text: "Pourover" });
       yield* shows(app, "Tell us about you");
 
       const shown = yield* Effect.fromNullishOr(app.querySelector<HTMLInputElement>("#display-name"));
@@ -338,27 +344,31 @@ describe("the progress watch", () => {
   it.live("returning to onboarding commits no screen from before the client left: loading shows first", () =>
     Effect.gen(function* () {
       const client = yield* ClientOnboardingApi.Client;
-      yield* client.StartOnboarding({ userId: sam });
+      yield* client.StartOnboarding({ userId: HostedOnboarding.sam });
 
       const app = yield* openAt("/onboarding");
       yield* shows(app, "Tell us about you");
-      yield* click(app, "a", "Account");
+      yield* click(app, { selector: "a", text: "Account" });
       yield* shows(app, "Signed in as sam@example.com");
 
       // Every microtask checkpoint after a DOM change, which comes before any paint, records what the app shows.
       const seen: globalThis.Array<string> = [];
       const returned = yield* Effect.forkScoped(shows(app, "Tell us about you", seen), { startImmediately: true });
 
-      yield* click(app, "a", "Pourover");
+      yield* click(app, { selector: "a", text: "Pourover" });
       yield* Fiber.join(returned);
 
-      const shownOnReturn = Array.map(seen, (text) =>
-        String.includes("Tell us about you")(text)
-          ? "profile"
-          : String.includes("Loading your onboarding...")(text)
-            ? "loading"
-            : "other",
-      );
+      const shownOnReturn = Array.map(seen, (text) => {
+        if (Function.pipe(text, String.includes("Tell us about you"))) {
+          return "profile";
+        }
+
+        if (Function.pipe(text, String.includes("Loading your onboarding..."))) {
+          return "loading";
+        }
+
+        return "other";
+      });
 
       expect(Array.dedupeAdjacent(shownOnReturn)).toStrictEqual(["loading", "profile"]);
     }).pipe(Effect.scoped, within(services(signedIn))),
@@ -421,12 +431,12 @@ describe("a reset token in the address", () => {
         ...Array.flatMap(consoles, (spy) =>
           Array.map(spy.mock.calls, (call) => Array.join(Array.map(call, globalThis.String), " ")),
         ),
-        Exit.match(opened, { onFailure: Cause.pretty, onSuccess: ({ title }) => title }),
+        Exit.match(opened, { onFailure: Cause.pretty, onSuccess: (result) => result.title }),
       ];
 
       expect({
         opened: Exit.isSuccess(opened),
-        address: Exit.match(opened, { onFailure: () => "", onSuccess: ({ address }) => address }),
+        address: Exit.match(opened, { onFailure: () => "", onSuccess: (result) => result.address }),
         withMarker: Array.filter(printed, String.includes(marker)),
       }).toStrictEqual({ opened: true, address: landing.at, withMarker: [] });
     }),

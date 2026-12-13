@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 const review =
   "The vendored Domain Durable Object queue changed how its drain deletes a processed row or lets go of its lease. " +
@@ -15,32 +15,30 @@ const review =
   "queue case passes without them. Keep the erasure hunks and the patch entry until their own check retires them " +
   "(docs/guides/domain-jurisdiction-patch.md).";
 
-describe("@alchemy.run/domain queue lease patch", () => {
-  it.layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect(
-      "is still needed: the vendored queue deletes each row and its lease without checking that its drain holds it",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const root = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
+it.layer(NodeServices.layer)((withFiles) => {
+  withFiles.effect(
+    "is still needed: the vendored queue deletes each row and its lease without checking that its drain holds it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* path.fromFileUrl(new URL("../../../repos/alchemy/packages/", import.meta.url));
 
-          const host = yield* fs.readFileString(path.join(root, "domain/src/DurableObjects.ts"));
-          const queueSource = /const queue = Effect\.fn\(function\* <Row>\(.*?\n\/\/ ----/su.exec(host)?.[0] ?? "";
+        const host = yield* fs.readFileString(path.join(root, "domain/src/DurableObjects.ts"));
+        const queueSource = /const queue = Effect\.fn\(function\* <Row>\(.*?\n\/\/ ----/su.exec(host)?.[0] ?? "";
 
-          const acknowledgesBlindly = /yield\* process\(row\);\s*yield\* state\.storage\.delete\(key\);/u.test(
-            queueSource,
-          );
+        const acknowledgesBlindly = /yield\* process\(row\);\s*yield\* state\.storage\.delete\(key\);/u.test(
+          queueSource,
+        );
 
-          const releasesBlindly = /Effect\.ensuring\(state\.storage\.delete\(lease\)\.pipe\(Effect\.ignore\)\)/u.test(
-            queueSource,
-          );
+        const releasesBlindly = /Effect\.ensuring\(state\.storage\.delete\(lease\)\.pipe\(Effect\.ignore\)\)/u.test(
+          queueSource,
+        );
 
-          expect({ acknowledgesBlindly, releasesBlindly }, review).toStrictEqual({
-            acknowledgesBlindly: true,
-            releasesBlindly: true,
-          });
-        }),
-    );
-  });
+        expect({ acknowledgesBlindly, releasesBlindly }, review).toStrictEqual({
+          acknowledgesBlindly: true,
+          releasesBlindly: true,
+        });
+      }),
+  );
 });

@@ -1,6 +1,6 @@
 import type * as Html from "effect/ui/html/Html";
 
-/** The 404 page each shell shows for an address no route names, with a link back to the shell's own start. */
+/** Renders the 404 page for an unmatched route, linking back to the active shell's start route. */
 export const NotFound = <M>(
   h: Html.H<M>,
   options: { readonly path: string; readonly backHref: string; readonly backText: string },

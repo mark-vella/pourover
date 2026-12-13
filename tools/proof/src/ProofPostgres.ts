@@ -40,6 +40,7 @@ const postgresVariables: Record.ReadonlyRecord<string, (port: number) => string>
 // runner's process only when its own world is the same (sweep, below).
 const stageLabel = "pourover.proof.stage";
 
+/** Docker container label recording the runner process id that started a proof Postgres container. */
 export const runnerLabel = "pourover.proof.runner";
 
 const worldLabel = "pourover.proof.world";
@@ -50,11 +51,13 @@ const stackName = "PouroverProofPostgres";
 // @alchemy.run/docker/src/Container.ts:927-943), so the sweep selects only containers this stack made.
 const stackLabel = `alchemy::stack=${stackName}`;
 
+/** Failure raised when the Docker daemon does not answer a version check. */
 export class DockerUnavailable extends Schema.TaggedError<DockerUnavailable, { readonly brand: unique symbol }>()(
   "DockerUnavailable",
   { message: Schema.String },
 ) {}
 
+/** Failure raised when a proof Postgres container fails to start or become healthy. */
 export class PostgresNotStarted extends Schema.TaggedError<PostgresNotStarted, { readonly brand: unique symbol }>()(
   "PostgresNotStarted",
   { container: Schema.String, message: Schema.String },
@@ -81,7 +84,7 @@ type ProofPostgresService = {
   }) => Effect.Effect<StartedPostgres, PostgresNotStarted, Scope.Scope>;
 };
 
-const firstLine = (text: string) => Array.headNonEmpty(String.split("\n")(String.trim(text)));
+const firstLine = Function.flow(String.trim, String.split("\n"), Array.headNonEmpty);
 
 // Docker's own words for a failed Docker call, such as "removal of container … is already in progress".
 const dockerReason = (error: PlatformError.PlatformError) => firstLine(error.reason.description ?? error.message);
@@ -103,12 +106,7 @@ const messageOf = (cause: Cause.Cause<unknown>) => {
 // container. "127.0.0.1:" as the external port publishes it on loopback only, at a port Docker picks: the provider
 // passes it on as `-p 127.0.0.1::5432/tcp` (@alchemy.run/docker/src/Container.ts:1059-1066), and reports the port Docker
 // assigned (toPortAttributes, :1647-1658).
-const postgresStack = ({
-  container,
-  stage,
-  world,
-  rows,
-}: {
+const postgresStack = (input: {
   readonly container: string;
   readonly stage: string;
   readonly world: string;
@@ -116,17 +114,17 @@ const postgresStack = ({
 }) =>
   Alchemy.Stack(
     stackName,
-    { providers: Docker.providers(), state: Layer.succeed(State, InMemoryService(rows)) },
+    { providers: Docker.providers(), state: Layer.succeed(State, InMemoryService(input.rows)) },
     Effect.gen(function* () {
       const image = yield* Docker.RemoteImage("postgres-image", { name: "postgres", tag: "18", alwaysPull: false });
 
       const postgres = yield* Docker.Container("postgres", {
-        name: container,
+        name: input.container,
         image,
         environment: { POSTGRES_HOST_AUTH_METHOD: "trust", POSTGRES_DB: "backend_test" },
         ports: [{ external: "127.0.0.1:", internal: 5432 }],
         tmpfs: [{ path: "/var/lib/postgresql" }],
-        labels: { [stageLabel]: stage, [runnerLabel]: `${process.pid}`, [worldLabel]: world },
+        labels: { [stageLabel]: input.stage, [runnerLabel]: `${process.pid}`, [worldLabel]: input.world },
         // The image opens TCP only after its first-start initialisation, which created backend_test.
         healthcheck: {
           cmd: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d backend_test"],
@@ -157,6 +155,7 @@ type DockerDeadlines = {
   readonly progress: Duration.Duration;
 };
 
+/** Default timeouts for Docker version checks, image pulls, container creation, and container removal. */
 export const dockerDeadlines: DockerDeadlines = {
   answer: Duration.seconds(10),
   pull: Duration.minutes(10),
@@ -169,9 +168,7 @@ const readyWithin = Duration.seconds(90);
 
 const imageRef = "postgres:18";
 
-// What makes a process id mean one process: the kernel's boot and the process-id namespace on Linux, read without
-// privilege from /proc; the boot session on macOS, which has no process-id namespaces. None where neither can be read,
-// and then the sweep removes nothing.
+/** Effect reading the kernel boot and PID-namespace identifier that scopes process-id liveness checks. */
 export const readWorld = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -200,6 +197,7 @@ export const readWorld = Effect.gen(function* () {
 
 const noWorld = "unknown";
 
+/** Service that checks Docker availability and manages ephemeral Postgres 18 containers for proof runs. */
 export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresService>()(
   "@pourover/proof/ProofPostgres",
   {
@@ -207,7 +205,7 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
       const fs = yield* FileSystem.FileSystem;
       // Alchemy's Docker CLI client, the one its providers run (DOCKER_BIN picks another binary).
       const dockerClient = yield* Layer.build(Docker.dockerLive());
-      const world = yield* readWorld;
+      const maybeWorld = yield* readWorld;
 
       const withDocker = <A, E>(effect: Effect.Effect<A, E, Docker.Docker>) =>
         Effect.provideContext(effect, dockerClient);
@@ -222,7 +220,7 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
         Effect.mapError((error) => DockerUnavailable.make({ message: dockerReason(error) })),
         Effect.timeoutOrElse({
           duration: deadlines.answer,
-          orElse: () => Effect.fail(DockerUnavailable.make({ message: noAnswer })),
+          orElse: () => DockerUnavailable.make({ message: noAnswer }),
         }),
         Effect.withSpan("Proof.ProofPostgres.check"),
       );
@@ -254,10 +252,11 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
           );
 
         const found = Function.pipe(
-          String.split("\n")(listed.stdout),
+          listed.stdout,
+          String.split("\n"),
           Array.filter((line) => String.trim(line) !== ""),
           Array.map((line) => {
-            const [id, name = "", runner = "", from = ""] = String.split("\t")(line);
+            const [id, name = "", runner = "", from = ""] = String.split(line, "\t");
 
             return { id, name, runner, from };
           }),
@@ -265,16 +264,18 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
 
         const outcomes = yield* Effect.forEach(
           found,
-          ({ id, name, runner, from }) =>
+          (entry) =>
             Effect.gen(function* () {
+              const { id, name, runner, from } = entry;
+
               const kept = (reason: string) =>
                 Console.error(
                   `proof: kept container ${name} (${id}) of another run: ${reason}, so this run cannot tell whether it still runs. If no run uses it, remove it: docker rm -f ${id}`,
                 ).pipe(Effect.as("kept" as const));
 
-              if (!Option.contains(world, from)) {
+              if (!Option.contains(maybeWorld, from)) {
                 return yield* kept(
-                  `its runner, process ${runner}, ran in ${from === "" ? "no recorded world" : from}, not in this run's ${Option.getOrElse(world, () => "unreadable world")}`,
+                  `its runner, process ${runner}, ran in ${from === "" ? "no recorded world" : from}, not in this run's ${Option.getOrElse(maybeWorld, () => "unreadable world")}`,
                 );
               }
 
@@ -339,9 +340,7 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
             Effect.timeoutOrElse({
               duration: readyWithin,
               orElse: () =>
-                Effect.fail(
-                  PostgresNotStarted.make({ container, message: `not ready within ${Duration.format(readyWithin)}` }),
-                ),
+                PostgresNotStarted.make({ container, message: `not ready within ${Duration.format(readyWithin)}` }),
             }),
           ),
         );
@@ -379,26 +378,22 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
           Effect.timeoutOrElse({
             duration: deadlines.pull,
             orElse: () =>
-              Effect.fail(
-                PostgresNotStarted.make({
-                  container,
-                  message: `${imageRef} was not pulled within ${Duration.format(deadlines.pull)}`,
-                }),
-              ),
+              PostgresNotStarted.make({
+                container,
+                message: `${imageRef} was not pulled within ${Duration.format(deadlines.pull)}`,
+              }),
           }),
           Effect.withSpan("Proof.ProofPostgres.pull"),
         );
 
-      const start = Effect.fn("Proof.ProofPostgres.start")(function* ({
-        stage,
-        variables,
-      }: {
+      const start = Effect.fn("Proof.ProofPostgres.start")(function* (input: {
         readonly stage: string;
         readonly variables: ReadonlyArray<string>;
       }) {
+        const { stage, variables } = input;
         const container = `pourover-proof-${stage}`;
         const rows = {};
-        const stack = postgresStack({ container, stage, world: Option.getOrElse(world, () => noWorld), rows });
+        const stack = postgresStack({ container, stage, world: Option.getOrElse(maybeWorld, () => noWorld), rows });
 
         // An interrupt stays one, and a PostgresNotStarted keeps its own message.
         const failed = (cause: Cause.Cause<unknown>) => {
@@ -408,11 +403,9 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
 
           const error = Cause.squash(cause);
 
-          return Effect.fail(
-            Schema.is(PostgresNotStarted)(error)
-              ? error
-              : PostgresNotStarted.make({ container, message: messageOf(cause) }),
-          );
+          return Schema.is(PostgresNotStarted)(error)
+            ? error
+            : PostgresNotStarted.make({ container, message: messageOf(cause) });
         };
 
         // Alchemy's runtime folder goes to a temporary folder of the run's, not to .alchemy in the working directory
@@ -430,9 +423,9 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
         // attributes, whose container Alchemy looks up by its name and removes
         // (repos/alchemy/packages/alchemy/src/Apply.ts:2241-2300), and a container already gone counts as removed
         // (@alchemy.run/docker/src/Container.ts:769-773).
-        const remove = Effect.scoped(
-          Effect.flatMap(Alchemist.plan({ stack, stage, operation: "destroy" }), Alchemist.apply),
-        ).pipe(
+        const remove = Alchemist.plan({ stack, stage, operation: "destroy" }).pipe(
+          Effect.flatMap(Alchemist.apply),
+          Effect.scoped,
           Effect.provideContext(alchemist),
           Effect.timeoutOrElse({
             duration: deadlines.remove,
@@ -461,25 +454,24 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
         // has made the container, which then stays (measured: 4 of 5 interrupts in the first 2.2 seconds). So an
         // interrupt waits for the deploy, and the finalizer then removes it. The deadline still ends a Docker call
         // that never returns: timeoutOrElse races it in an interruptible fiber (effect/src/internal/effect.ts:1863).
-        const output = yield* Effect.scoped(
-          Effect.flatMap(Alchemist.plan({ stack, stage, operation: "deploy" }), Alchemist.apply),
-        ).pipe(
+        const output = yield* Alchemist.plan({ stack, stage, operation: "deploy" }).pipe(
+          Effect.flatMap(Alchemist.apply),
+          Effect.scoped,
           Effect.provideContext(alchemist),
           Effect.timeoutOrElse({
             duration: deadlines.make,
             orElse: () =>
-              Effect.fail(
-                PostgresNotStarted.make({
-                  container,
-                  message: `Docker did not make the container within ${Duration.format(deadlines.make)}`,
-                }),
-              ),
+              PostgresNotStarted.make({
+                container,
+                message: `Docker did not make the container within ${Duration.format(deadlines.make)}`,
+              }),
           }),
           Effect.uninterruptible,
           Effect.catchCause(failed),
         );
 
-        const port = yield* Effect.fromOption(Record.get(output.ports, "5432/tcp")).pipe(
+        const port = yield* Record.get(output.ports, "5432/tcp").pipe(
+          Effect.fromOption,
           Effect.mapError(() =>
             PostgresNotStarted.make({ container, message: "Docker reported no port for 5432/tcp" }),
           ),
@@ -487,13 +479,15 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
 
         yield* healthy(container).pipe(Effect.catchCause(failed));
 
-        const urls = Record.fromEntries(
-          Array.flatMap(variables, (name) =>
+        const urls = Function.pipe(
+          variables,
+          Array.flatMap((name) =>
             Option.match(Record.get(postgresVariables, name), {
               onNone: () => [],
               onSome: (url) => [[name, url(port)] as const],
             }),
           ),
+          Record.fromEntries,
         );
 
         return { container, port, image: output.image, urls } satisfies StartedPostgres;
@@ -503,7 +497,9 @@ export class ProofPostgres extends Context.Service<ProofPostgres, ProofPostgresS
     }),
   },
 ) {
+  /** Creates a `ProofPostgres` layer configured with custom Docker step deadlines. */
   static readonly layerWith = (deadlines: DockerDeadlines) => Layer.effect(this, this.make(deadlines));
 
+  /** Layer that provides `ProofPostgres` with {@link dockerDeadlines}. */
   static readonly layer = this.layerWith(dockerDeadlines);
 }

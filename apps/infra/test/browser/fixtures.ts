@@ -15,20 +15,14 @@ import {
   expect,
 } from "@playwright/test";
 
-import {
-  BROWSER_PASSWORD,
-  BROWSER_RESET_TOKEN,
-  browserEmail,
-  slowBrowserEmail,
-  staleBrowserEmail,
-  unwritableBrowserEmail,
-} from "../local/www-app/BrowserUsers.ts";
+import * as BrowserUsers from "../local/www-app/BrowserUsers.ts";
 import { SHOT, shotName } from "./shotName.ts";
 
 const ONBOARDING_API_PATH = "/api/onboarding/client";
 
-export const isOnboardingApi = ({ pathname }: URL) =>
-  pathname === ONBOARDING_API_PATH || pathname === `${ONBOARDING_API_PATH}/`;
+/** Returns whether `url` points to the client onboarding RPC/WebSocket endpoint. */
+export const isOnboardingApi = (url: URL) =>
+  url.pathname === ONBOARDING_API_PATH || url.pathname === `${ONBOARDING_API_PATH}/`;
 
 type Visitor = Readonly<{
   email: string;
@@ -59,8 +53,9 @@ const withoutDevTools = `${Array.join(devTools, ", ")} { display: none !importan
 /** Writes a full-page screenshot of `page`, `<viewport width>-<screen>.png`, where `shotsDir` names. */
 type Shoot = (screen: string, page?: Page) => Promise<void>;
 
+/** Playwright test option controlling where `@shot` screenshots are written. */
 export type ShotOptions = {
-  // The folder every screenshot lands in, which `pnpm shots` sets. Unset, each lands in its test's output folder.
+  /** Output directory for `@shot` captures; when undefined, captures land in Playwright's test output folder. */
   shotsDir: string | undefined;
 };
 
@@ -68,13 +63,17 @@ type PolicyViolation = Readonly<{ directive: string; blocked: string; page: stri
 
 // Page code, as text: the browser project's TypeScript has no DOM library to type it with. Each page counts the
 // reports it has not yet handed to the test, so the fixture can wait for a report raised in a case's last moment.
-const reportPolicyViolations = `window.pendingPolicyReports = 0;
-document.addEventListener("securitypolicyviolation", (event) => {
-  window.pendingPolicyReports += 1;
-  void window
-    .reportPolicyViolation({ directive: event.effectiveDirective, blocked: event.blockedURI, page: event.documentURI })
-    .finally(() => { window.pendingPolicyReports -= 1; });
-});`;
+const reportPolicyViolations = String.trim(
+  String.stripMargin(`
+  |window.pendingPolicyReports = 0;
+  |document.addEventListener("securitypolicyviolation", (event) => {
+  |  window.pendingPolicyReports += 1;
+  |  void window
+  |    .reportPolicyViolation({ directive: event.effectiveDirective, blocked: event.blockedURI, page: event.documentURI })
+  |    .finally(() => { window.pendingPolicyReports -= 1; });
+  |});
+  `),
+);
 
 // A violation event is dispatched in a task of its own, after the action that caused it. Let the page run the tasks
 // already queued, then wait until each report it dispatched has reached the test.
@@ -84,6 +83,7 @@ const settlePolicyReports = async (page: Page) => {
   await page.waitForFunction("!(window.pendingPolicyReports > 0)");
 };
 
+/** Extended Playwright test fixture providing fresh visitor accounts, screenshot capture, and CSP violation checks. */
 export const test = base.extend<
   {
     visitor: Visitor;
@@ -121,28 +121,32 @@ export const test = base.extend<
     { auto: true },
   ],
   visitor: async ({ page }, use) => {
-    await use(visitorOf(page, browserEmail(crypto.randomUUID())));
+    await use(visitorOf(page, BrowserUsers.browserEmail(crypto.randomUUID())));
   },
   slowVisitor: async ({ page }, use) => {
-    await use(visitorOf(page, slowBrowserEmail(crypto.randomUUID())));
+    await use(visitorOf(page, BrowserUsers.slowBrowserEmail(crypto.randomUUID())));
   },
   unwritableVisitor: async ({ page }, use) => {
-    await use(visitorOf(page, unwritableBrowserEmail(crypto.randomUUID())));
+    await use(visitorOf(page, BrowserUsers.unwritableBrowserEmail(crypto.randomUUID())));
   },
   staleVisitor: async ({ page }, use) => {
-    await use(visitorOf(page, staleBrowserEmail(crypto.randomUUID())));
+    await use(visitorOf(page, BrowserUsers.staleBrowserEmail(crypto.randomUUID())));
   },
 });
 
-export { BROWSER_PASSWORD, BROWSER_RESET_TOKEN, SHOT, expect, type Page, type Route };
+export { BROWSER_PASSWORD, BROWSER_RESET_TOKEN } from "../local/www-app/BrowserUsers.ts";
 
-export const submitSignIn = async (page: Page, { email }: Visitor) => {
+export { SHOT, expect, type Page, type Route };
+
+/** Navigates to `/login` and submits the password sign-in form for `visitor`. */
+export const submitSignIn = async (page: Page, visitor: Visitor) => {
   await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(BROWSER_PASSWORD);
+  await page.getByLabel("Email").fill(visitor.email);
+  await page.getByLabel("Password").fill(BrowserUsers.BROWSER_PASSWORD);
   await page.getByRole("button", { name: "Sign In" }).click();
 };
 
+/** Signs in `visitor` and waits until the initial onboarding profile heading is visible. */
 export const signIn = async (page: Page, visitor: Visitor) => {
   await submitSignIn(page, visitor);
   await expect(page.getByRole("heading", { name: "Tell us about you" })).toBeVisible();
@@ -174,9 +178,14 @@ const closing = (code: number | undefined, reason: string | undefined) => {
 
 const holdsNothing = () => false;
 
-const isExpiredCaseFrame = (frame: Frame) => String.includes('"_tag":"Expired"')(frame.toString());
+const isExpiredCaseFrame = (frame: Frame) => Function.pipe(frame.toString(), String.includes('"_tag":"Expired"'));
 
-export const holdOnboarding = async (page: Page, { after }: { readonly after?: (frame: Frame) => boolean } = {}) => {
+/** Intercepts onboarding WebSocket frames and optionally fails POST starts until released. */
+export const holdOnboarding = async (
+  page: Page,
+  options: { readonly after?: ((frame: Frame) => boolean) | undefined } = {},
+) => {
+  const { after } = options;
   let isHolding = after === undefined;
   let isReleased = false;
   const holdsAfter = after ?? holdsNothing;
@@ -230,19 +239,24 @@ export const holdOnboarding = async (page: Page, { after }: { readonly after?: (
   };
 };
 
+/** Fills the onboarding profile form with `displayName` and Malta (`MT`) and submits it. */
 export const saveProfile = async (page: Page, displayName: string) => {
   await page.getByLabel("Display name").fill(displayName);
   await page.getByLabel("Country").selectOption("MT");
   await page.getByRole("button", { name: "Continue" }).click();
 };
 
+/** Locates a level-1 heading by its accessible name. */
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, level: 1 });
 
-export const openLiveReads = ({ liveReads }: Visitor, from = 0) =>
-  Array.filter(liveReads.slice(from), (socket) => !socket.isClosed()).length;
+/** Counts open onboarding live-read WebSockets tracked for `visitor` starting at index `from`. */
+export const openLiveReads = (visitor: Visitor, from = 0) =>
+  Array.filter(visitor.liveReads.slice(from), (socket) => !socket.isClosed()).length;
 
+/** Timeout in milliseconds for an unwritable account case to expire in browser tests. */
 export const CASE_EXPIRY_TIMEOUT = 60_000;
 
+/** Walks `visitor` through submission and holds live-read frames once the account case expires. */
 export const openExpiredCase = async (page: Page, visitor: Visitor) => {
   const onboarding = await holdOnboarding(page, { after: isExpiredCaseFrame });
 
@@ -258,6 +272,7 @@ export const openExpiredCase = async (page: Page, visitor: Visitor) => {
 
 const BLOCKING_IMPACTS = new Set(["serious", "critical"]);
 
+/** Runs an axe accessibility scan on `page`, attaches the full report, and asserts zero serious or critical issues. */
 export const scan = async (page: Page, testInfo: TestInfo, screen: string) => {
   await expect
     .poll(() => page.locator("body").evaluate((body) => body.getAnimations({ subtree: true }).length))
@@ -275,13 +290,13 @@ export const scan = async (page: Page, testInfo: TestInfo, screen: string) => {
 
   const blocking = Function.pipe(
     results.violations,
-    Array.filter(({ impact }) => BLOCKING_IMPACTS.has(impact ?? "")),
-    Array.map(({ id, impact, nodes }) => ({
-      id,
-      impact,
-      targets: Array.map(nodes, ({ target }) =>
+    Array.filter((violation) => BLOCKING_IMPACTS.has(violation.impact ?? "")),
+    Array.map((violation) => ({
+      id: violation.id,
+      impact: violation.impact,
+      targets: Array.map(violation.nodes, (node) =>
         Function.pipe(
-          target,
+          node.target,
           Array.map((selector) => globalThis.String(selector)),
           Array.join(" "),
         ),

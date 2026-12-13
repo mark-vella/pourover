@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -93,9 +94,18 @@ export const users = {
 
 const Step = Schema.Int;
 
+/** Recorded alert raise attempt and its outcome. */
+export type Raised = typeof Raised.Type;
+
 const Raised = Schema.Struct({ stage: Schema.String, step: Step, outcome: Schema.Literals(["raised", "failed"]) });
 
+/** Recorded Domain erasure or inbox purge call and its returned result. */
+export type Erasure = typeof Erasure.Type;
+
 const Erasure = Schema.Struct({ step: Step, call: Schema.String, result: Schema.Unknown });
+
+/** Snapshot of an aggregate's storage observed when handling one command. */
+export type Stored = typeof Stored.Type;
 
 const Stored = Schema.Struct({
   command: Schema.String,
@@ -104,8 +114,11 @@ const Stored = Schema.Struct({
   receipts: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.Int })),
   outbox: Schema.Array(Schema.Int),
   scheduled: Schema.Array(Schema.String),
-  recorded: Schema.NullOr(Schema.Union([Schema.Literal("rejected"), Schema.Array(Schema.String)])),
+  recorded: Schema.Union([Schema.Literal("rejected"), Schema.Array(Schema.String)]).pipe(Schema.NullOr),
 });
+
+/** Recorded policy execution with its hold, timing, acknowledgement, and final outcome. */
+export type Run = typeof Run.Type;
 
 const Run = Schema.Struct({
   policy: Schema.String,
@@ -113,21 +126,30 @@ const Run = Schema.Struct({
   tag: Schema.String,
   startedAt: Step,
   held: Schema.Boolean,
-  ranAt: Schema.NullOr(Step),
+  ranAt: Step.pipe(Schema.NullOr),
   acknowledged: Schema.Boolean,
   outcome: Schema.Literals(["running", "ok", "failed", "crashed"]),
 });
 
+type Write = typeof Write.Type;
+
 const Write = Schema.Struct({
-  endedAt: Schema.NullOr(Step),
+  endedAt: Step.pipe(Schema.NullOr),
   outcome: Schema.Literals(["not-writable", "onboarded", "held"]),
 });
 
+type Mail = typeof Mail.Type;
+
 const Mail = Schema.Struct({ stage: Schema.String, deliveryKey: Schema.String });
+
+type Armed = typeof Armed.Type;
 
 const Armed = Schema.Struct({ commandId: Schema.String, step: Step });
 
-/** What one world recorded of one user, as both drivers hand it to a scenario. Order is a step, never a time. */
+/** Per-user world records serialized across fast and full scenario drivers, ordered by monotonic step. */
+export type UserRecords = typeof UserRecords.Type;
+
+/** Schema for one user's recorded alerts, erasures, storage observations, policy runs, writes, mail, and armed expiries. */
 export const UserRecords = Schema.Struct({
   alerts: Schema.Array(Raised),
   erasures: Schema.Array(Erasure),
@@ -138,32 +160,31 @@ export const UserRecords = Schema.Struct({
   armedExpiries: Schema.Array(Armed),
 });
 
-export type UserRecords = typeof UserRecords.Type;
-
 type Mutable<A> = { -readonly [K in keyof A]: A[K] };
 
-type RunRecord = Mutable<typeof Run.Type>;
+type RunRecord = Mutable<Run>;
 
-type StoredRecord = Mutable<typeof Stored.Type>;
+type StoredRecord = Mutable<Stored>;
 
-type WriteRecord = Mutable<typeof Write.Type>;
+type WriteRecord = Mutable<Write>;
 
-/** What one world's adapters and observers recorded, by user id. Fast makes one per case, full one per isolate. */
+/** Mutable per-world recording store keyed by user id; fast creates one per case and full creates one per isolate. */
 export interface Records {
   step: number;
-  readonly alerts: Record<string, globalThis.Array<typeof Raised.Type>>;
-  readonly erasures: Record<string, globalThis.Array<typeof Erasure.Type>>;
+  readonly alerts: Record<string, globalThis.Array<Raised>>;
+  readonly erasures: Record<string, globalThis.Array<Erasure>>;
   readonly stored: Record<string, globalThis.Array<StoredRecord>>;
   readonly runs: Record<string, globalThis.Array<RunRecord>>;
   readonly writes: Record<string, globalThis.Array<WriteRecord>>;
-  readonly mail: Record<string, globalThis.Array<typeof Mail.Type>>;
-  readonly armedExpiries: Record<string, globalThis.Array<typeof Armed.Type>>;
+  readonly mail: Record<string, globalThis.Array<Mail>>;
+  readonly armedExpiries: Record<string, globalThis.Array<Armed>>;
   readonly released: Set<string>;
   readonly eraseCrashed: Set<string>;
   readonly versionZeroOpenedAt: Map<string, DateTime.Utc>;
   readonly policyStores: Map<string, PolicyStore>;
 }
 
+/** Creates an empty mutable recording store for one scenario world. */
 export const freshRecords = (): Records => ({
   step: 0,
   alerts: {},
@@ -179,6 +200,7 @@ export const freshRecords = (): Records => ({
   policyStores: new Map(),
 });
 
+/** Reads the current recorded entries for `userId` from `records`. */
 export const recordsOf = (records: Records, userId: string): UserRecords => ({
   alerts: records.alerts[userId] ?? [],
   erasures: records.erasures[userId] ?? [],
@@ -196,83 +218,75 @@ const nextStep = (records: Records) => {
 };
 
 const userOf = (stream: string) =>
-  String.slice(Option.match(String.indexOf("/")(stream), { onNone: () => 0, onSome: (at) => at + 1 }))(stream);
+  Function.pipe(stream, String.indexOf("/"), Option.match({ onNone: () => 0, onSome: (at) => at + 1 }), (start) =>
+    Function.pipe(stream, String.slice(start)),
+  );
 
-/** Holds a fixture step until `ready`, reading it every 100 ms, and dies after 45 seconds of it. */
-const holdUntil = (userId: string, hold: string, ready: () => boolean) =>
-  Effect.sync(ready).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (isReady) => isReady }),
+type WorldCondition = (records: Records, userId: string) => boolean;
+
+const holdUntil = (input: { readonly userId: string; readonly hold: string; readonly ready: () => boolean }) =>
+  Effect.sync(input.ready).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: Boolean }),
     Effect.timeoutOrElse({
       duration: "45 seconds",
-      orElse: () => Effect.die(new Error(`fixture: the ${hold} hold of ${userId} never released`)),
+      orElse: () => Effect.die(new Error(`Fixture hold never released for ${input.hold} on ${input.userId}`)),
     }),
   );
 
 const completed = (records: Records, userId: string) =>
   Array.some(
     records.stored[userId] ?? [],
-    ({ command, recorded }) => command === "CompleteOnboarding" && Array.isArray(recorded) && recorded.length > 0,
+    (entry) => entry.command === "CompleteOnboarding" && Array.isArray(entry.recorded) && entry.recorded.length > 0,
   );
 
-const hasCall = (records: Records, userId: string, call: string) =>
-  Array.some(records.erasures[userId] ?? [], (erasure) => erasure.call === call);
+const hasCall = (records: Records, input: { readonly userId: string; readonly call: string }) =>
+  Array.some(records.erasures[input.userId] ?? [], (erasure) => erasure.call === input.call);
 
-/** Alerts that fail on every raise. */
 const alertFailsEveryTime = new Map<string, ReadonlyArray<string>>([
   [users.stuck, ["review", "final-notice"]],
   [users.crashAfterErase, ["review", "final-notice"]],
 ]);
 
-/** An alert whose first raise fails. */
 const alertFailsOnce = new Map<string, string>([[users.flaky, "expired"]]);
 
-/** An alert whose first raise lands, then its answer is lost. */
 const alertCrashesOnceAfterRaise = new Map<string, string>([[users.crashAfterAlert, "expired"]]);
 
-/** Both of the user's AccountWrite runs ended well and their inbox rows are gone. */
 const writesAcknowledged = (records: Records, userId: string) => {
   const writing = Array.filter(records.runs[userId] ?? [], (run) => run.policy === "AccountWrite");
 
   return writing.length === 2 && Array.every(writing, (run) => run.outcome === "ok" && run.acknowledged);
 };
 
-/** A history erase held until the world reaches a point. */
-const eraseWaitsFor = new Map<string, (records: Records, userId: string) => boolean>([
+const eraseWaitsFor = new Map<string, WorldCondition>([
   [users.retryAtExpiry, (records, userId) => records.released.has(userId)],
   [users.heldWrite, writesAcknowledged],
 ]);
 
-/** A history erase that dies once, after it erased. */
 const eraseCrashesOnceAfter = new Set<string>([users.crashAfterErase]);
 
-type ErasureRunFault = { readonly redeliveryWaitsFor?: (records: Records, userId: string) => boolean };
+type ErasureRunFault = { readonly redeliveryWaitsFor?: WorldCondition | undefined };
 
-/** A CaseErasure run that dies after its handler finished, once, and what its redelivery waits for. */
 const erasureRunCrashesOnceAfter = new Map<string, ErasureRunFault>([
   [users.crashAfterConfirm, {}],
   [users.restart, { redeliveryWaitsFor: (records, userId) => (records.armedExpiries[userId] ?? []).length >= 2 }],
   [users.resolved, { redeliveryWaitsFor: (records, userId) => records.released.has(userId) }],
 ]);
 
-/**
- * A policy run held until the world reaches a point, so a scenario's order does not rest on real time. The resolved
- * case's AccountCaseRetention run arms the case's timers only once CompleteOnboarding has committed: the review then
- * fires after the case resolved, in both modes, where on workerd it used to race the retry. The late reminder's
- * delivery runs only once the erase purged its row.
- */
-const policyRunWaitsFor = new Map<string, (records: Records, userId: string) => boolean>([
+// Holds that replace wall-clock races across both fast and full modes: the resolved case's AccountCaseRetention run
+// arms timers only after CompleteOnboarding commits, and the late reminder runs only after the erase purges its row.
+const policyRunWaitsFor = new Map<string, WorldCondition>([
   [`AccountCaseRetention ${users.resolved}`, completed],
-  [`ReminderDelivery ${users.lateMail}`, (records, userId) => hasCall(records, userId, "purgeInbox ReminderDelivery")],
-  // The drift check's user whose Reminders inbox still holds rows when it reads the residue.
+  [
+    `ReminderDelivery ${users.lateMail}`,
+    (records, userId) => hasCall(records, { userId, call: "purgeInbox ReminderDelivery" }),
+  ],
   [`Reminders ${users.driftHeld}`, (records, userId) => records.released.has(userId)],
 ]);
 
-/** Policies whose acknowledgement a scenario reads, beyond CaseErasure's, which every scenario reads. */
 const acknowledgementsWatched = new Map<string, ReadonlyArray<string>>([[users.heldWrite, ["AccountWrite"]]]);
 
 type AccountWriteMode = "unwritable" | "writes-on-retry" | "held-until-erasure-on-retry";
 
-/** How the second account write goes; the first is always refused as not writable. */
 const accountWrites = new Map<string, AccountWriteMode>([
   [users.heldWrite, "held-until-erasure-on-retry"],
   [users.resolved, "writes-on-retry"],
@@ -281,8 +295,9 @@ const accountWrites = new Map<string, AccountWriteMode>([
 const recordingAlert = (records: Records) =>
   AccountCaseAlert.toLayer(
     Effect.succeed({
-      raise: ({ userId, stage }) =>
+      raise: (input) =>
         Effect.suspend(() => {
+          const { userId, stage } = input;
           const recorded = (records.alerts[userId] ??= []);
           const firstOfStage = !Array.some(recorded, (raised) => raised.stage === stage);
 
@@ -295,22 +310,25 @@ const recordingAlert = (records: Records) =>
           recorded.push({ stage, step: nextStep(records), outcome: failing ? "failed" : "raised" });
 
           if (failing) {
-            return Effect.die(`fixture: the ${stage} alert of ${userId} fails`);
+            return Effect.die(`Fixture alert failed for ${stage} on ${userId}`);
           }
 
-          return crashesAfter
-            ? Effect.die(`fixture: the ${stage} alert of ${userId} was raised, then lost`)
-            : Effect.void;
+          return crashesAfter ? Effect.die(`Fixture alert lost after raise for ${stage} on ${userId}`) : Effect.void;
         }),
     }),
   );
 
 const recordErasure = (
   records: Records,
-  userId: string,
-  call: string,
-  result: DomainCloudflare.EraseHistoryResult | DomainCloudflare.PurgeInboxResult,
-) => Effect.sync(() => (records.erasures[userId] ??= []).push({ step: nextStep(records), call, result }));
+  input: {
+    readonly userId: string;
+    readonly call: string;
+    readonly result: DomainCloudflare.EraseHistoryResult | DomainCloudflare.PurgeInboxResult;
+  },
+) =>
+  Effect.sync(() =>
+    (records.erasures[input.userId] ??= []).push({ step: nextStep(records), call: input.call, result: input.result }),
+  );
 
 const recordingErasure = (records: Records) =>
   Layer.effect(
@@ -321,43 +339,53 @@ const recordingErasure = (records: Records) =>
       return DomainCloudflare.DomainErasure.of({
         ...erasure,
         eraseHistory: Effect.fnUntraced(function* (target, request) {
-          const userId = target.id;
-          const waitsFor = eraseWaitsFor.get(userId);
+          const { id } = target;
+          const waitsFor = eraseWaitsFor.get(id);
 
           if (waitsFor !== undefined) {
-            yield* holdUntil(userId, "eraseHistory", () => waitsFor(records, userId));
+            yield* holdUntil({ userId: id, hold: "eraseHistory", ready: () => waitsFor(records, id) });
           }
 
           const result = yield* erasure.eraseHistory(target, request);
-          yield* recordErasure(records, userId, "eraseHistory", result);
+          yield* recordErasure(records, { userId: id, call: "eraseHistory", result });
 
-          if (eraseCrashesOnceAfter.has(userId) && !records.eraseCrashed.has(userId)) {
-            records.eraseCrashed.add(userId);
+          if (eraseCrashesOnceAfter.has(id) && !records.eraseCrashed.has(id)) {
+            records.eraseCrashed.add(id);
 
-            return yield* Effect.die(`fixture: ${userId} crashed after its history was erased`);
+            return yield* Effect.die(`Fixture crashed after history erase for ${id}`);
           }
 
           return result;
         }),
         purgeInbox: (policy, source, through) =>
           Effect.tap(erasure.purgeInbox(policy, source, through), (result) =>
-            recordErasure(records, source.id, `purgeInbox ${policy.policyName}`, result),
+            recordErasure(records, { userId: source.id, call: `purgeInbox ${policy.policyName}`, result }),
           ),
       });
     }),
   ).pipe(Layer.provide(DomainCloudflare.layerErasure));
 
-const nativeStorage = Effect.flatMap(Effect.serviceOption(Cloudflare.DurableObjectState), (state) =>
-  Option.match(state, {
-    onNone: () => Effect.die(new Error("The fixture ran outside a Durable Object")),
-    onSome: (found) => Effect.succeed(found.raw.storage),
+const nativeStorage = Effect.serviceOption(Cloudflare.DurableObjectState).pipe(
+  Effect.flatMap(Effect.fromOption),
+  Effect.mapBoth({
+    onFailure: () => new Error("The fixture ran outside a Durable Object"),
+    onSuccess: (found) => found.raw.storage,
   }),
+  Effect.orDie,
 );
 
-const seqOf = (key: string) =>
-  Number(String.slice(Option.match(String.lastIndexOf(":")(key), { onNone: () => 0, onSome: (at) => at + 1 }))(key));
+type NativeStorage = Effect.Success<typeof nativeStorage>;
 
-const scheduledIds = (native: Cloudflare.DurableObjectState["Service"]["raw"]["storage"]) => {
+const seqOf = (key: string) =>
+  Function.pipe(
+    key,
+    String.lastIndexOf(":"),
+    Option.match({ onNone: () => 0, onSome: (at) => at + 1 }),
+    (start) => Function.pipe(key, String.slice(start)),
+    Number,
+  );
+
+const scheduledIds = (native: NativeStorage) => {
   const tables = native.sql
     .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_alarm_callbacks'")
     .toArray();
@@ -368,7 +396,7 @@ const scheduledIds = (native: Cloudflare.DurableObjectState["Service"]["raw"]["s
         native.sql
           .exec<{ id: string }>("SELECT id FROM alchemy_alarm_callbacks WHERE callback = 'domain:schedule' ORDER BY id")
           .toArray(),
-        ({ id }) => id,
+        (row) => row.id,
       );
 };
 
@@ -390,12 +418,20 @@ const observedHandle = (records: Records, kit: AggregateKit) => (input: HandleIn
     const entry: StoredRecord = {
       command: tagOf(input.command),
       version: input.version,
-      events: Array.map(Array.fromIterable(events.keys()), seqOf),
-      receipts: Array.map(Array.fromIterable(receipts), ([key, sent]) => ({
-        id: String.slice("receipt:".length)(key),
-        version: receiptVersion(sent),
-      })),
-      outbox: Array.map(Array.fromIterable(outbox.values()), (delivery) => delivery.seq),
+      events: Function.pipe(events.keys(), Array.fromIterable, Array.map(seqOf)),
+      receipts: Function.pipe(
+        receipts,
+        Array.fromIterable,
+        Array.map(([key, sent]) => ({
+          id: Function.pipe(key, String.slice("receipt:".length)),
+          version: receiptVersion(sent),
+        })),
+      ),
+      outbox: Function.pipe(
+        outbox.values(),
+        Array.fromIterable,
+        Array.map((delivery) => delivery.seq),
+      ),
       scheduled: scheduledIds(native),
       recorded: null,
     };
@@ -406,31 +442,35 @@ const observedHandle = (records: Records, kit: AggregateKit) => (input: HandleIn
 
     entry.recorded = Predicate.isTagged(result, "Rejected")
       ? "rejected"
-      : Array.map(result.events, ({ event }) => tagOf(event));
+      : Array.map(result.events, (recorded) => tagOf(recorded.event));
 
     return result;
   });
 
-const inboxHolds = (delivery: Delivery) =>
-  Effect.flatMap(nativeStorage, (native) => Effect.promise(() => native.list<Delivery>({ prefix: "inbox:" }))).pipe(
-    Effect.map((rows) =>
-      Array.some(
-        Array.fromIterable(rows.values()),
-        (row) => row.source === delivery.source && row.seq === delivery.seq,
-      ),
-    ),
+const inboxHolds = Effect.fnUntraced(function* (delivery: Delivery) {
+  const native = yield* nativeStorage;
+  const rows = yield* Effect.promise(() => native.list<Delivery>({ prefix: "inbox:" }));
+
+  return Function.pipe(
+    rows.values(),
+    Array.fromIterable,
+    Array.some((row) => row.source === delivery.source && row.seq === delivery.seq),
   );
+});
 
 /**
- * The queue deletes a row only after its run returns (queue in @alchemy.run/domain src/DurableObjects.ts), so the
- * object watches its own inbox for that delete in the background, as the deleted workerd fixtures did. Both modes run
- * it, so "acknowledged" means the same reading of the same storage in each.
+ * Watches the object's inbox via `waitUntil` until the queue deletes `delivery`'s row after the handler returns.
+ *
+ * **Details**
+ *
+ * The queue deletes a row only after its run returns (`queue` in `@alchemy.run/domain src/DurableObjects.ts`), so both
+ * fast and full modes observe acknowledgement through the same storage read.
  */
 const recordAcknowledgement = Effect.fnUntraced(function* (run: RunRecord, delivery: Delivery) {
-  const state = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
-  const runtime = yield* Effect.serviceOption(Alchemy.RuntimeContext);
+  const maybeState = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
+  const maybeRuntime = yield* Effect.serviceOption(Alchemy.RuntimeContext);
 
-  if (Option.isNone(state) || Option.isNone(runtime)) {
+  if (Option.isNone(maybeState) || Option.isNone(maybeRuntime)) {
     return yield* Effect.die(new Error("The fixture ran outside a Durable Object event"));
   }
 
@@ -442,62 +482,68 @@ const recordAcknowledgement = Effect.fnUntraced(function* (run: RunRecord, deliv
     }),
   );
 
-  return yield* state.value.waitUntil(acknowledged).pipe(Effect.provideService(Alchemy.RuntimeContext, runtime.value));
+  return yield* maybeState.value
+    .waitUntil(acknowledged)
+    .pipe(Effect.provideService(Alchemy.RuntimeContext, maybeRuntime.value));
 });
 
-const observedRun = (records: Records, policyName: string, kit: PolicyKit) => (delivery: Delivery) =>
-  Effect.gen(function* () {
-    const userId = userOf(delivery.source);
-    const recorded = (records.runs[userId] ??= []);
-    const earlier = Array.filter(recorded, (run) => run.policy === policyName);
-    const redelivered = Array.some(earlier, (run) => run.seq === delivery.seq);
+const observedRun =
+  (records: Records, input: { readonly policyName: string; readonly kit: PolicyKit }) => (delivery: Delivery) =>
+    Effect.gen(function* () {
+      const { policyName, kit } = input;
+      const userId = userOf(delivery.source);
+      const recorded = (records.runs[userId] ??= []);
+      const earlier = Array.filter(recorded, (run) => run.policy === policyName);
+      const redelivered = Array.some(earlier, (run) => run.seq === delivery.seq);
 
-    const run: RunRecord = {
-      policy: policyName,
-      seq: delivery.seq,
-      tag: delivery.tag,
-      startedAt: nextStep(records),
-      held: false,
-      ranAt: null,
-      acknowledged: false,
-      outcome: "running",
-    };
+      const run: RunRecord = {
+        policy: policyName,
+        seq: delivery.seq,
+        tag: delivery.tag,
+        startedAt: nextStep(records),
+        held: false,
+        ranAt: null,
+        acknowledged: false,
+        outcome: "running",
+      };
 
-    recorded.push(run);
+      recorded.push(run);
 
-    const erasureFault = policyName === "CaseErasure" ? erasureRunCrashesOnceAfter.get(userId) : undefined;
+      const erasureFault = policyName === "CaseErasure" ? erasureRunCrashesOnceAfter.get(userId) : undefined;
 
-    const waitsFor = redelivered ? erasureFault?.redeliveryWaitsFor : policyRunWaitsFor.get(`${policyName} ${userId}`);
+      const waitsFor = redelivered
+        ? erasureFault?.redeliveryWaitsFor
+        : policyRunWaitsFor.get(`${policyName} ${userId}`);
 
-    if (waitsFor !== undefined) {
-      run.held = true;
-      yield* holdUntil(userId, `${policyName} run`, () => waitsFor(records, userId));
-    }
+      if (waitsFor !== undefined) {
+        run.held = true;
+        yield* holdUntil({ userId, hold: `${policyName} run`, ready: () => waitsFor(records, userId) });
+      }
 
-    run.ranAt = nextStep(records);
-    const exit = yield* Effect.exit(kit.run(delivery));
+      run.ranAt = nextStep(records);
+      const exit = yield* Effect.exit(kit.run(delivery));
 
-    if (Exit.isFailure(exit)) {
-      run.outcome = "failed";
+      if (Exit.isFailure(exit)) {
+        run.outcome = "failed";
 
-      return yield* Effect.failCause(exit.cause);
-    }
+        return yield* Effect.failCause(exit.cause);
+      }
 
-    const crashes = erasureFault !== undefined && earlier.length === 0;
+      const crashes = erasureFault !== undefined && earlier.length === 0;
 
-    run.outcome = crashes ? "crashed" : "ok";
+      run.outcome = crashes ? "crashed" : "ok";
 
-    if (crashes) {
-      return yield* Effect.die(`fixture: ${userId} crashed after the ${policyName} handler finished`);
-    }
+      if (crashes) {
+        return yield* Effect.die(`Fixture crashed after policy handler finished for ${policyName} on ${userId}`);
+      }
 
-    // Only the acknowledgements a scenario reads are watched: a watcher left polling when a case ends is work in flight.
-    const watched = policyName === "CaseErasure" || (acknowledgementsWatched.get(userId) ?? []).includes(policyName);
+      // Only the acknowledgements a scenario reads are watched: a watcher left polling when a case ends is work in flight.
+      const watched = policyName === "CaseErasure" || (acknowledgementsWatched.get(userId) ?? []).includes(policyName);
 
-    return yield* watched ? recordAcknowledgement(run, delivery) : Effect.void;
-  });
+      return yield* watched ? recordAcknowledgement(run, delivery) : Effect.void;
+    });
 
-/** Records each arming of a case's expiry, so a scenario can order a redelivery after a newer case's arming. */
+/** Wraps an aggregate store to record each armed `case-expire:` schedule in `records`. */
 const armingStore =
   (records: Records) =>
   (store: AggregateStore): AggregateStore => ({
@@ -507,7 +553,7 @@ const armingStore =
     schedule: (id, name, command, meta, due) =>
       Effect.tap(store.schedule(id, name, command, meta, due), () =>
         Effect.sync(() => {
-          if (String.startsWith("case-expire:")(name)) {
+          if (Function.pipe(name, String.startsWith("case-expire:"))) {
             (records.armedExpiries[id] ??= []).push({ commandId: name, step: nextStep(records) });
           }
         }),
@@ -526,14 +572,13 @@ const observedPlatform = (records: Records) =>
           Effect.map(platform.model(model), (host) => ({
             ...host,
             aggregate: (aggregate, kit): Effect.Effect<AggregateStore> =>
-              Effect.map(
-                host.aggregate(aggregate, { ...kit, handle: observedHandle(records, kit) }),
-                armingStore(records),
-              ),
+              host
+                .aggregate(aggregate, { ...kit, handle: observedHandle(records, kit) })
+                .pipe(Effect.map(armingStore(records))),
             policy: (policy, kit) =>
-              Effect.tap(host.policy(policy, { ...kit, run: observedRun(records, policy.policyName, kit) }), (store) =>
-                Effect.sync(() => records.policyStores.set(policy.policyName, store)),
-              ),
+              host
+                .policy(policy, { ...kit, run: observedRun(records, { policyName: policy.policyName, kit }) })
+                .pipe(Effect.tap((store) => Effect.sync(() => records.policyStores.set(policy.policyName, store)))),
           })),
       });
     }),
@@ -543,16 +588,19 @@ const faultAccountStatus = (records: Records) =>
   AccountStatus.toLayer(
     Effect.succeed({
       deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-      markOnboarded: Effect.fnUntraced(function* ({ userId }) {
+      markOnboarded: Effect.fnUntraced(function* (input) {
+        const { userId } = input;
         const recorded = (records.writes[userId] ??= []);
         const mode = recorded.length === 0 ? "unwritable" : (accountWrites.get(userId) ?? "unwritable");
         const write: WriteRecord = { endedAt: null, outcome: "held" };
         recorded.push(write);
 
         if (mode === "held-until-erasure-on-retry") {
-          yield* holdUntil(userId, "markOnboarded", () =>
-            Array.some(records.runs[userId] ?? [], (run) => run.policy === "CaseErasure"),
-          );
+          yield* holdUntil({
+            userId,
+            hold: "markOnboarded",
+            ready: () => Array.some(records.runs[userId] ?? [], (run) => run.policy === "CaseErasure"),
+          });
         }
 
         write.endedAt = nextStep(records);
@@ -566,27 +614,27 @@ const faultAccountStatus = (records: Records) =>
 const recordingReminderMail = (records: Records) =>
   ReminderMail.toLayer(
     Effect.succeed({
-      send: ({ userId, stage, deliveryKey }) =>
-        Effect.sync(() => void (records.mail[userId] ??= []).push({ stage, deliveryKey })),
+      send: (input) =>
+        Effect.sync(
+          () => void (records.mail[input.userId] ??= []).push({ stage: input.stage, deliveryKey: input.deliveryKey }),
+        ),
     }),
   );
 
-/** The world's services over a Domain `Platform` its host supplies. */
+/** Builds the shared retention world layer over whichever Domain `Platform` the host provides. */
 export const world = (records: Records, name: WorldName) => {
   const caseStore = CaseStoreLive.pipe(Layer.provide(recordingErasure(records)));
 
   return Layer.mergeAll(
     composeOnboarding("record", caseTimings).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          CookieActorLookup,
-          faultAccountStatus(records),
-          recordingReminderMail(records),
-          reminderOffsetsOf[name],
-          caseStore,
-          recordingAlert(records),
-        ),
-      ),
+      Layer.provide([
+        CookieActorLookup,
+        faultAccountStatus(records),
+        recordingReminderMail(records),
+        reminderOffsetsOf[name],
+        caseStore,
+        recordingAlert(records),
+      ]),
     ),
     caseStore,
     DomainCloudflare.layerErasure,
@@ -595,14 +643,16 @@ export const world = (records: Records, name: WorldName) => {
 
 const maintenanceRequest = MaintenanceRequestId.make("4c1d2e3f-5a6b-4c7d-8e9f-0a1b2c3d4e5f");
 
-/** The owner's maintenance retry of the first attempt, as the deleted workerd fixtures' `retry` route sent it. */
-export const retry = Effect.fnUntraced(function* ({ userId }: { readonly userId: string }) {
+type UserIdInput = { readonly userId: string };
+
+/** Sends a maintenance retry for the first attempt of `userId`'s account write and returns `"accepted"` or the rejection tag. */
+export const retry = Effect.fnUntraced(function* (input: UserIdInput) {
   const onboardings = yield* ClientOnboarding;
 
   return yield* onboardings
     .send(
       ResolveAccountResolution.make({
-        userId: UserId.make(userId),
+        userId: UserId.make(input.userId),
         action: "retry",
         attempt: firstAttempt,
         requestId: maintenanceRequest,
@@ -615,40 +665,33 @@ export const retry = Effect.fnUntraced(function* ({ userId }: { readonly userId:
     );
 });
 
+/** Schema for per-policy purged-row counts returned by {@link residue}. */
 export const Residue = Schema.Array(Schema.Struct({ policy: Schema.String, purged: Schema.Int }));
 
-/** What every policy's inbox still holds of this client through `through`, purging it to read. */
-export const residue = Effect.fnUntraced(function* ({
-  userId,
-  through,
-}: {
-  readonly userId: string;
-  readonly through: number;
-}) {
+/** Purges and returns remaining inbox row counts for every onboarding policy through `input.through`. */
+export const residue = Effect.fnUntraced(function* (input: { readonly userId: string; readonly through: number }) {
   const erasure = yield* DomainCloudflare.DomainErasure;
 
   return yield* Effect.forEach(
     Onboarding.definitions.policies,
     (policy) =>
-      Effect.map(erasure.purgeInbox(policy, ClientOnboarding.ref(UserId.make(userId)), through), ({ purged }) => ({
-        policy: policy.policyName,
-        purged,
-      })),
+      erasure
+        .purgeInbox(policy, ClientOnboarding.ref(UserId.make(input.userId)), input.through)
+        .pipe(Effect.map((result) => ({ policy: policy.policyName, purged: result.purged }))),
     { concurrency: 1 },
   );
 });
 
-const encodeExpired = Schema.encodeUnknownEffect(Schema.toCodecJson(AccountCaseExpired));
-
 /**
- * Hands a `CaseErasure` delivery of an unresolved expiry at seq 8 straight to the policy's inbox, for an aggregate
- * that never wrote. A policy run addresses its source by the envelope's id, not the delivery's stream (policyKit in
- * @alchemy.run/domain src/Kernel.ts).
+ * Delivers an unresolved `AccountCaseExpired` event at seq 8 directly to `CaseErasure`'s inbox for an unwritten aggregate.
+ *
+ * **Details**
+ *
+ * A policy run addresses its source by the envelope's id, not the delivery's stream (`policyKit` in
+ * `@alchemy.run/domain src/Kernel.ts`).
  */
-export const deliverToVersionZero = Effect.fnUntraced(function* (
-  records: Records,
-  { userId }: { readonly userId: string },
-) {
+export const deliverToVersionZero = Effect.fnUntraced(function* (records: Records, input: UserIdInput) {
+  const { userId } = input;
   const store = records.policyStores.get("CaseErasure");
 
   if (store === undefined) {
@@ -667,7 +710,11 @@ export const deliverToVersionZero = Effect.fnUntraced(function* (
     outcome: "unresolved",
   });
 
-  const encoded = yield* encodeExpired(event).pipe(Effect.orDie);
+  const encoded = yield* Function.pipe(
+    event,
+    Schema.encodeEffect(Schema.toCodecJson(AccountCaseExpired)),
+    Effect.orDie,
+  );
 
   return yield* store.receive({
     target: { kind: "policy", name: "CaseErasure" },
@@ -681,16 +728,14 @@ export const deliverToVersionZero = Effect.fnUntraced(function* (
   } satisfies Delivery);
 });
 
-/** Asks the case store directly to erase the version-zero delivery's case, as `CaseErasure` would. */
-export const eraseVersionZero = Effect.fnUntraced(function* (
-  records: Records,
-  { userId }: { readonly userId: string },
-) {
+/** Asks `CaseStore` directly to erase the version-zero delivery's case for `input.userId`. */
+export const eraseVersionZero = Effect.fnUntraced(function* (records: Records, input: UserIdInput) {
+  const { userId } = input;
   const caseStore = yield* CaseStore;
   const openedAt = records.versionZeroOpenedAt.get(userId);
 
   if (openedAt === undefined) {
-    return yield* Effect.die(new Error(`${userId} has no version-zero delivery to erase`));
+    return yield* Effect.die(new Error(`No version-zero delivery to erase for ${userId}`));
   }
 
   return yield* caseStore

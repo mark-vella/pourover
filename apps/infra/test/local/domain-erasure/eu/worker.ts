@@ -4,26 +4,27 @@ import * as Layer from "effect/Layer";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 
-import { erasuresLive, serve } from "../model.ts";
-import { ListingHolds, type NamespaceCall, recordingEnvironment } from "../probe.ts";
+import * as Model from "../model.ts";
+import * as Probe from "../probe.ts";
 
-const calls: Array<NamespaceCall> = [];
+const calls: Array<Probe.NamespaceCall> = [];
 
-const holds = new ListingHolds();
+const holds = new Probe.ListingHolds();
 
+/** Local fixture Worker hosting the Erasures model with EU jurisdiction and forever retention. */
 export default class ErasureEuWorker extends Cloudflare.Worker<ErasureEuWorker>()(
   "ErasureEu",
   { main: import.meta.url },
-  serve(() => calls, holds).pipe(
+  Model.serve(() => calls, holds).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the fixture Worker is its own runtime entry point.
     Effect.provide(
-      erasuresLive(
+      Model.erasuresLive(
         // The retention Pourover hosts its model with: receipts and seen markers stay, so `seenThrough` sees every one.
         DomainCloudflare.layerDurableObjects({
           jurisdiction: "eu",
           retention: { receipts: "forever", deliveries: "forever" },
         }),
-      ).pipe(Layer.provide(recordingEnvironment(calls, holds))),
+      ).pipe(Layer.provide(Probe.recordingEnvironment(calls, holds))),
     ),
   ),
 ) {}

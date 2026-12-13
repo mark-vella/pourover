@@ -5,6 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as Logger from "effect/Logger";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -14,17 +15,9 @@ import * as Tracer from "effect/Tracer";
 
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import { InventoryFailed } from "../domain-placement/Inventory.ts";
-import {
-  BaselineCollision,
-  type Inventory,
-  OwnedRunFailed,
-  WorkOverBudget,
-  alchemyTelemetryOff,
-  requireAbsent,
-  runOwned,
-} from "../domain-placement/Lifecycle.ts";
-import { retainedCanaries } from "./retainedCanaries.ts";
+import * as Inventory from "../domain-placement/Inventory.ts";
+import * as Lifecycle from "../domain-placement/Lifecycle.ts";
+import * as RetainedCanaries from "./retainedCanaries.ts";
 
 class CloudDown extends Schema.TaggedError<CloudDown, { readonly brand: unique symbol }>()("CloudDown", {}) {}
 
@@ -46,7 +39,7 @@ const fakeCloud = Effect.fnUntraced(function* (initial: ReadonlyArray<string>) {
   const calls = yield* Ref.make<ReadonlyArray<string>>([]);
   const call = (name: string) => Ref.update(calls, (all) => [...all, name]);
 
-  const read: Effect.Effect<Inventory> = Effect.map(Ref.get(scripts), (names) => ({
+  const read: Effect.Effect<Lifecycle.Inventory> = Effect.map(Ref.get(scripts), (names) => ({
     scripts: names,
     namespaces: [],
     stateResources: [],
@@ -55,34 +48,40 @@ const fakeCloud = Effect.fnUntraced(function* (initial: ReadonlyArray<string>) {
   return {
     scripts,
     calls,
-    baseline: requireAbsent(read, PREFIX),
+    baseline: Lifecycle.requireAbsent(read, PREFIX),
     started: call("started"),
     deployPartial: call("deploy").pipe(
       Effect.andThen(Ref.update(scripts, (names) => [...names, `${PREFIX}e2placement-euprobe-abc`])),
-      Effect.andThen(Effect.fail(DeployFailed.make({}))),
+      Effect.andThen(DeployFailed.make({})),
     ),
     destroy: call("destroy").pipe(
-      Effect.andThen(Ref.update(scripts, (names) => Array.filter(names, (name) => !String.startsWith(PREFIX)(name)))),
+      Effect.andThen(
+        Ref.update(scripts, (names) => Array.filter(names, (name) => !Function.pipe(name, String.startsWith(PREFIX)))),
+      ),
     ),
-    verify: requireAbsent(read, PREFIX),
+    verify: Lifecycle.requireAbsent(read, PREFIX),
     evidence: () => call("evidence"),
     budget: BUDGET,
   };
 });
 
+const isOwnedRunFailed = Schema.is(Lifecycle.OwnedRunFailed);
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const ownedFailure = <A, R>(
   run: Effect.Effect<
     A,
-    BaselineCollision | OwnedRunFailed | WorkOverBudget | CloudDown | DeployFailed | DestroyFailed | DiskFull,
+    | Lifecycle.BaselineCollision
+    | Lifecycle.OwnedRunFailed
+    | Lifecycle.WorkOverBudget
+    | CloudDown
+    | DeployFailed
+    | DestroyFailed
+    | DiskFull,
     R
   >,
-) =>
-  Effect.flip(run).pipe(
-    Effect.filterOrElse(
-      (error): error is OwnedRunFailed => Schema.is(OwnedRunFailed)(error),
-      (error) => Effect.die(error),
-    ),
-  );
+) => Effect.flip(run).pipe(Effect.filterOrElse(isOwnedRunFailed, (error) => Effect.die(error)));
 
 const unrelated = ["pourover-gateway-dev-x1", "acme-api", "globex-app"];
 
@@ -90,7 +89,11 @@ describe("runOwned", () => {
   it.effect("a baseline collision deploys and destroys nothing", () =>
     Effect.gen(function* () {
       const cloud = yield* fakeCloud([...unrelated, `${PREFIX}e2placement-euprobe-old`]);
-      const exit = yield* Effect.exit(runOwned({ ...cloud, work: cloud.deployPartial, baseline: cloud.baseline }));
+
+      const exit = yield* Effect.exit(
+        Lifecycle.runOwned({ ...cloud, work: cloud.deployPartial, baseline: cloud.baseline }),
+      );
+
       const calls = yield* Ref.get(cloud.calls);
       const scripts = yield* Ref.get(cloud.scripts);
 
@@ -107,7 +110,7 @@ describe("runOwned", () => {
       const cloud = yield* fakeCloud(unrelated);
 
       const exit = yield* Effect.exit(
-        runOwned({ ...cloud, baseline: Effect.fail(CloudDown.make({})), work: cloud.deployPartial }),
+        Lifecycle.runOwned({ ...cloud, baseline: CloudDown.make({}), work: cloud.deployPartial }),
       );
 
       const calls = yield* Ref.get(cloud.calls);
@@ -122,7 +125,7 @@ describe("runOwned", () => {
   it.effect("a partial owned deploy is destroyed, and unrelated resources survive", () =>
     Effect.gen(function* () {
       const cloud = yield* fakeCloud(unrelated);
-      const error = yield* ownedFailure(runOwned({ ...cloud, work: cloud.deployPartial }));
+      const error = yield* ownedFailure(Lifecycle.runOwned({ ...cloud, work: cloud.deployPartial }));
       const calls = yield* Ref.get(cloud.calls);
       const scripts = yield* Ref.get(cloud.scripts);
 
@@ -138,7 +141,7 @@ describe("runOwned", () => {
       const cloud = yield* fakeCloud(unrelated);
 
       const error = yield* ownedFailure(
-        runOwned({ ...cloud, work: cloud.deployPartial, destroy: Effect.fail(DestroyFailed.make({})) }),
+        Lifecycle.runOwned({ ...cloud, work: cloud.deployPartial, destroy: DestroyFailed.make({}) }),
       );
 
       const scripts = yield* Ref.get(cloud.scripts);
@@ -150,7 +153,7 @@ describe("runOwned", () => {
         {
           stage: "verify",
           kind: "failure",
-          known: BaselineCollision.make({ owned: [`script:${PREFIX}e2placement-euprobe-abc`] }),
+          known: Lifecycle.BaselineCollision.make({ owned: [`script:${PREFIX}e2placement-euprobe-abc`] }),
         },
       ]);
       expect(scripts).toEqual([...unrelated, `${PREFIX}e2placement-euprobe-abc`]);
@@ -162,10 +165,10 @@ describe("runOwned", () => {
       const cloud = yield* fakeCloud(unrelated);
 
       const error = yield* ownedFailure(
-        runOwned({
+        Lifecycle.runOwned({
           ...cloud,
           work: cloud.deployPartial.pipe(Effect.orElseSucceed(() => "deployed")),
-          evidence: () => Effect.fail(DiskFull.make({})),
+          evidence: () => DiskFull.make({}),
         }),
       );
 
@@ -182,7 +185,7 @@ describe("runOwned", () => {
   it.effect("succeeds with the work's value only when every step succeeded", () =>
     Effect.gen(function* () {
       const cloud = yield* fakeCloud(unrelated);
-      const value = yield* runOwned({ ...cloud, work: Effect.succeed("placed") });
+      const value = yield* Lifecycle.runOwned({ ...cloud, work: Effect.succeed("placed") });
       const calls = yield* Ref.get(cloud.calls);
 
       expect(value).toBe("placed");
@@ -195,7 +198,7 @@ describe("runOwned", () => {
       const calls = yield* Ref.make<ReadonlyArray<string>>([]);
       const call = (name: string) => Ref.update(calls, (all) => [...all, name]);
 
-      const fiber = yield* runOwned({
+      const fiber = yield* Lifecycle.runOwned({
         baseline: Effect.succeed(empty),
         started: call("started"),
         work: call("deploy").pipe(Effect.andThen(Effect.never)),
@@ -214,9 +217,11 @@ describe("runOwned", () => {
 
       expect(beforeBudget).toEqual(["started", "deploy"]);
       expect(error).toEqual(
-        OwnedRunFailed.make({
+        Lifecycle.OwnedRunFailed.make({
           failed: ["work"],
-          failures: [{ stage: "work", kind: "failure", known: WorkOverBudget.make({ budgetMillis: 480_000 }) }],
+          failures: [
+            { stage: "work", kind: "failure", known: Lifecycle.WorkOverBudget.make({ budgetMillis: 480_000 }) },
+          ],
         }),
       );
       expect(ran).toEqual(["started", "deploy", "destroy", "verify", "evidence"]);
@@ -231,7 +236,7 @@ class SpoofedInventoryFailed extends Schema.TaggedError<SpoofedInventoryFailed, 
 
 const CANARIES = ["e2-work-canary", "e2-cleanup-canary", "e2-verify-canary", "e2-evidence-canary", "e2-spoof-canary"];
 
-const empty: Inventory = { scripts: [], namespaces: [], stateResources: [] };
+const empty: Lifecycle.Inventory = { scripts: [], namespaces: [], stateResources: [] };
 
 describe("owned-run failures", () => {
   it.effect("keep every failed stage and kind, and no opaque detail in the error, spans or logs", () =>
@@ -250,7 +255,7 @@ describe("owned-run failures", () => {
         },
       });
 
-      const exit = yield* runOwned({
+      const exit = yield* Lifecycle.runOwned({
         baseline: Effect.succeed(empty),
         started: call("started"),
         work: call("deploy").pipe(
@@ -262,7 +267,9 @@ describe("owned-run failures", () => {
                 Cause.combine(
                   Cause.fail(SpoofedInventoryFailed.make({ route: "e2-spoof-canary", reason: "status", status: null })),
                   Cause.combine(
-                    Cause.fail(InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 })),
+                    Cause.fail(
+                      Inventory.InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
+                    ),
                     Cause.die("e2-work-canary"),
                   ),
                 ),
@@ -281,7 +288,7 @@ describe("owned-run failures", () => {
         Effect.provideService(Tracer.Tracer, tracer),
         Effect.provideService(
           Logger.CurrentLoggers,
-          new Set([Logger.make(({ message, cause }) => logs.push({ message, cause }))]),
+          new Set([Logger.make((options) => logs.push({ message: options.message, cause: options.cause }))]),
         ),
       );
 
@@ -290,7 +297,7 @@ describe("owned-run failures", () => {
       const error = Cause.squash(exit.cause);
 
       expect(error).toEqual(
-        OwnedRunFailed.make({
+        Lifecycle.OwnedRunFailed.make({
           failed: ["work", "cleanup", "verify", "evidence"],
           failures: [
             { stage: "work", kind: "failure", known: null },
@@ -298,7 +305,7 @@ describe("owned-run failures", () => {
             {
               stage: "work",
               kind: "failure",
-              known: InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
+              known: Inventory.InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
             },
             { stage: "work", kind: "defect", known: null },
             { stage: "cleanup", kind: "failure", known: null },
@@ -309,20 +316,25 @@ describe("owned-run failures", () => {
       );
 
       const ran = yield* Ref.get(calls);
-      const errorText = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(error);
+      const errorText = yield* encodeJson(error);
 
       expect(ran).toEqual(["started", "deploy", "destroy", "verify", "evidence"]);
-      expect(retainedCanaries(error, CANARIES)).toEqual([]);
-      expect(retainedCanaries(errorText, CANARIES)).toEqual([]);
+      expect(RetainedCanaries.retainedCanaries(error, CANARIES)).toEqual([]);
+      expect(RetainedCanaries.retainedCanaries(errorText, CANARIES)).toEqual([]);
       expect(logs).toEqual([]);
 
       const ended = (spanName: string) =>
-        Array.flatMap(spans, ({ name, attributes, events, status }) =>
-          name === spanName ? [{ name, attributes, events, status }] : [],
+        Array.flatMap(spans, (span) =>
+          span.name === spanName
+            ? [{ name: span.name, attributes: span.attributes, events: span.events, status: span.status }]
+            : [],
         );
 
-      expect(retainedCanaries(ended("owned-run"), CANARIES)).toEqual([]);
-      expect(retainedCanaries(ended("foreign-work"), CANARIES)).toEqual(["e2-spoof-canary", "e2-work-canary"]);
+      expect(RetainedCanaries.retainedCanaries(ended("owned-run"), CANARIES)).toEqual([]);
+      expect(RetainedCanaries.retainedCanaries(ended("foreign-work"), CANARIES)).toEqual([
+        "e2-spoof-canary",
+        "e2-work-canary",
+      ]);
     }),
   );
 
@@ -332,7 +344,7 @@ describe("owned-run failures", () => {
       const call = (name: string) => Ref.update(calls, (all) => [...all, name]);
 
       const error = yield* ownedFailure(
-        runOwned({
+        Lifecycle.runOwned({
           baseline: Effect.succeed(empty),
           started: call("started"),
           work: call("deploy").pipe(Effect.andThen(Effect.interrupt)),
@@ -363,7 +375,11 @@ describe("Alchemy telemetry gate", () => {
         const cloud = yield* fakeCloud(unrelated);
 
         const exit = yield* Effect.exit(
-          runOwned({ ...cloud, baseline: Effect.andThen(alchemyTelemetryOff, cloud.baseline), work: Effect.void }),
+          Lifecycle.runOwned({
+            ...cloud,
+            baseline: Effect.andThen(Lifecycle.alchemyTelemetryOff, cloud.baseline),
+            work: Effect.void,
+          }),
         ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env)));
 
         const calls = yield* Ref.get(cloud.calls);

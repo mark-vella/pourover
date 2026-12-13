@@ -5,22 +5,16 @@ import * as Predicate from "effect/Predicate";
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
 
-import type { Actor } from "@pourover/auth/Identity";
+import type { Actor, ApplicationRole } from "@pourover/auth/Identity";
 
 import { AccountStatus } from "../src/AccountStatus.external.ts";
 import { AbandonAccountResolution, AccountWriteAbandoned } from "../src/Client/AbandonAccountResolution.command.ts";
 import { AcceptTerms, TermsAccepted } from "../src/Client/AcceptTerms.command.ts";
-import { AccountCase, AccountCaseSeq, accountCaseTimings } from "../src/Client/AccountCase.ts";
+import * as AccountCase from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
 import { AccountResolutionDisabled } from "../src/Client/AccountResolutionDisabled.rejection.ts";
-import {
-  AccountResolutionRequestId,
-  AccountWriteAttempt,
-  AccountWriteOutcome,
-  firstAttempt,
-  pendingFirstAttempt,
-} from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { CaseStore } from "../src/Client/CaseStore.external.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { ClientOnboardingState } from "../src/Client/ClientOnboardingState.ts";
@@ -33,7 +27,7 @@ import { AccountResolutionRequired, RequireAccountResolution } from "../src/Clie
 import { AccountWriteRetried, RetryAccountResolution } from "../src/Client/RetryAccountResolution.command.ts";
 import { ProfileSaved, SaveProfile } from "../src/Client/SaveProfile.command.ts";
 import { OnboardingStarted, StartOnboarding } from "../src/Client/StartOnboarding.command.ts";
-import { OnboardingSubmitted, SubmissionRepeated, Submit } from "../src/Client/Submit.command.ts";
+import * as Submit from "../src/Client/Submit.command.ts";
 import { CurrentActor } from "../src/CurrentActor.context.ts";
 import { Onboarding, onboardingHandlers } from "../src/Onboarding.model.ts";
 import { OnboardingForbidden } from "../src/OnboardingForbidden.rejection.ts";
@@ -43,13 +37,13 @@ import { StepNotAllowed } from "../src/StepNotAllowed.rejection.ts";
 import { UserId } from "../src/UserId.ts";
 
 const story = Story.make(Onboarding, {
-  layer: onboardingHandlers("record", accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
+  layer: onboardingHandlers("record", AccountCase.accountCaseTimings).pipe(Layer.provide(ReminderOffsets.layer)),
   stub: [AccountStatus, ReminderMail, AccountCaseAlert, CaseStore],
 });
 
 const sam = ClientOnboarding.ref("u-sam");
 
-const actor = (userId: string, role: Actor["role"]): Actor => ({ userId, role, status: "created" });
+const actor = (userId: string, role: ApplicationRole): Actor => ({ userId, role, status: "created" });
 
 const profile: Profile = { displayName: "Sam", countryCode: "MT" };
 
@@ -75,14 +69,14 @@ const finishing = Story.given(
   sam,
   ProfileSaved.make({ profile }),
   TermsAccepted.make({ at: termsAt }),
-  OnboardingSubmitted.make({ at: submittedAt }),
+  Submit.OnboardingSubmitted.make({ at: submittedAt }),
 );
 
 const completed = Story.given(
   sam,
   ProfileSaved.make({ profile }),
   TermsAccepted.make({ at: termsAt }),
-  OnboardingSubmitted.make({ at: submittedAt }),
+  Submit.OnboardingSubmitted.make({ at: submittedAt }),
   OnboardingCompleted.make({ at: completedAt }),
 );
 
@@ -105,9 +99,9 @@ describe("ClientOnboarding in NotStarted", () => {
       asSam,
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(StepNotAllowed.make({ step: "terms", progress: { state: "not-started", next: ["profile"] } })),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(StepNotAllowed.make({ step: "submit", progress: { state: "not-started", next: ["profile"] } })),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       Story.when(SaveProfile.make({ userId: sam.id, profile })),
       Story.then(sam, ProfileSaved.make({ profile })),
@@ -161,7 +155,7 @@ describe("ClientOnboarding StartOnboarding", () => {
       Story.when(StartOnboarding.make({ userId: sam.id })),
       Story.then(sam),
       Story.replied<Progress>({ state: "in-progress", profile, termsAcceptedAt: termsAt, next: ["profile", "submit"] }),
-      Story.given(sam, OnboardingSubmitted.make({ at: submittedAt })),
+      Story.given(sam, Submit.OnboardingSubmitted.make({ at: submittedAt })),
       Story.when(StartOnboarding.make({ userId: sam.id })),
       Story.then(sam),
       Story.replied<Progress>({
@@ -193,9 +187,9 @@ describe("ClientOnboarding in NeedsProfile", () => {
       asSam,
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(StepNotAllowed.make({ step: "terms", progress: { state: "in-progress", next: ["profile"] } })),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(StepNotAllowed.make({ step: "submit", progress: { state: "in-progress", next: ["profile"] } })),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       Story.when(RecheckAccountWrite.make({ userId: sam.id })),
       Story.then(sam),
@@ -217,14 +211,14 @@ describe("ClientOnboarding in NeedsTerms", () => {
       needsTerms,
       Story.clock("2026-10-27T09:00:00Z"),
       asSam,
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(
         StepNotAllowed.make({
           step: "submit",
           progress: { state: "in-progress", profile, next: ["profile", "terms"] },
         }),
       ),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       Story.when(SaveProfile.make({ userId: sam.id, profile })),
       Story.then(sam),
@@ -260,7 +254,7 @@ describe("ClientOnboarding in ReadyToSubmit", () => {
           termsAcceptedAt: termsAt,
           next: ["profile", "submit"],
         }),
-        Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+        Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
         Story.then(sam),
         Story.when(SaveProfile.make({ userId: sam.id, profile })),
         Story.then(sam),
@@ -274,8 +268,8 @@ describe("ClientOnboarding in ReadyToSubmit", () => {
         }),
         Story.when(SaveProfile.make({ userId: sam.id, profile })),
         Story.then(sam, ProfileSaved.make({ profile })),
-        Story.when(Submit.make({ userId: sam.id })),
-        Story.then(sam, OnboardingSubmitted.make({ at: submittedAt })),
+        Story.when(Submit.Submit.make({ userId: sam.id })),
+        Story.then(sam, Submit.OnboardingSubmitted.make({ at: submittedAt })),
         Story.replied<Progress>({
           state: "finishing",
           profile,
@@ -291,7 +285,7 @@ describe("ClientOnboarding in ReadyToSubmit", () => {
               profile,
               termsAcceptedAt: termsAt,
               submittedAt,
-              accountWrite: pendingFirstAttempt,
+              accountWrite: AccountWriteOutcome.pendingFirstAttempt,
             }),
           ),
         ),
@@ -334,10 +328,13 @@ describe("ClientOnboarding in Finishing", () => {
           },
         }),
       ),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.then(
         sam,
-        SubmissionRepeated.make({ at: DateTime.makeUnsafe("2026-10-27T10:01:00Z"), attempt: firstAttempt }),
+        Submit.SubmissionRepeated.make({
+          at: DateTime.makeUnsafe("2026-10-27T10:01:00Z"),
+          attempt: AccountWriteOutcome.firstAttempt,
+        }),
       ),
       Story.replied<Progress>({
         state: "finishing",
@@ -372,10 +369,10 @@ describe("ClientOnboarding in Completed", () => {
           progress: { state: "completed", profile, termsAcceptedAt: termsAt, submittedAt, next: [] },
         }),
       ),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.then(sam),
       Story.replied<Progress>({ state: "completed", profile, termsAcceptedAt: termsAt, submittedAt, next: [] }),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
     ),
   );
@@ -392,7 +389,7 @@ describe("ClientOnboarding authorization", () => {
       Story.rejected(OnboardingForbidden.make({})),
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
       Story.then(sam),
     ),
@@ -407,7 +404,7 @@ describe("ClientOnboarding authorization", () => {
       Story.rejected(OnboardingForbidden.make({})),
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
       Story.then(sam),
     ),
@@ -423,7 +420,7 @@ describe("ClientOnboarding authorization", () => {
       Story.rejected(OnboardingForbidden.make({})),
       Story.when(AcceptTerms.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.rejected(OnboardingForbidden.make({})),
       Story.then(sam),
     ),
@@ -438,7 +435,10 @@ describe("ClientOnboarding account-write recheck", () => {
       Story.when(RecheckAccountWrite.make({ userId: sam.id })),
       Story.then(
         sam,
-        AccountWriteRechecked.make({ at: DateTime.makeUnsafe("2026-10-27T10:03:00Z"), attempt: firstAttempt }),
+        AccountWriteRechecked.make({
+          at: DateTime.makeUnsafe("2026-10-27T10:03:00Z"),
+          attempt: AccountWriteOutcome.firstAttempt,
+        }),
       ),
       Story.state(sam, (state) =>
         expect(state).toEqual(
@@ -447,7 +447,7 @@ describe("ClientOnboarding account-write recheck", () => {
             profile,
             termsAcceptedAt: termsAt,
             submittedAt,
-            accountWrite: pendingFirstAttempt,
+            accountWrite: AccountWriteOutcome.pendingFirstAttempt,
           }),
         ),
       ),
@@ -491,7 +491,7 @@ describe("ClientOnboarding account-write recheck", () => {
   );
 });
 
-const secondAttempt = AccountWriteAttempt.make(2);
+const secondAttempt = AccountWriteOutcome.AccountWriteAttempt.make(2);
 
 const resolvedAt = DateTime.makeUnsafe("2026-10-27T10:00:05Z");
 
@@ -499,18 +499,22 @@ const decidedAt = DateTime.makeUnsafe("2026-10-28T09:00:00Z");
 
 const failedAgainAt = DateTime.makeUnsafe("2026-10-28T09:00:05Z");
 
-const retry = AccountResolutionRequestId.make("retry-1");
+const retry = AccountWriteOutcome.AccountResolutionRequestId.make("retry-1");
 
-const abandon = AccountResolutionRequestId.make("abandon-1");
+const abandon = AccountWriteOutcome.AccountResolutionRequestId.make("abandon-1");
 
-const missingUser = RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" });
+const missingUser = RequireAccountResolution.make({
+  userId: sam.id,
+  attempt: AccountWriteOutcome.firstAttempt,
+  reason: "missing-user",
+});
 
 const resolutionRequired = Story.given(
   sam,
   ProfileSaved.make({ profile }),
   TermsAccepted.make({ at: termsAt }),
-  OnboardingSubmitted.make({ at: submittedAt }),
-  AccountResolutionRequired.make({ at: resolvedAt, attempt: firstAttempt, reason: "missing-user" }),
+  Submit.OnboardingSubmitted.make({ at: submittedAt }),
+  AccountResolutionRequired.make({ at: resolvedAt, attempt: AccountWriteOutcome.firstAttempt, reason: "missing-user" }),
 );
 
 const recording = Story.provide(AccountResolutionAuthority, "record");
@@ -518,7 +522,7 @@ const recording = Story.provide(AccountResolutionAuthority, "record");
 const caseOf = (state: ClientOnboardingState) =>
   Predicate.isTagged(state, "Finishing") || Predicate.isTagged(state, "Completed") ? state.case : undefined;
 
-const finishingWith = (accountWrite: AccountWriteOutcome) =>
+const finishingWith = (accountWrite: AccountWriteOutcome.AccountWriteOutcome) =>
   ClientOnboardingState.cases.Finishing.make({
     reminders: "active",
     profile,
@@ -527,9 +531,12 @@ const finishingWith = (accountWrite: AccountWriteOutcome) =>
     accountWrite,
   });
 
-const openedCase = AccountCase.make({ openedAt: resolvedAt, openedSeq: AccountCaseSeq.make(4) });
+const openedCase = AccountCase.AccountCase.make({
+  openedAt: resolvedAt,
+  openedSeq: AccountCase.AccountCaseSeq.make(4),
+});
 
-const inCaseWith = (accountWrite: AccountWriteOutcome) =>
+const inCaseWith = (accountWrite: AccountWriteOutcome.AccountWriteOutcome) =>
   ClientOnboardingState.cases.Finishing.make({
     reminders: "active",
     profile,
@@ -546,7 +553,7 @@ describe("ClientOnboarding account resolution", () => {
       Story.provide(AccountResolutionAuthority, "retry"),
       Story.when(missingUser),
       Story.rejected(AccountResolutionDisabled.make({})),
-      Story.state(sam, (state) => expect(state).toEqual(finishingWith(pendingFirstAttempt))),
+      Story.state(sam, (state) => expect(state).toEqual(finishingWith(AccountWriteOutcome.pendingFirstAttempt))),
     ),
   );
 
@@ -554,15 +561,23 @@ describe("ClientOnboarding account resolution", () => {
     story(
       resolutionRequired,
       Story.provide(AccountResolutionAuthority, "retry"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.rejected(AccountResolutionDisabled.make({})),
-      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: abandon })),
+      Story.when(
+        AbandonAccountResolution.make({
+          userId: sam.id,
+          attempt: AccountWriteOutcome.firstAttempt,
+          requestId: abandon,
+        }),
+      ),
       Story.rejected(AccountResolutionDisabled.make({})),
       Story.state(sam, (state) =>
         expect(state).toEqual(
           inCaseWith(
-            AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
+            AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+              attempt: AccountWriteOutcome.firstAttempt,
               reason: "missing-user",
               at: resolvedAt,
             }),
@@ -580,16 +595,20 @@ describe("ClientOnboarding account resolution", () => {
       Story.when(missingUser),
       Story.then(
         sam,
-        AccountResolutionRequired.make({ at: resolvedAt, attempt: firstAttempt, reason: "missing-user" }),
+        AccountResolutionRequired.make({
+          at: resolvedAt,
+          attempt: AccountWriteOutcome.firstAttempt,
+          reason: "missing-user",
+        }),
       ),
       Story.when(missingUser),
       Story.then(sam),
       Story.when(RecheckAccountWrite.make({ userId: sam.id })),
       Story.then(sam),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       asSam,
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.then(sam),
       Story.replied<Progress>({
         state: "finishing",
@@ -602,8 +621,8 @@ describe("ClientOnboarding account resolution", () => {
       Story.state(sam, (state) =>
         expect(state).toEqual(
           inCaseWith(
-            AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
+            AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+              attempt: AccountWriteOutcome.firstAttempt,
               reason: "missing-user",
               at: resolvedAt,
             }),
@@ -621,10 +640,16 @@ describe("ClientOnboarding account resolution", () => {
       Story.when(missingUser),
       Story.then(
         sam,
-        AccountResolutionRequired.make({ at: resolvedAt, attempt: firstAttempt, reason: "missing-user" }),
+        AccountResolutionRequired.make({
+          at: resolvedAt,
+          attempt: AccountWriteOutcome.firstAttempt,
+          reason: "missing-user",
+        }),
       ),
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: retry })),
       Story.call(AccountStatus.markOnboarded, { userId: UserId.make("u-sam") }),
       Story.clock("2026-10-28T09:00:05Z"),
@@ -643,12 +668,12 @@ describe("ClientOnboarding account resolution", () => {
             profile,
             termsAcceptedAt: termsAt,
             submittedAt,
-            accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
+            accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
               attempt: secondAttempt,
               reason: "disallowed-status",
               at: failedAgainAt,
             }),
-            case: AccountCase.make({ openedAt: resolvedAt, openedSeq: AccountCaseSeq.make(4) }),
+            case: AccountCase.AccountCase.make({ openedAt: resolvedAt, openedSeq: AccountCase.AccountCaseSeq.make(4) }),
           }),
         }),
       ),
@@ -665,7 +690,7 @@ describe("ClientOnboarding account resolution", () => {
         RequireAccountResolution.make({ userId: sam.id, attempt: secondAttempt, reason: "disallowed-status" }),
       ),
       Story.then(sam),
-      Story.state(sam, (state) => expect(state).toEqual(finishingWith(pendingFirstAttempt))),
+      Story.state(sam, (state) => expect(state).toEqual(finishingWith(AccountWriteOutcome.pendingFirstAttempt))),
     ),
   );
 
@@ -674,16 +699,22 @@ describe("ClientOnboarding account resolution", () => {
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: retry })),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(sam),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       Story.when(missingUser),
       Story.then(sam),
       Story.state(sam, (state) =>
-        expect(state).toEqual(inCaseWith(AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt }))),
+        expect(state).toEqual(
+          inCaseWith(AccountWriteOutcome.AccountWriteOutcome.cases.Pending.make({ attempt: secondAttempt })),
+        ),
       ),
       Story.call(AccountStatus.markOnboarded, { userId: UserId.make("u-sam") }),
       Story.succeed(AccountStatus.markOnboarded, undefined),
@@ -708,16 +739,33 @@ describe("ClientOnboarding account resolution", () => {
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: abandon })),
-      Story.then(sam, AccountWriteAbandoned.make({ at: decidedAt, attempt: firstAttempt, requestId: abandon })),
-      Story.when(AbandonAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: abandon })),
+      Story.when(
+        AbandonAccountResolution.make({
+          userId: sam.id,
+          attempt: AccountWriteOutcome.firstAttempt,
+          requestId: abandon,
+        }),
+      ),
+      Story.then(
+        sam,
+        AccountWriteAbandoned.make({ at: decidedAt, attempt: AccountWriteOutcome.firstAttempt, requestId: abandon }),
+      ),
+      Story.when(
+        AbandonAccountResolution.make({
+          userId: sam.id,
+          attempt: AccountWriteOutcome.firstAttempt,
+          requestId: abandon,
+        }),
+      ),
       Story.then(sam),
-      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
+      Story.when(
+        RetryAccountResolution.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt, requestId: retry }),
+      ),
       Story.then(sam),
-      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: firstAttempt })),
+      Story.when(CompleteOnboarding.make({ userId: sam.id, attempt: AccountWriteOutcome.firstAttempt })),
       Story.then(sam),
       asSam,
-      Story.when(Submit.make({ userId: sam.id })),
+      Story.when(Submit.Submit.make({ userId: sam.id })),
       Story.then(sam),
       Story.replied<Progress>({
         state: "finishing",
@@ -730,7 +778,11 @@ describe("ClientOnboarding account resolution", () => {
       Story.state(sam, (state) =>
         expect(state).toEqual(
           inCaseWith(
-            AccountWriteOutcome.cases.Abandoned.make({ attempt: firstAttempt, reason: "missing-user", at: decidedAt }),
+            AccountWriteOutcome.AccountWriteOutcome.cases.Abandoned.make({
+              attempt: AccountWriteOutcome.firstAttempt,
+              reason: "missing-user",
+              at: decidedAt,
+            }),
           ),
         ),
       ),

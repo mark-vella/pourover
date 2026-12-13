@@ -7,14 +7,16 @@ import * as String from "effect/String";
 // Pourover runs a different test at each level, so a scheduled cell names its tests, where executor's scenario names
 // one test for all its targets. A not-run cell may name the tests that would prove it, so a rename still fails.
 
-// One level for each suite the repository runs, cheapest first, and the test files each suite runs.
-export const Level = Schema.Literals(["check", "postgres", "grants", "local", "browser", "deployed"]);
-
+/** Verification level corresponding to one test suite tier, ordered cheapest first. */
 export type Level = typeof Level.Type;
 
+/** Schema for the repository's verification levels, ordered cheapest first. */
+export const Level = Schema.Literals(["check", "postgres", "grants", "local", "browser", "deployed"]);
+
+/** Ordered list of all verification levels. */
 export const levels = Level.literals;
 
-const isTestFile = (file: string) => String.endsWith(".test.ts")(file) || String.endsWith(".test.tsx")(file);
+const isTestFile = (file: string) => String.endsWith(file, ".test.ts") || String.endsWith(file, ".test.tsx");
 
 // The browser folder's two files that start no stack: the screenshot-case parse and the stage lock.
 const infraCheckFolders = [
@@ -25,9 +27,10 @@ const infraCheckFolders = [
   "apps/infra/test/browser/StageLock.test.ts",
 ];
 
-const isDirectChild = (directory: string) => (file: string) =>
-  String.startsWith(directory)(file) && !String.includes("/")(String.slice(directory.length)(file));
+const isDirectChild = (file: string, directory: string) =>
+  String.startsWith(file, directory) && !String.includes(String.slice(file, directory.length), "/");
 
+/** Suite metadata and file ownership predicates indexed by verification level. */
 export const suites = {
   // apps/infra's test script runs these three folders and two files; apps/infra/test/node/test-scripts.test.ts fails when
   // they differ.
@@ -35,90 +38,92 @@ export const suites = {
     suite: "pnpm check (every workspace's test script)",
     runs: (file) =>
       isTestFile(file) &&
-      !String.endsWith(".postgres.test.ts")(file) &&
+      !String.endsWith(file, ".postgres.test.ts") &&
       // tools/proof's Docker cases need a daemon, so its test script leaves them out (tools/proof/package.json).
-      !String.endsWith(".docker.test.ts")(file) &&
-      (!String.startsWith("apps/infra/")(file) ||
-        Array.some(infraCheckFolders, (folder) => String.startsWith(folder)(file))),
+      !String.endsWith(file, ".docker.test.ts") &&
+      (!String.startsWith(file, "apps/infra/") ||
+        Array.some(infraCheckFolders, (folder) => String.startsWith(file, folder))),
   },
   postgres: {
     suite: "pnpm --filter @pourover/backend test:postgres",
-    runs: (file) => String.startsWith("apps/backend/test/")(file) && String.endsWith(".postgres.test.ts")(file),
+    runs: (file) => String.startsWith(file, "apps/backend/test/") && String.endsWith(file, ".postgres.test.ts"),
   },
   grants: {
     suite: "pnpm --filter @pourover/infra test:grants-local",
-    runs: (file) => String.startsWith("apps/infra/test/grants-local/")(file) && isTestFile(file),
+    runs: (file) => String.startsWith(file, "apps/infra/test/grants-local/") && isTestFile(file),
   },
   local: {
     suite: "pnpm --filter @pourover/infra test:local",
-    runs: (file) => String.startsWith("apps/infra/test/local/")(file) && isTestFile(file),
+    runs: (file) => String.startsWith(file, "apps/infra/test/local/") && isTestFile(file),
   },
   // test:browser runs apps/infra/test/browser/www-app.test.ts, which runs these Playwright files in Chromium.
   browser: {
     suite: "pnpm --filter @pourover/infra test:browser",
-    runs: (file) => isDirectChild("apps/infra/test/browser/")(file) && String.endsWith(".spec.ts")(file),
+    runs: (file) => isDirectChild(file, "apps/infra/test/browser/") && String.endsWith(file, ".spec.ts"),
   },
   deployed: {
     suite: "pnpm --filter @pourover/infra test:deployed",
-    runs: (file) => isDirectChild("apps/infra/test/")(file) && isTestFile(file),
+    runs: (file) => isDirectChild(file, "apps/infra/test/") && isTestFile(file),
   },
 } satisfies { readonly [level in Level]: { readonly suite: string; readonly runs: (file: string) => boolean } };
 
-// A test is cited by its title. A file whose titles are built at run time, such as `for` over cases with a
-// template title, is cited whole, with the reason its titles cannot be read from the source. A test cited beside the
-// proof, because its covered file needs a cell, says what it adds instead of proving the promise.
+/** Reference to a test cited in a proof plan cell, either by exact title or as a runtime-generated file. */
 export type TestRef = (
   | { readonly file: string; readonly title: string }
   | { readonly file: string; readonly builtAtRunTime: string }
-) & { readonly adds?: string };
+) & { readonly adds?: string | undefined };
 
-// A scheduled cell whose tests prove only part of its promise names that part.
+/** Proof-plan cell recording whether a promise at one level is scheduled, not applicable, or not run. */
 export type Cell =
   | {
       readonly status: "scheduled";
       readonly tests: Array.NonEmptyReadonlyArray<TestRef>;
-      readonly part?: string;
+      readonly part?: string | undefined;
     }
   | { readonly status: "not-applicable"; readonly reason: string }
   | { readonly status: "not-run"; readonly reason: string; readonly tests: ReadonlyArray<TestRef> };
 
+/** Promise tracked across every verification level in the proof plan. */
 export type ProofPromise = {
   readonly area: string;
   readonly title: string;
   readonly cells: { readonly [level in Level]: Cell };
 };
 
-// An area owns test files: a path ending in "/" names a directory, any other path one file. Every test file of the
-// repository belongs to exactly one area, because the repository's root, apps/, packages/ and tools/ each hold test
-// files of more than one area, so a new test file anywhere fails the check until an area names it. A covered area has
-// every promise it makes in the plan, so every test file it owns needs a cell. An uncovered area is named so each test
-// file has its place.
+/** Ownership area grouping test files by product surface and whether every promise is covered in the plan. */
 export type Area = { readonly title: string; readonly covered: boolean; readonly paths: ReadonlyArray<string> };
 
+/** Creates a scheduled cell backed by one or more test references. */
 export const scheduled = (...tests: Array.NonEmptyReadonlyArray<TestRef>): Cell => ({ status: "scheduled", tests });
 
+/** Creates a scheduled cell that proves a named subset (`part`) of its promise. */
 export const scheduledPart = (part: string, ...tests: Array.NonEmptyReadonlyArray<TestRef>): Cell => ({
   status: "scheduled",
   part,
   tests,
 });
 
+/** Creates a not-applicable cell with the reason this level cannot test the promise. */
 export const notApplicable = (reason: string): Cell => ({ status: "not-applicable", reason });
 
+/** Creates a not-run cell recording why the level has not run, with optional tests that would prove it. */
 export const notRun = (reason: string, ...tests: ReadonlyArray<TestRef>): Cell => ({
   status: "not-run",
   reason,
   tests,
 });
 
+/** Creates a test reference for a file whose test titles are generated at run time. */
 export const builtAtRunTime = (file: string, reason: string): TestRef => ({ file, builtAtRunTime: reason });
 
+/** Annotates a cited test reference with the extra check it adds beside the primary proof. */
 export const besides = (adds: string, test: TestRef): TestRef => ({ ...test, adds });
 
 const testsIn =
   (file: string) =>
   (title: string): TestRef => ({ file, title });
 
+/** Map of all repository test-ownership areas used to ensure every test file belongs to exactly one area. */
 export const areas = {
   onboarding: {
     title: "Client onboarding",
@@ -294,9 +299,7 @@ export const areas = {
   },
 } satisfies { readonly [area: string]: Area };
 
-// Every deployed cell is not run: no deployed suite has run on a commit that holds pull request #105, and no cloud
-// run before it wrote a run record. The last cloud runs were at 6cf4f3d562 and before, on suites #105 then changed.
-// Contract: replace a cell's reason once `pnpm proof run deployed` records it.
+/** Reason string shared by deployed cells that have not run since pull request #105. */
 export const notDeployedSince =
   "No deployed suite has run since pull request #105 (cab8c2d80d, 2026-11-15), which changed every deployed suite; the last cloud runs were at 6cf4f3d562 and before, and wrote no run record.";
 
@@ -501,6 +504,7 @@ const deployedRestricted = testsIn("apps/infra/test/auth-restricted-serving.test
 
 const deployedRotation = testsIn("apps/infra/test/auth-hyperdrive-rotation.test.ts");
 
+/** Map of proof-plan promises indexed by promise identifier. */
 export const promises = {
   stepsInOrder: {
     area: "onboarding",
@@ -2041,12 +2045,13 @@ export const promises = {
   },
 } satisfies { readonly [id: string]: ProofPromise };
 
+/** Identifier union of all promises declared in {@link promises}. */
 export type PromiseId = keyof typeof promises;
 
-// The files each promise depends on, beside its tests, as executor keeps its fileGuards
-// (executor:e2e/file-guards.ts). A run record keeps each file's blob id, so the check can say which changed since.
-// `pnpm proof plan check` reads this object with oxc from this file at each record's commit (guardedIn in
-// PlanCheck.ts), so keep it a literal with plain keys: a helper, a spread or a computed key fails every record.
+/**
+ * Map from guarded source file paths to the promises they affect; must stay a plain object literal with literal keys
+ * because `PlanCheck.ts` parses it statically with `oxc-parser` at historical commits.
+ */
 export const fileGuards = {
   "packages/onboarding/src/Client/ClientOnboarding.aggregate.ts": [
     "stepsInOrder",

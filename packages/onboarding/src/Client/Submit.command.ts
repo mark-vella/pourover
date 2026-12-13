@@ -10,12 +10,14 @@ import { UserId } from "../UserId.ts";
 import { StoredAttempt } from "./AccountWriteOutcome.ts";
 import { OnboardingResumed } from "./OnboardingResumed.event.ts";
 
+/** Event recording that the client submitted onboarding, initiating the first account write attempt. */
 export class OnboardingSubmitted extends Domain.Event(
   "OnboardingSubmitted",
   { at: Schema.DateTimeUtc },
   { description: "The client submitted onboarding, which starts the first account write." },
 ) {}
 
+/** Event recording a repeated submission while the current account write attempt is still pending. */
 export class SubmissionRepeated extends Domain.Event(
   "SubmissionRepeated",
   {
@@ -25,6 +27,7 @@ export class SubmissionRepeated extends Domain.Event(
   { description: "The client submitted again while the account write of `attempt` was pending." },
 ) {}
 
+/** Command that submits the signed-in client's onboarding once terms are accepted, resuming a churned workflow first. */
 export class Submit extends Domain.Command(
   "Submit",
   {

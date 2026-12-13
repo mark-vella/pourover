@@ -7,6 +7,10 @@ import { Progress } from "@pourover/onboarding/Progress";
 import { LoggedInRoute } from "../../routes.ts";
 import { Intent, Problem } from "./model.ts";
 
+/** Tagged union of messages handled by the onboarding page update loop. */
+export type OnboardingPageMessage = typeof OnboardingPageMessage.Type;
+
+/** Schema for messages handled by the onboarding page update loop. */
 export const OnboardingPageMessage = UiSchema.TaggedEnum({
   ReceivedProgress: { progress: Progress },
   FailedWatchProgress: { problem: Problem },
@@ -26,11 +30,11 @@ export const OnboardingPageMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: LoggedInRoute },
 });
 
-export type OnboardingPageMessage = typeof OnboardingPageMessage.Type;
+/** Tagged union of parent-visible events emitted by the onboarding page. */
+export type OnboardingPageEvents = typeof OnboardingPageEvents.Type;
 
+/** Schema for parent-visible events emitted by the onboarding page. */
 export const OnboardingPageEvents = UiSchema.TaggedEnum({
   LostSession: {},
   DeletedAccount: {},
 });
-
-export type OnboardingPageEvents = typeof OnboardingPageEvents.Type;

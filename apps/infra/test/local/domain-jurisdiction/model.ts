@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
@@ -16,6 +17,7 @@ import type { NamespaceCall } from "./probe.ts";
 // Adapted from alchemy-run/alchemy 5959edd3, packages/integration-tests/test/Cloudflare/Domain/fixtures/counter-model.ts
 // (Apache-2.0).
 
+/** Branded identifier for a Counter aggregate instance in the jurisdiction and placement tests. */
 export const CounterId = Schema.String.pipe(Schema.brand("CounterId"));
 
 class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
@@ -54,7 +56,11 @@ class Touch extends Domain.Command("Touch", {
   reply: { total: Schema.Int },
 }) {}
 
-// @public -- domain-placement/entry.ts declares EchoApi over it, whose emitted declaration names it.
+/**
+ * Aggregate mirroring increments dispatched by the MirrorFirst saga.
+ *
+ * @public -- domain-placement/entry.ts declares EchoApi over it, whose emitted declaration names it.
+ */
 export class Echo extends Domain.Aggregate("Echo", {
   id: CounterId,
   state: Schema.Struct({ total: Schema.Int }),
@@ -85,7 +91,11 @@ class Timer extends Domain.Aggregate("Timer", {
   evolve: { Rang: (state) => ({ rings: state.rings + 1 }) },
 }) {}
 
-// @public -- domain-placement/entry.ts serves CountersApi, whose emitted declaration names it.
+/**
+ * View tracking the running total of a Counter aggregate.
+ *
+ * @public -- domain-placement/entry.ts serves CountersApi, whose emitted declaration names it.
+ */
 export class CounterTotal extends Domain.View("CounterTotal", {
   from: [Counter],
   key: Counter,
@@ -98,7 +108,11 @@ export class CounterTotal extends Domain.View("CounterTotal", {
 
 class CardChanged extends Domain.Event("CardChanged", { by: Schema.Int }) {}
 
-// @public -- domain-placement/entry.ts declares CardApi over it, whose emitted declaration names it.
+/**
+ * Stream of card-change entries appended by the CounterCards projection.
+ *
+ * @public -- domain-placement/entry.ts declares CardApi over it, whose emitted declaration names it.
+ */
 export class CounterCard extends Domain.Stream("CounterCard", {
   key: Counter,
   entries: [CardChanged],
@@ -132,10 +146,10 @@ const MirrorFirstLive = MirrorFirst.toLayer(
   Effect.gen(function* () {
     const echoes = yield* Echo;
 
-    return Effect.fn(function* ({ key, by }) {
+    return Effect.fn(function* (input) {
       yield* Activity.make({
         name: "mirror",
-        execute: echoes.send(Mirror.make({ counterId: key, by })).pipe(Effect.orDie),
+        execute: echoes.send(Mirror.make({ counterId: input.key, by: input.by })).pipe(Effect.orDie),
       });
     });
   }),
@@ -150,8 +164,8 @@ const StartMirrorLive = StartMirror.toLayer(
   Effect.gen(function* () {
     const mirrors = yield* MirrorFirst;
 
-    return Effect.fn(function* ({ source, event }) {
-      yield* mirrors.start(source, { by: event.by });
+    return Effect.fn(function* (input) {
+      yield* mirrors.start(input.source, { by: input.event.by });
     });
   }),
 );
@@ -165,15 +179,16 @@ const ArmTimerLive = ArmTimer.toLayer(
   Effect.gen(function* () {
     const timers = yield* Timer;
 
-    return Effect.fn(function* ({ source, envelope }) {
-      yield* timers.schedule(Ring.make({ counterId: source.id }), {
-        at: DateTime.add(envelope.at, { seconds: 1 }),
-        commandId: `ring:${envelope.seq}`,
+    return Effect.fn(function* (input) {
+      yield* timers.schedule(Ring.make({ counterId: input.source.id }), {
+        at: DateTime.add(input.envelope.at, { seconds: 1 }),
+        commandId: `ring:${input.envelope.seq}`,
       });
     }, Effect.orDie);
   }),
 );
 
+/** Domain model combining aggregates, view, policies, projection, stream, and saga for jurisdiction tests. */
 export class Counters extends Domain.Model("Counters", {
   aggregates: [Counter, Echo, Timer],
   views: [CounterTotal],
@@ -183,6 +198,7 @@ export class Counters extends Domain.Model("Counters", {
   sagas: [MirrorFirst],
 }) {}
 
+/** Public Domain API exposing Counter increments and CounterTotal view reads. */
 export class CountersApi extends Domain.Api("CountersApi", {
   model: Counters,
   commands: ["Increment"],
@@ -190,12 +206,17 @@ export class CountersApi extends Domain.Api("CountersApi", {
   streams: [],
 }) {}
 
+/** Layer hosting the Counters model with its policies, projection, and saga implementations. */
 export const CountersLive = Counters.layer(
   Layer.mergeAll(StartMirrorLive, ArmTimerLive, CounterCardsLive, MirrorFirstLive),
 );
 
-// The host names each route of the model's one class, `Counters.Domain`, after its model
-// (`className` in @alchemy.run/domain src/DurableObjects.ts).
+/**
+ * Hosted route names of the Counters model inside its multiplexed Durable Object class.
+ *
+ * The host names each route of the model's one class, `Counters.Domain`, after its model (`className` in
+ * `@alchemy.run/domain` `src/DurableObjects.ts`).
+ */
 export const hostedClasses = [
   "Counters.CounterAggregate",
   "Counters.EchoAggregate",
@@ -208,8 +229,12 @@ export const hostedClasses = [
   "Counters.MirrorFirstWorkflow",
 ];
 
-// Beside the hosted ones, the host declares a run route per backfilled consumer and the model's directory
-// (`object("DomainDirectory", …)` and `runClass` in @alchemy.run/domain src/DurableObjects.ts).
+/**
+ * All declared route names for the Counters model, including backfill run routes and the directory.
+ *
+ * Beside the hosted ones, the host declares a run route per backfilled consumer and the model's directory
+ * (`object("DomainDirectory", …)` and `runClass` in `@alchemy.run/domain` `src/DurableObjects.ts`).
+ */
 export const declaredClasses = [
   ...hostedClasses,
   "Counters.CounterTotalViewRun",
@@ -217,6 +242,7 @@ export const declaredClasses = [
   "Counters.DomainDirectory",
 ];
 
+/** Builds the HTTP fetch handler for a local Counters jurisdiction fixture Worker. */
 export const serve = Effect.fnUntraced(function* (calls: () => ReadonlyArray<NamespaceCall>) {
   const api = yield* CountersApi;
   const echoes = yield* Echo;
@@ -231,38 +257,26 @@ export const serve = Effect.fnUntraced(function* (calls: () => ReadonlyArray<Nam
       const [, action, id] = String.split(new URL(request.url, "http://localhost").pathname, "/");
       const counter = CounterId.make(id ?? "c-1");
 
-      switch (action) {
-        case "api":
-          return yield* api.fetch;
-        case "calls":
-          return yield* HttpServerResponse.json(calls());
-        case "total": {
-          const total = yield* totals.get(Counter.ref(counter)).pipe(Effect.orDie);
-
-          return yield* HttpServerResponse.json(Option.getOrElse(total, () => ({ total: 0 })));
-        }
-
-        case "card": {
-          const page = yield* cards.list(Counter.ref(counter));
-
-          return yield* HttpServerResponse.json(Array.map(page.entries, ({ event }) => event.by));
-        }
-
-        case "echo": {
-          const echo = yield* echoes.get(counter);
-
-          return yield* HttpServerResponse.json(echo);
-        }
-
-        case "timer": {
-          const timer = yield* timers.get(counter);
-
-          return yield* HttpServerResponse.json(timer);
-        }
-
-        default:
-          return HttpServerResponse.empty({ status: 404 });
-      }
+      return yield* Match.value(action).pipe(
+        Match.when("api", () => api.fetch),
+        Match.when("calls", () => HttpServerResponse.json(calls())),
+        Match.when("total", () =>
+          totals.get(Counter.ref(counter)).pipe(
+            Effect.orDie,
+            Effect.flatMap((maybeTotal) => HttpServerResponse.json(Option.getOrElse(maybeTotal, () => ({ total: 0 })))),
+          ),
+        ),
+        Match.when("card", () =>
+          cards
+            .list(Counter.ref(counter))
+            .pipe(
+              Effect.flatMap((page) => HttpServerResponse.json(Array.map(page.entries, (entry) => entry.event.by))),
+            ),
+        ),
+        Match.when("echo", () => echoes.get(counter).pipe(Effect.flatMap(HttpServerResponse.json))),
+        Match.when("timer", () => timers.get(counter).pipe(Effect.flatMap(HttpServerResponse.json))),
+        Match.orElse(() => Effect.succeed(HttpServerResponse.empty({ status: 404 }))),
+      );
     }),
   };
 });

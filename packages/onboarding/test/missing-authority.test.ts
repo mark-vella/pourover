@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -14,7 +15,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { AccountCaseSeq, ErasedThrough } from "../src/Client/AccountCase.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
 import { AccountResolutionDisabled } from "../src/Client/AccountResolutionDisabled.rejection.ts";
-import { AccountWriteOutcome, firstAttempt, pendingFirstAttempt } from "../src/Client/AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "../src/Client/AccountWriteOutcome.ts";
 import { CaseReapplyAuthority } from "../src/Client/CaseReapplyAuthority.context.ts";
 import { CaseReapplyRefused } from "../src/Client/CaseReapplyRefused.rejection.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
@@ -92,12 +93,14 @@ const target = UserId.make("u-sam");
 
 const profile: Profile = { displayName: "Sam", countryCode: "MT" };
 
-const { Churned, Finishing, NeedsProfile, NeedsTerms } = ClientOnboardingState.cases;
+const needsTerms = ClientOnboardingState.cases.NeedsTerms.make({
+  profile,
+  generation: Generation.make(1),
+  reminders: "active",
+});
 
-const needsTerms = NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" });
-
-const finishing = (accountWrite: AccountWriteOutcome) =>
-  Finishing.make({
+const finishing = (accountWrite: AccountWriteOutcome.AccountWriteOutcome) =>
+  ClientOnboardingState.cases.Finishing.make({
     reminders: "active",
     profile,
     termsAcceptedAt: at("2026-10-27T09:00:00Z"),
@@ -106,16 +109,16 @@ const finishing = (accountWrite: AccountWriteOutcome) =>
   });
 
 const resolutionRequired = finishing(
-  AccountWriteOutcome.cases.ResolutionRequired.make({
-    attempt: firstAttempt,
+  AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+    attempt: AccountWriteOutcome.firstAttempt,
     reason: "missing-user",
     at: at("2026-10-27T10:00:05Z"),
   }),
 );
 
-const churned = Churned.make({
+const churned = ClientOnboardingState.cases.Churned.make({
   churnedAt: at("2026-11-27T09:00:00Z"),
-  resume: NeedsProfile.make({
+  resume: ClientOnboardingState.cases.NeedsProfile.make({
     startedAt: at("2026-10-27T08:30:00Z"),
     generation: Generation.make(1),
     reminders: "active",
@@ -142,13 +145,16 @@ const decodeRejection = Schema.decodeUnknownEffect(
 
 const handledWith = Effect.fnUntraced(function* <C extends Schema.Top>(
   state: ClientOnboardingState,
-  command: C,
-  sent: C["Type"],
-  context: HandleInput["context"],
+  params: {
+    readonly command: C;
+    readonly sent: C["Type"];
+    readonly context: HandleInput["context"];
+  },
 ) {
+  const { command, sent, context } = params;
   const kit = yield* OnboardingKit;
   const encodedState = yield* encodeState(state);
-  const encodedCommand = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(command))(sent);
+  const encodedCommand = yield* Function.pipe(sent, Schema.encodeUnknownEffect(Schema.toCodecJson(command)));
 
   const handled = yield* kit.handle({
     id: target,
@@ -161,8 +167,8 @@ const handledWith = Effect.fnUntraced(function* <C extends Schema.Top>(
   });
 
   return yield* Match.valueTags(handled, {
-    Rejected: ({ rejection }) => decodeRejection(rejection),
-    Accepted: ({ events }) => Effect.succeed(events.length),
+    Rejected: (rejected) => decodeRejection(rejected.rejection),
+    Accepted: (accepted) => Effect.succeed(accepted.events.length),
   });
 });
 
@@ -172,26 +178,42 @@ describe("a command that arrives without the authority its middleware provides",
       Effect.gen(function* () {
         const missingUser = RequireAccountResolution.make({
           userId: target,
-          attempt: firstAttempt,
+          attempt: AccountWriteOutcome.firstAttempt,
           reason: "missing-user",
         });
 
         const retry = ResolveAccountResolution.make({
           userId: target,
           action: "retry",
-          attempt: firstAttempt,
+          attempt: AccountWriteOutcome.firstAttempt,
           requestId,
         });
 
-        const pending = finishing(pendingFirstAttempt);
+        const pending = finishing(AccountWriteOutcome.pendingFirstAttempt);
 
         const handled = yield* Effect.all(
           {
-            requireWithout: handledWith(pending, RequireAccountResolution, missingUser, {}),
-            requireAsRetry: handledWith(pending, RequireAccountResolution, missingUser, retryAuthority),
-            requireAsRecord: handledWith(pending, RequireAccountResolution, missingUser, record),
-            resolveWithout: handledWith(resolutionRequired, ResolveAccountResolution, retry, {}),
-            resolveAsRecord: handledWith(resolutionRequired, ResolveAccountResolution, retry, record),
+            requireWithout: handledWith(pending, { command: RequireAccountResolution, sent: missingUser, context: {} }),
+            requireAsRetry: handledWith(pending, {
+              command: RequireAccountResolution,
+              sent: missingUser,
+              context: retryAuthority,
+            }),
+            requireAsRecord: handledWith(pending, {
+              command: RequireAccountResolution,
+              sent: missingUser,
+              context: record,
+            }),
+            resolveWithout: handledWith(resolutionRequired, {
+              command: ResolveAccountResolution,
+              sent: retry,
+              context: {},
+            }),
+            resolveAsRecord: handledWith(resolutionRequired, {
+              command: ResolveAccountResolution,
+              sent: retry,
+              context: record,
+            }),
           },
           { concurrency: 1 },
         );
@@ -212,9 +234,13 @@ describe("a command that arrives without the authority its middleware provides",
 
         const handled = yield* Effect.all(
           {
-            without: handledWith(needsTerms, DeleteClientAccount, deletion, {}),
-            asClient: handledWith(needsTerms, DeleteClientAccount, deletion, asSam),
-            asMaintenance: handledWith(needsTerms, DeleteClientAccount, deletion, maintenance),
+            without: handledWith(needsTerms, { command: DeleteClientAccount, sent: deletion, context: {} }),
+            asClient: handledWith(needsTerms, { command: DeleteClientAccount, sent: deletion, context: asSam }),
+            asMaintenance: handledWith(needsTerms, {
+              command: DeleteClientAccount,
+              sent: deletion,
+              context: maintenance,
+            }),
           },
           { concurrency: 1 },
         );
@@ -241,14 +267,46 @@ describe("a command that arrives without the authority its middleware provides",
 
         const handled = yield* Effect.all(
           {
-            deleteWithout: handledWith(needsTerms, DeleteRestoredAccount, deleteRestored, {}),
-            deleteAsMaintenance: handledWith(needsTerms, DeleteRestoredAccount, deleteRestored, maintenance),
-            deleteAsReapply: handledWith(needsTerms, DeleteRestoredAccount, deleteRestored, reapply),
-            expireCaseWithout: handledWith(needsTerms, ExpireRestoredCase, expireRestored, {}),
-            expireCaseAsRecord: handledWith(needsTerms, ExpireRestoredCase, expireRestored, record),
-            expireCaseAsReapply: handledWith(needsTerms, ExpireRestoredCase, expireRestored, reapply),
-            expireWorkflowWithout: handledWith(churned, ExpireRestoredWorkflow, expireWorkflow, {}),
-            expireWorkflowAsReapply: handledWith(churned, ExpireRestoredWorkflow, expireWorkflow, reapply),
+            deleteWithout: handledWith(needsTerms, {
+              command: DeleteRestoredAccount,
+              sent: deleteRestored,
+              context: {},
+            }),
+            deleteAsMaintenance: handledWith(needsTerms, {
+              command: DeleteRestoredAccount,
+              sent: deleteRestored,
+              context: maintenance,
+            }),
+            deleteAsReapply: handledWith(needsTerms, {
+              command: DeleteRestoredAccount,
+              sent: deleteRestored,
+              context: reapply,
+            }),
+            expireCaseWithout: handledWith(needsTerms, {
+              command: ExpireRestoredCase,
+              sent: expireRestored,
+              context: {},
+            }),
+            expireCaseAsRecord: handledWith(needsTerms, {
+              command: ExpireRestoredCase,
+              sent: expireRestored,
+              context: record,
+            }),
+            expireCaseAsReapply: handledWith(needsTerms, {
+              command: ExpireRestoredCase,
+              sent: expireRestored,
+              context: reapply,
+            }),
+            expireWorkflowWithout: handledWith(churned, {
+              command: ExpireRestoredWorkflow,
+              sent: expireWorkflow,
+              context: {},
+            }),
+            expireWorkflowAsReapply: handledWith(churned, {
+              command: ExpireRestoredWorkflow,
+              sent: expireWorkflow,
+              context: reapply,
+            }),
           },
           { concurrency: 1 },
         );

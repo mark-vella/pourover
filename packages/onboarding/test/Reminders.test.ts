@@ -39,33 +39,31 @@ const host = Effect.fnUntraced(function* (clock: { now: number }, churns: Array<
   const hosted = yield* Layer.build(
     Onboarding.layer(
       onboardingHandlers("record", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send: ({ stage }) => Effect.sync(() => void mailed.push(stage)) })),
-            AccountStatus.toLayer(
-              Effect.succeed({
-                markOnboarded: () => Effect.void,
-                deleteAuthUser: () => Effect.die("no account is deleted"),
-              }),
-            ),
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-            CaseStore.toLayer(
-              Effect.succeed({
-                erase: () => Effect.die("no account case opens"),
-                eraseDeletion: () => Effect.die("no account is deleted"),
-                eraseChurn: ({ generation }) =>
-                  Effect.sync(() => churns.push(generation)).pipe(
-                    Effect.as(
-                      CaseErasureResult.cases.Erased.make({
-                        counts: { events: 0, receipts: 0, outbox: 0, scheduled: 0, inbox: 0 },
-                      }),
-                    ),
-                  ),
-              }),
-            ),
+        Layer.provide([
+          ReminderOffsets.layer,
+          ReminderMail.toLayer(Effect.succeed({ send: (args) => Effect.sync(() => void mailed.push(args.stage)) })),
+          AccountStatus.toLayer(
+            Effect.succeed({
+              markOnboarded: () => Effect.void,
+              deleteAuthUser: () => Effect.die("no account is deleted"),
+            }),
           ),
-        ),
+          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+          CaseStore.toLayer(
+            Effect.succeed({
+              erase: () => Effect.die("no account case opens"),
+              eraseDeletion: () => Effect.die("no account is deleted"),
+              eraseChurn: (args) =>
+                Effect.sync(() => churns.push(args.generation)).pipe(
+                  Effect.as(
+                    CaseErasureResult.cases.Erased.make({
+                      counts: { events: 0, receipts: 0, outbox: 0, scheduled: 0, inbox: 0 },
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ]),
       ),
     ).pipe(Layer.provide(reminders.layer), Layer.provide(platform.layer)),
   );

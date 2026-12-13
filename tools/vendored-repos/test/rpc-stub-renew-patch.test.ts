@@ -1,13 +1,14 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 import * as String from "effect/String";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
 
@@ -52,13 +53,16 @@ const readVendored = Effect.fnUntraced(function* (file: string) {
   return yield* fs.readFileString(path.join(root, file));
 });
 
-/** By file, the anchors the vendored source no longer holds, and every anchor it holds more than once. */
+/** Returns, by file, the anchors missing from vendored source and every anchor appearing more than once. */
 const gaps = (files: globalThis.Record<string, string>) => ({
-  missing: Record.filter(
-    Record.map(anchors, (lines, file) =>
-      Array.filter(lines, (line) => !String.includes(line)(Option.getOrElse(Record.get(files, file), () => ""))),
-    ),
-    Array.isReadonlyArrayNonEmpty,
+  missing: Function.pipe(
+    anchors,
+    Record.map((lines, file) => {
+      const source = Option.getOrElse(Record.get(files, file), () => "");
+
+      return Array.filter(lines, (line) => !String.includes(source, line));
+    }),
+    Record.filter(Array.isReadonlyArrayNonEmpty),
   ),
   ambiguous: Array.flatMap(Record.toEntries(anchors), ([file, lines]) =>
     ambiguousAnchors(
@@ -68,71 +72,68 @@ const gaps = (files: globalThis.Record<string, string>) => ({
   ),
 });
 
-const vendoredFiles = Effect.gen(function* () {
-  const entries = yield* Effect.forEach(
-    Record.keys(anchors),
-    (file) => Effect.map(readVendored(file), (text) => [file, text] as const),
-    { concurrency: 1 },
+const vendoredFiles = Effect.forEach(
+  Record.keys(anchors),
+  (file) => readVendored(file).pipe(Effect.map((text) => [file, text] as const)),
+  { concurrency: 1 },
+).pipe(Effect.map(Record.fromEntries));
+
+it.layer(NodeServices.layer)((withFiles) => {
+  withFiles.effect("patches the version the vendored source holds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* path.fromFileUrl(new URL("../../../", import.meta.url));
+      const workspace = yield* fs.readFileString(path.join(root, "pnpm-workspace.yaml"));
+      const manifest = yield* readVendored("cloudflare/package.json");
+
+      const maybePatched = Function.pipe(
+        workspace,
+        String.match(/"@alchemy\.run\/cloudflare@([^"]+)": patches\//u),
+        Option.map(([, version]) => version),
+      );
+
+      const maybeHeld = Function.pipe(
+        manifest,
+        String.match(/"version": "([^"]+)"/u),
+        Option.map(([, version]) => version),
+      );
+
+      expect(Option.isSome(maybePatched)).toBe(true);
+      expect(maybePatched).toStrictEqual(maybeHeld);
+    }),
   );
 
-  return Record.fromEntries(entries);
-});
-
-describe("@alchemy.run/cloudflare RPC stub renew patch", () => {
-  it.layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect("patches the version the vendored source holds", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* path.fromFileUrl(new URL("../../../", import.meta.url));
-        const workspace = yield* fs.readFileString(path.join(root, "pnpm-workspace.yaml"));
-        const manifest = yield* readVendored("cloudflare/package.json");
-
-        const patched = Option.map(
-          String.match(/"@alchemy\.run\/cloudflare@([^"]+)": patches\//u)(workspace),
-          ([, version]) => version,
-        );
-
-        const held = Option.map(String.match(/"version": "([^"]+)"/u)(manifest), ([, version]) => version);
-
-        expect(Option.isSome(patched)).toBe(true);
-        expect(patched).toStrictEqual(held);
-      }),
-    );
-
-    withFiles.effect(
-      "is still needed and applies as reviewed: a stub renews only after a placeholder reset, and retries reuse it",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* vendoredFiles;
-          const found = gaps(files);
-
-          expect(found.ambiguous, ambiguity).toStrictEqual([]);
-          expect(found.missing, review).toStrictEqual({});
-        }),
-    );
-
-    withFiles.effect("fails on a copy of the stub that renews after any failed call", () =>
+  withFiles.effect(
+    "is still needed and applies as reviewed: a stub renews only after a placeholder reset, and retries reuse it",
+    () =>
       Effect.gen(function* () {
         const files = yield* vendoredFiles;
+        const found = gaps(files);
 
-        const renewed = yield* Effect.fromOption(
-          Record.modify(
-            files,
-            "cloudflare/src/Workers/Rpc.ts",
-            String.replace(
-              "if (options?.renew !== undefined && isPlaceholderReset(error.cause))",
-              "if (options?.renew !== undefined)",
-            ),
-          ),
-        );
-
-        expect(gaps(renewed).missing).toStrictEqual({
-          "cloudflare/src/Workers/Rpc.ts": [
-            "                  if (options?.renew !== undefined && isPlaceholderReset(error.cause))",
-          ],
-        });
+        expect(found.ambiguous, ambiguity).toStrictEqual([]);
+        expect(found.missing, review).toStrictEqual({});
       }),
-    );
-  });
+  );
+
+  withFiles.effect("fails on a copy of the stub that renews after any failed call", () =>
+    Effect.gen(function* () {
+      const files = yield* vendoredFiles;
+
+      const renewed = yield* Record.modify(
+        files,
+        "cloudflare/src/Workers/Rpc.ts",
+        String.replace(
+          "if (options?.renew !== undefined && isPlaceholderReset(error.cause))",
+          "if (options?.renew !== undefined)",
+        ),
+      ).pipe(Effect.fromOption);
+
+      expect(gaps(renewed).missing).toStrictEqual({
+        "cloudflare/src/Workers/Rpc.ts": [
+          "                  if (options?.renew !== undefined && isPlaceholderReset(error.cause))",
+        ],
+      });
+    }),
+  );
 });

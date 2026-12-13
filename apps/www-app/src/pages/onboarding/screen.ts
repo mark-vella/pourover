@@ -3,8 +3,11 @@ import * as UiSchema from "effect/ui/UiSchema";
 
 import { type Progress, isErased } from "@pourover/onboarding/Progress";
 
-import { Action, Intent, type OnboardingPageModel, Workflow } from "./model.ts";
+import * as Model from "./model.ts";
 
+type Screen = typeof Screen.Type;
+
+/** Schema for the concrete onboarding screens shown once workflow progress has loaded. */
 export const Screen = UiSchema.TaggedEnum({
   Profile: {},
   Terms: {},
@@ -15,8 +18,6 @@ export const Screen = UiSchema.TaggedEnum({
   Completed: {},
   Expired: {},
 });
-
-type Screen = typeof Screen.Type;
 
 const stepScreen = (progress: Progress): Screen => {
   if (progress.profile === undefined) {
@@ -47,28 +48,34 @@ const screenOf = (progress: Progress): Screen =>
     Match.exhaustive,
   );
 
-const expectedScreen = (intent: Intent): Screen =>
-  Intent.match(intent, {
+const expectedScreen = (intent: Model.Intent): Screen =>
+  Model.Intent.match(intent, {
     SaveProfile: () => Screen.Terms(),
     AcceptTerms: () => Screen.Submit(),
     Submit: () => Screen.Finishing(),
   });
 
-export const shownScreen = (action: Action, progress: Progress): Screen =>
-  Action.match(action, {
+/** Resolves the onboarding screen to display from the optimistic `action` and watched `progress`. */
+export const shownScreen = (action: Model.Action, progress: Progress): Screen =>
+  Model.Action.match(action, {
     Idle: () => screenOf(progress),
-    Predicting: ({ intent }) => expectedScreen(intent),
+    Predicting: (predicting) => expectedScreen(predicting.intent),
     Sending: () => screenOf(progress),
-    Confirming: ({ intent }) => expectedScreen(intent),
+    Confirming: (confirming) => expectedScreen(confirming.intent),
     Refused: () => screenOf(progress),
     Unconfirmed: () => screenOf(progress),
   });
 
+/** Tag identifying the current onboarding page screen, including loading and error states. */
 export type PageScreen = Screen["_tag"] | "Loading" | "Failed";
 
-export const pageScreenOf = (model: OnboardingPageModel): PageScreen =>
-  Workflow.match(model.workflow, {
-    Loading: (): PageScreen => "Loading",
-    Loaded: ({ progress }): PageScreen => shownScreen(model.action, progress)._tag,
-    Failed: (): PageScreen => "Failed",
-  });
+/** Returns the active `PageScreen` tag for focus management and screen-transition detection. */
+export const pageScreenOf = (model: Model.OnboardingPageModel): PageScreen =>
+  Match.value(model.workflow).pipe(
+    Match.withReturnType<PageScreen>(),
+    Match.tagsExhaustive({
+      Loading: () => "Loading",
+      Loaded: (loaded) => shownScreen(model.action, loaded.progress)._tag,
+      Failed: () => "Failed",
+    }),
+  );

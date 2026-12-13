@@ -7,7 +7,7 @@ import type { UserId } from "../UserId.ts";
 import type { ClientOnboardingState } from "./ClientOnboardingState.ts";
 import { ExpireWorkflow } from "./ExpireWorkflow.command.ts";
 
-/** The expiry job of a churned workflow: `expireAfterChurn` after its churn, under `expire:<generation>`. */
+/** Builds the scheduled expiry job for a churned workflow, keyed by generation so a later resume supersedes it, or none when not churned. */
 export const churnExpiry = (userId: UserId, state: ClientOnboardingState, expireAfterChurn: Duration.Duration) =>
   Predicate.isTagged(state, "Churned")
     ? Option.some({

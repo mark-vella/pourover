@@ -8,10 +8,11 @@ import { App, appProps } from "./App.ts";
 import { ApplicationRouter } from "./router.ts";
 import { ApplicationLayer } from "./services.ts";
 
-const Main = Layer.unwrap(
-  Effect.map(Effect.fromNullishOr(document.getElementById("root")), (root) =>
-    BrowserHost.mount(App, appProps, root),
-  ).pipe(Effect.orDie),
-).pipe(Layer.provide([ApplicationRouter, ApplicationLayer]));
+const Main = Effect.fromNullishOr(document.getElementById("root")).pipe(
+  Effect.map((root) => BrowserHost.mount(App, appProps, root)),
+  Effect.orDie,
+  Layer.unwrap,
+  Layer.provide([ApplicationRouter, ApplicationLayer]),
+);
 
 Main.pipe(Layer.launch, BrowserRuntime.runMain);

@@ -11,12 +11,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { AccountWriteRpcs } from "@pourover/auth/AuthRpcs";
 import { Mailer } from "@pourover/mail";
 import type { ReminderStage } from "@pourover/onboarding/Client/RemindClient.command";
-import {
-  type DeliveryKey,
-  ReminderMail,
-  ReminderMailUnavailable,
-  ReminderUndeliverable,
-} from "@pourover/onboarding/Client/ReminderMail.external";
+import * as ReminderMailExternal from "@pourover/onboarding/Client/ReminderMail.external";
 import type { UserId } from "@pourover/onboarding/UserId";
 
 import { readAccountWriteKey } from "../auth/AccountWriteKey.ts";
@@ -24,7 +19,7 @@ import { type AuthWorkerRpc, authWorkerUnreachable } from "../auth/ActorLookup.t
 import { AuthWorker } from "../auth/binding.ts";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- This factory builds a transport client, not an Effect service implementation.
 import { makeCloudflareNativeRpcClient } from "../rpc/CloudflareNativeRpcClient.ts";
-import { type ReminderLinks, reminderEmails, reminderLinks } from "./ReminderEmails.ts";
+import * as ReminderEmails from "./ReminderEmails.ts";
 
 class ReminderMailUnconfigured extends Schema.TaggedError<
   ReminderMailUnconfigured,
@@ -36,37 +31,43 @@ const readReminderLinks = Effect.gen(function* () {
   const alchemyPhase = yield* Alchemy.ALCHEMY_PHASE;
 
   if (alchemyPhase === "plan") {
-    return Option.none<ReminderLinks>();
+    return Option.none<ReminderEmails.ReminderLinks>();
   }
 
-  const appUrl = yield* Config.option(Config.URL("PUBLIC_APP_URL")).pipe(
+  return yield* Config.option(Config.URL("PUBLIC_APP_URL")).pipe(
     Effect.catchTag("ConfigError", () =>
       Effect.logWarning("Public app URL invalid").pipe(Effect.as(Option.none<URL>())),
     ),
+    Effect.map(Option.map(ReminderEmails.reminderLinks)),
   );
-
-  return Option.map(appUrl, reminderLinks);
 });
 
-type SendArgs = { readonly userId: UserId; readonly stage: ReminderStage; readonly deliveryKey: DeliveryKey };
+type SendArgs = {
+  readonly userId: UserId;
+  readonly stage: ReminderStage;
+  readonly deliveryKey: ReminderMailExternal.DeliveryKey;
+};
 
+/** Builds the `ReminderMail` External System handler from bound auth RPC, write key, and public app links. */
 export const makeReminderMail = Effect.fnUntraced(function* <R, EKey, RKey, ELinks, RLinks>(
   bindAuthWorker: Effect.Effect<AuthWorkerRpc, never, R>,
   accountWriteKeyConfig: Effect.Effect<Option.Option<Redacted.Redacted>, EKey, RKey>,
-  linksConfig: Effect.Effect<Option.Option<ReminderLinks>, ELinks, RLinks>,
+  linksConfig: Effect.Effect<Option.Option<ReminderEmails.ReminderLinks>, ELinks, RLinks>,
 ) {
   const auth = yield* bindAuthWorker;
-  const accountWriteKey = yield* accountWriteKeyConfig;
-  const links = yield* linksConfig;
+  const maybeAccountWriteKey = yield* accountWriteKeyConfig;
+  const maybeLinks = yield* linksConfig;
   const mailer = yield* Mailer;
 
   const send = Effect.fn("ReminderMail.send")(
-    function* ({ userId, stage, deliveryKey }: SendArgs) {
-      if (Option.isNone(accountWriteKey)) {
+    function* (args: SendArgs) {
+      const { userId, stage, deliveryKey } = args;
+
+      if (Option.isNone(maybeAccountWriteKey)) {
         return yield* ReminderMailUnconfigured.make({ missing: "account-write-key" });
       }
 
-      if (Option.isNone(links)) {
+      if (Option.isNone(maybeLinks)) {
         return yield* ReminderMailUnconfigured.make({ missing: "app-url" });
       }
 
@@ -74,8 +75,8 @@ export const makeReminderMail = Effect.fnUntraced(function* <R, EKey, RKey, ELin
         auth.call(request).pipe(Effect.mapError(() => authWorkerUnreachable)),
       );
 
-      const { email } = yield* client.GetContact({ userId, accountWriteKey: accountWriteKey.value });
-      const content = reminderEmails[stage](links.value);
+      const { email } = yield* client.GetContact({ userId, accountWriteKey: maybeAccountWriteKey.value });
+      const content = ReminderEmails.reminderEmails[stage](maybeLinks.value);
       const { messageId } = yield* mailer.send({ to: Redacted.value(email), ...content });
 
       return yield* Effect.logInfo("Reminder sent").pipe(Effect.annotateLogs({ deliveryKey, stage, messageId }));
@@ -85,40 +86,48 @@ export const makeReminderMail = Effect.fnUntraced(function* <R, EKey, RKey, ELin
     // bound) so each mail attempt stays bounded; beta.88 has no 10-second backstop and redelivers a failed attempt
     // 2 seconds after it ends.
     Effect.timeout("8 seconds"),
-    (effect, { stage, deliveryKey }) =>
-      Effect.catch(effect, (error) => {
-        const unavailable = { outcome: ReminderMailUnavailable.make({}), code: Option.none<string>() };
+    (effect, args) =>
+      effect.pipe(
+        Effect.catch((error) => {
+          const unavailable = {
+            outcome: ReminderMailExternal.ReminderMailUnavailable.make({}),
+            maybeCode: Option.none<string>(),
+          };
 
-        const { outcome, code } = Match.valueTags(error, {
-          ContactNotFound: () => ({
-            outcome: ReminderUndeliverable.make({ reason: "no-contact" }),
-            code: Option.none(),
-          }),
-          MailRejected: (rejected) => ({
-            outcome: ReminderUndeliverable.make({ reason: "rejected" }),
-            code: Option.some(rejected.code),
-          }),
-          MailUnavailable: (failed) => ({ ...unavailable, code: Option.fromUndefinedOr(failed.code) }),
-          ReminderMailUnconfigured: (unconfigured) => ({ ...unavailable, code: Option.some(unconfigured.missing) }),
-          ContactLookupFailed: () => unavailable,
-          AccountWriteRefused: () => unavailable,
-          RpcClientError: () => unavailable,
-          TimeoutError: () => unavailable,
-        });
+          const { outcome, maybeCode } = Match.valueTags(error, {
+            ContactNotFound: () => ({
+              outcome: ReminderMailExternal.ReminderUndeliverable.make({ reason: "no-contact" }),
+              maybeCode: Option.none(),
+            }),
+            MailRejected: (rejected) => ({
+              outcome: ReminderMailExternal.ReminderUndeliverable.make({ reason: "rejected" }),
+              maybeCode: Option.some(rejected.code),
+            }),
+            MailUnavailable: (failed) => ({ ...unavailable, maybeCode: Option.fromUndefinedOr(failed.code) }),
+            ReminderMailUnconfigured: (unconfigured) => ({
+              ...unavailable,
+              maybeCode: Option.some(unconfigured.missing),
+            }),
+            ContactLookupFailed: () => unavailable,
+            AccountWriteRefused: () => unavailable,
+            RpcClientError: () => unavailable,
+            TimeoutError: () => unavailable,
+          });
 
-        const warning = Effect.logWarning("Reminder not sent").pipe(
-          Effect.annotateLogs({ outcome: outcome._tag }),
-          Effect.annotateLogs(Option.match(code, { onNone: () => ({}), onSome: (value) => ({ code: value }) })),
-          Effect.annotateLogs({ deliveryKey, stage, error: error._tag }),
-        );
-
-        return Effect.andThen(warning, Effect.fail(outcome));
-      }),
+          return Effect.logWarning("Reminder not sent").pipe(
+            Effect.annotateLogs({ outcome: outcome._tag }),
+            Effect.annotateLogs(Option.match(maybeCode, { onNone: () => ({}), onSome: (code) => ({ code }) })),
+            Effect.annotateLogs({ deliveryKey: args.deliveryKey, stage: args.stage, error: error._tag }),
+            Effect.andThen(Effect.fail(outcome)),
+          );
+        }),
+      ),
   );
 
   return { send };
 });
 
-export const ReminderMailLive = ReminderMail.toLayer(
+/** Layer that provides `ReminderMail` wired to the bound Auth Worker and runtime config. */
+export const ReminderMailLive = ReminderMailExternal.ReminderMail.toLayer(
   makeReminderMail(Cloudflare.Workers.bindWorker(AuthWorker), readAccountWriteKey, readReminderLinks),
 );

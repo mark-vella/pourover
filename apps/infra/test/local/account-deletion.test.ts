@@ -74,7 +74,7 @@ const Stack = Alchemy.Stack(
       Effect.provide(DeletionOnboardingWorker.pipe(Layer.provideMerge(DeletionAuthWorker))),
     );
 
-    const maintenanceKey = yield* Effect.map(ClientMaintenanceKey, ({ text }) => text);
+    const maintenanceKey = yield* Effect.map(ClientMaintenanceKey, (secret) => secret.text);
     const reminderOffsets = yield* reminderOffsetsBinding(offsets).pipe(Effect.orDie);
     const accountWriteKey = yield* Alchemy.Random("AccountWriteKey");
 
@@ -107,12 +107,14 @@ const Observed = Schema.Array(
   }),
 );
 
+type Ledger = typeof Ledger.Type;
+
 const Ledger = Schema.Array(
   Schema.Struct({
     kind: Schema.String,
     through: Schema.Int,
     recordedAt: Schema.String,
-    generation: Schema.NullOr(Schema.Int),
+    generation: Schema.Int.pipe(Schema.NullOr),
   }),
 );
 
@@ -127,10 +129,9 @@ const clientAs = Effect.fnUntraced(function* (gateway: string, userId: string) {
   const http = yield* HttpClient.HttpClient;
   const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", `session=${userId}`));
 
-  const protocol = yield* Layer.build(
-    Domain.protocolHttp(`${gateway}/api/onboarding/client`).pipe(
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie)),
-    ),
+  const protocol = yield* Domain.protocolHttp(`${gateway}/api/onboarding/client`).pipe(
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie)),
+    Layer.build,
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
@@ -148,69 +149,81 @@ const untilReachable = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     }),
   );
 
-const observeAggregate = Effect.fnUntraced(function* (gateway: string, onboarding: string, userId: string) {
+const observeAggregate = Effect.fnUntraced(function* (
+  gateway: string,
+  target: { readonly onboarding: string; readonly userId: string },
+) {
   const intruder = yield* clientAs(gateway, "u-del-intruder");
 
   yield* intruder
-    .StopReminders({ userId: UserId.make(userId) })
+    .StopReminders({ userId: UserId.make(target.userId) })
     .pipe(untilReachable, Effect.flip, Effect.filterOrFail(Predicate.isTagged("OnboardingForbidden")));
 
-  const observed = yield* getJson(`${onboarding}/observed/${userId}`, Observed);
+  const observed = yield* getJson(`${target.onboarding}/observed/${target.userId}`, Observed);
   const { command: _command, ...rows } = yield* Effect.fromNullishOr(Array.last(observed).pipe(Option.getOrUndefined));
 
   return rows;
 });
 
-const untilScheduled = (gateway: string, onboarding: string, userId: string, job: string) =>
-  observeAggregate(gateway, onboarding, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: ({ scheduled }) => scheduled.includes(job) }),
+const untilScheduled = (
+  gateway: string,
+  target: { readonly onboarding: string; readonly userId: string; readonly job: string },
+) =>
+  observeAggregate(gateway, { onboarding: target.onboarding, userId: target.userId }).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (obs) => obs.scheduled.includes(target.job) }),
     Effect.timeout("30 seconds"),
   );
 
-const restoreTo = (gateway: string, onboarding: string, userId: string, point: string) =>
-  HttpClient.get(`${onboarding}/restore/${userId}?point=${point}`).pipe(
+const restoreTo = (
+  gateway: string,
+  target: { readonly onboarding: string; readonly userId: string; readonly point: string },
+) =>
+  HttpClient.get(`${target.onboarding}/restore/${target.userId}?point=${target.point}`).pipe(
     Effect.filterOrFail((response) => response.status === 204),
-    Effect.andThen(observeAggregate(gateway, onboarding, userId)),
+    Effect.andThen(observeAggregate(gateway, { onboarding: target.onboarding, userId: target.userId })),
   );
 
-const reapply = (ingress: string, key: Redacted.Redacted, userId: string) =>
+const reapply = (ingress: string, target: { readonly key: Redacted.Redacted; readonly userId: string }) =>
   HttpClientRequest.post(`${ingress}${CLIENT_MAINTENANCE_REAPPLY_PATH}`).pipe(
-    HttpClientRequest.bearerToken(Redacted.value(key)),
-    HttpClientRequest.bodyJson({ target: userId }),
+    HttpClientRequest.bearerToken(Redacted.value(target.key)),
+    HttpClientRequest.bodyJson({ target: target.userId }),
     Effect.flatMap(HttpClient.execute),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ReapplyAnswer)),
   );
 
 const ledgerOf = (onboarding: string, userId: string) => getJson(`${onboarding}/ledger/${userId}`, Ledger);
 
-const untilLedgered = (onboarding: string, userId: string, entries: number) =>
-  ledgerOf(onboarding, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (held) => held.length === entries }),
+const untilLedgered = (onboarding: string, target: { readonly userId: string; readonly entries: number }) =>
+  ledgerOf(onboarding, target.userId).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (held) => held.length === target.entries }),
     Effect.timeout("75 seconds"),
   );
 
 const authDeletionsOf = (gateway: string, userId: string) =>
   getJson(`${gateway}/api/auth/user-deletions/${userId}`, Schema.Int);
 
-const untilAuthDeletions = (gateway: string, userId: string, deletions: number) =>
-  authDeletionsOf(gateway, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (count) => count === deletions }),
+const untilAuthDeletions = (gateway: string, target: { readonly userId: string; readonly deletions: number }) =>
+  authDeletionsOf(gateway, target.userId).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (count) => count === target.deletions }),
     Effect.timeout("75 seconds"),
   );
 
 // The View's state once it has applied the aggregate's event at `version`, which lasts; the state alone can repeat an
 // earlier one.
-const viewAt = Effect.fnUntraced(function* (gateway: string, userId: string, version: number) {
-  const client = yield* clientAs(gateway, userId);
+const viewAt = Effect.fnUntraced(function* (
+  gateway: string,
+  target: { readonly userId: string; readonly version: number },
+) {
+  const client = yield* clientAs(gateway, target.userId);
 
-  const stream = `ClientOnboarding/${userId}`;
+  const stream = `ClientOnboarding/${target.userId}`;
 
   // beta.88's `atLeast` waits only for a write that exists, and answers at once for a version not yet committed
   // (`waitFor`, @alchemy.run/domain/src/Api.ts:744-750), so the read polls the View's position instead.
-  const { state } = yield* client.ClientProgress.snapshot(UserId.make(userId)).pipe(
+  const { state } = yield* client.ClientProgress.snapshot(UserId.make(target.userId)).pipe(
     Effect.repeat({
       schedule: Schedule.spaced("250 millis"),
-      until: ({ position }) => position !== null && position.stream === stream && position.seq >= version,
+      until: (snap) => snap.position !== null && snap.position.stream === stream && snap.position.seq >= target.version,
     }),
     Effect.timeout("60 seconds"),
   );
@@ -218,28 +231,31 @@ const viewAt = Effect.fnUntraced(function* (gateway: string, userId: string, ver
   return state;
 });
 
-const Named = Schema.Array(Schema.Struct({ route: Schema.String, file: Schema.String }));
+type HeldQuery = { readonly worker: string; readonly userId: string; readonly text: string };
 
-/** The objects of the Onboarding Worker whose stored rows hold `text`, named by route among those that could hold `userId`. */
-const heldBy = Effect.fnUntraced(function* (onboarding: string, worker: string, userId: string, text: string) {
-  const named = yield* getJson(`${onboarding}/objects/${userId}`, Named);
+/** Lists the Onboarding Worker object routes whose stored rows hold `text` for `userId`. */
+const heldBy = Effect.fnUntraced(function* (onboarding: string, query: HeldQuery) {
+  const named = yield* getJson(
+    `${onboarding}/objects/${query.userId}`,
+    Schema.Array(Schema.Struct({ route: Schema.String, file: Schema.String })),
+  );
 
-  return yield* objectsHolding(worker, text, named);
+  return yield* objectsHolding({ worker: query.worker, text: query.text, named });
 });
 
-const untilNoObjectHolds = (onboarding: string, worker: string, userId: string, text: string) =>
-  heldBy(onboarding, worker, userId, text).pipe(
+const untilNoObjectHolds = (onboarding: string, query: HeldQuery) =>
+  heldBy(onboarding, query).pipe(
     Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (held) => held.length === 0 }),
     Effect.timeout("30 seconds"),
   );
 
 const outcomeOf = (result: ReapplyResult) =>
   ReapplyResult.match(result, {
-    Erased: ({ counts }) => `Erased ${counts.events} events`,
-    ReExpired: ({ through }) => `ReExpired at ${through}`,
-    ReDeleted: ({ through }) => `ReDeleted at ${through}`,
-    NothingToErase: ({ version }) => `NothingToErase at version ${version}`,
-    BehindUnhandled: ({ version, state }) => `BehindUnhandled in ${state} at version ${version}`,
+    Erased: (erased) => `Erased ${erased.counts.events} events`,
+    ReExpired: (expired) => `ReExpired at ${expired.through}`,
+    ReDeleted: (deleted) => `ReDeleted at ${deleted.through}`,
+    NothingToErase: (nothing) => `NothingToErase at version ${nothing.version}`,
+    BehindUnhandled: (behind) => `BehindUnhandled in ${behind.state} at version ${behind.version}`,
     NotReapplied: () => "NotReapplied",
   });
 
@@ -247,17 +263,17 @@ const reappliedOf = (answer: ReapplyAnswer) =>
   Array.map(answer.reapplied, (entry) => {
     const authUser = ReappliedErasure.match(entry, {
       Case: () => "",
-      Deletion: ({ authUser: deleted }) => (deleted === undefined ? "" : `, auth user ${deleted}`),
+      Deletion: (deletion) => (deletion.authUser === undefined ? "" : `, auth user ${deletion.authUser}`),
       Churn: () => "",
     });
 
     return `${entry._tag} ${entry.through}: ${outcomeOf(entry.result)}${authUser}`;
   });
 
-const kinds = (ledger: typeof Ledger.Type) =>
+const kinds = (ledger: Ledger) =>
   Array.map(
     ledger,
-    ({ kind, through, generation }) => `${kind} ${through}${generation === null ? "" : ` of generation ${generation}`}`,
+    (entry) => `${entry.kind} ${entry.through}${entry.generation === null ? "" : ` of generation ${entry.generation}`}`,
   );
 
 const holdsAggregate = (held: ReadonlyArray<string>) => held.includes("Onboarding.ClientOnboardingAggregate");
@@ -274,21 +290,21 @@ test(
       .SaveProfile({ userId: target, profile: { displayName: "Delphine", countryCode: "MT" } })
       .pipe(untilReachable);
     yield* client.AcceptTerms({ userId: target });
-    yield* untilScheduled(gateway, onboarding, userId, "churn:2");
-    const beforeDeletion = yield* heldBy(onboarding, onboardingWorker, userId, "Delphine");
+    yield* untilScheduled(gateway, { onboarding, userId, job: "churn:2" });
+    const beforeDeletion = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: "Delphine" });
     const deletion = yield* client.DeleteAccount({ userId: target });
-    const firstAuthDeletions = yield* untilAuthDeletions(gateway, userId, 1);
-    const afterDeletion = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Delphine");
-    const deleted = yield* observeAggregate(gateway, onboarding, userId);
+    const firstAuthDeletions = yield* untilAuthDeletions(gateway, { userId, deletions: 1 });
+    const afterDeletion = yield* untilNoObjectHolds(onboarding, { worker: onboardingWorker, userId, text: "Delphine" });
+    const deleted = yield* observeAggregate(gateway, { onboarding, userId });
     const ledgered = yield* ledgerOf(onboarding, userId);
-    const restored = yield* restoreTo(gateway, onboarding, userId, "before-delete");
-    const afterRestore = yield* heldBy(onboarding, onboardingWorker, userId, "Delphine");
-    const answer = yield* reapply(ingress, maintenanceKey, userId);
-    const authDeletions = yield* untilAuthDeletions(gateway, userId, 3);
-    const afterReapply = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Delphine");
-    const ledger = yield* untilLedgered(onboarding, userId, 2);
-    const redeleted = yield* observeAggregate(gateway, onboarding, userId);
-    const holdingUserId = yield* heldBy(onboarding, onboardingWorker, userId, userId);
+    const restored = yield* restoreTo(gateway, { onboarding, userId, point: "before-delete" });
+    const afterRestore = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: "Delphine" });
+    const answer = yield* reapply(ingress, { key: maintenanceKey, userId });
+    const authDeletions = yield* untilAuthDeletions(gateway, { userId, deletions: 3 });
+    const afterReapply = yield* untilNoObjectHolds(onboarding, { worker: onboardingWorker, userId, text: "Delphine" });
+    const ledger = yield* untilLedgered(onboarding, { userId, entries: 2 });
+    const redeleted = yield* observeAggregate(gateway, { onboarding, userId });
+    const holdingUserId = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: userId });
 
     expect({
       beforeDeletion: holdsAggregate(beforeDeletion),
@@ -347,16 +363,16 @@ test(
     yield* client.SaveProfile({ userId: target, profile: { displayName: "Cyrus", countryCode: "MT" } });
     // Churned lasts only `expireAfterChurn`, 2 seconds, so a read can miss it. The expiry is WorkflowExpired at version
     // 4, after StopReminders, ProfileSaved and Churned; the View reads NotStarted from version 1 on, so it is read at 4.
-    const ledgered = yield* untilLedgered(onboarding, userId, 1);
-    const expired = yield* viewAt(gateway, userId, 4);
-    const afterExpiry = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Cyrus");
-    const restored = yield* restoreTo(gateway, onboarding, userId, "before-expiry");
-    const afterRestore = yield* heldBy(onboarding, onboardingWorker, userId, "Cyrus");
-    const answer = yield* reapply(ingress, maintenanceKey, userId);
-    const ledger = yield* untilLedgered(onboarding, userId, 2);
-    const afterReapply = yield* untilNoObjectHolds(onboarding, onboardingWorker, userId, "Cyrus");
-    const reExpired = yield* observeAggregate(gateway, onboarding, userId);
-    const progress = yield* viewAt(gateway, userId, 5);
+    const ledgered = yield* untilLedgered(onboarding, { userId, entries: 1 });
+    const expired = yield* viewAt(gateway, { userId, version: 4 });
+    const afterExpiry = yield* untilNoObjectHolds(onboarding, { worker: onboardingWorker, userId, text: "Cyrus" });
+    const restored = yield* restoreTo(gateway, { onboarding, userId, point: "before-expiry" });
+    const afterRestore = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: "Cyrus" });
+    const answer = yield* reapply(ingress, { key: maintenanceKey, userId });
+    const ledger = yield* untilLedgered(onboarding, { userId, entries: 2 });
+    const afterReapply = yield* untilNoObjectHolds(onboarding, { worker: onboardingWorker, userId, text: "Cyrus" });
+    const reExpired = yield* observeAggregate(gateway, { onboarding, userId });
+    const progress = yield* viewAt(gateway, { userId, version: 5 });
 
     expect({
       expired,
@@ -406,15 +422,15 @@ test(
       Effect.timeout("60 seconds"),
     );
 
-    const stranded = yield* observeAggregate(gateway, onboarding, userId);
-    const strandedHolds = yield* heldBy(onboarding, onboardingWorker, userId, "Sana");
+    const stranded = yield* observeAggregate(gateway, { onboarding, userId });
+    const strandedHolds = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: "Sana" });
     const unledgered = yield* ledgerOf(onboarding, userId);
     const unrequested = yield* authDeletionsOf(gateway, userId);
-    const answer = yield* reapply(ingress, maintenanceKey, userId);
-    const afterReapply = yield* heldBy(onboarding, onboardingWorker, userId, "Sana");
+    const answer = yield* reapply(ingress, { key: maintenanceKey, userId });
+    const afterReapply = yield* heldBy(onboarding, { worker: onboardingWorker, userId, text: "Sana" });
     const ledger = yield* ledgerOf(onboarding, userId);
     const authDeletions = yield* authDeletionsOf(gateway, userId);
-    const finished = yield* observeAggregate(gateway, onboarding, userId);
+    const finished = yield* observeAggregate(gateway, { onboarding, userId });
 
     expect({
       skipped,
@@ -461,12 +477,12 @@ test(
 
     const refused = yield* intruder.StopReminders({ userId: UserId.make(commanded) }).pipe(untilReachable, Effect.flip);
     const unread = yield* intruder.ClientProgress.get(UserId.make(read)).pipe(Effect.flip);
-    const afterCommand = yield* heldBy(onboarding, onboardingWorker, commanded, commanded);
-    const afterRead = yield* heldBy(onboarding, onboardingWorker, read, read);
+    const afterCommand = yield* heldBy(onboarding, { worker: onboardingWorker, userId: commanded, text: commanded });
+    const afterRead = yield* heldBy(onboarding, { worker: onboardingWorker, userId: read, text: read });
     const owner = yield* clientAs(gateway, read);
 
     yield* owner.StopReminders({ userId: UserId.make(read) });
-    const afterAccepted = yield* heldBy(onboarding, onboardingWorker, read, read);
+    const afterAccepted = yield* heldBy(onboarding, { worker: onboardingWorker, userId: read, text: read });
 
     expect({
       refused: refused._tag,

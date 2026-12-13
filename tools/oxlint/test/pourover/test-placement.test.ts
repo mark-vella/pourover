@@ -9,20 +9,20 @@ const code = "export {};\n";
 
 const allowed = (filename: string) => ({ name: `allows ${filename}`, filename, code, options });
 
-const misplaced = (filename: string, file: string, folder: string) => ({
+const misplaced = (filename: string, expected: { readonly file: string; readonly folder: string }) => ({
   name: `refuses ${filename}`,
   filename,
   code,
   options,
-  errors: [{ messageId: "misplaced", data: { file, folder } }],
+  errors: [{ messageId: "misplaced", data: expected }],
 });
 
-const outside = (filename: string, file: string) => ({
+const outside = (filename: string, expected: { readonly file: string }) => ({
   name: `refuses ${filename}, outside every workspace`,
   filename,
   code,
   options,
-  errors: [{ messageId: "outside", data: { file } }],
+  errors: [{ messageId: "outside", data: expected }],
 });
 
 const nested = [{ workspaces: ["apps/*", "packages/*", "packages/ui/*", "tools/*"] }];
@@ -78,27 +78,72 @@ ruleTester.run("in-test-folder", inTestFolder, {
     },
   ],
   invalid: [
-    misplaced("packages/auth/src/Foo.test.ts", "packages/auth/src/Foo.test.ts", "packages/auth/test"),
-    misplaced("apps/backend/src/auth/Session.test.ts", "apps/backend/src/auth/Session.test.ts", "apps/backend/test"),
-    misplaced("apps/backend/Foo.test.ts", "apps/backend/Foo.test.ts", "apps/backend/test"),
-    misplaced("apps/backend/tests/Foo.test.ts", "apps/backend/tests/Foo.test.ts", "apps/backend/test"),
-    misplaced("apps/backend/scripts/Foo.test.ts", "apps/backend/scripts/Foo.test.ts", "apps/backend/test"),
-    misplaced("apps/backend/src/test/Foo.test.ts", "apps/backend/src/test/Foo.test.ts", "apps/backend/test"),
-    misplaced("tools/oxlint/src/foo.test.ts", "tools/oxlint/src/foo.test.ts", "tools/oxlint/test"),
-    misplaced("tools/oxlint/pourover/foo.test.ts", "tools/oxlint/pourover/foo.test.ts", "tools/oxlint/test"),
-    misplaced("packages/api/src/Health.spec.ts", "packages/api/src/Health.spec.ts", "packages/api/test"),
-    misplaced("packages/api/src/view.test.tsx", "packages/api/src/view.test.tsx", "packages/api/test"),
-    misplaced("packages/api/src/view.spec.jsx", "packages/api/src/view.spec.jsx", "packages/api/test"),
-    misplaced("packages/api/src/Health.test.cts", "packages/api/src/Health.test.cts", "packages/api/test"),
-    misplaced("packages/api/src/Health.test.mjs", "packages/api/src/Health.test.mjs", "packages/api/test"),
-    misplaced("apps/www-app/test/Foo.test.ts", "apps/www-app/test/Foo.test.ts", "apps/www-app/src"),
-    misplaced("apps/www-app/Foo.test.ts", "apps/www-app/Foo.test.ts", "apps/www-app/src"),
-    misplaced("apps/www-marketing/test/home.test.ts", "apps/www-marketing/test/home.test.ts", "apps/www-marketing/src"),
-    misplaced("./packages/auth/src/Foo.test.ts", "packages/auth/src/Foo.test.ts", "packages/auth/test"),
-    misplaced(String.raw`packages\auth\src\Foo.test.ts`, "packages/auth/src/Foo.test.ts", "packages/auth/test"),
-    misplaced(String.raw`apps\www-app\test\Foo.test.ts`, "apps/www-app/test/Foo.test.ts", "apps/www-app/src"),
+    misplaced("packages/auth/src/Foo.test.ts", { file: "packages/auth/src/Foo.test.ts", folder: "packages/auth/test" }),
+    misplaced("apps/backend/src/auth/Session.test.ts", {
+      file: "apps/backend/src/auth/Session.test.ts",
+      folder: "apps/backend/test",
+    }),
+    misplaced("apps/backend/Foo.test.ts", { file: "apps/backend/Foo.test.ts", folder: "apps/backend/test" }),
+    misplaced("apps/backend/tests/Foo.test.ts", {
+      file: "apps/backend/tests/Foo.test.ts",
+      folder: "apps/backend/test",
+    }),
+    misplaced("apps/backend/scripts/Foo.test.ts", {
+      file: "apps/backend/scripts/Foo.test.ts",
+      folder: "apps/backend/test",
+    }),
+    misplaced("apps/backend/src/test/Foo.test.ts", {
+      file: "apps/backend/src/test/Foo.test.ts",
+      folder: "apps/backend/test",
+    }),
+    misplaced("tools/oxlint/src/foo.test.ts", { file: "tools/oxlint/src/foo.test.ts", folder: "tools/oxlint/test" }),
+    misplaced("tools/oxlint/pourover/foo.test.ts", {
+      file: "tools/oxlint/pourover/foo.test.ts",
+      folder: "tools/oxlint/test",
+    }),
+    misplaced("packages/api/src/Health.spec.ts", {
+      file: "packages/api/src/Health.spec.ts",
+      folder: "packages/api/test",
+    }),
+    misplaced("packages/api/src/view.test.tsx", {
+      file: "packages/api/src/view.test.tsx",
+      folder: "packages/api/test",
+    }),
+    misplaced("packages/api/src/view.spec.jsx", {
+      file: "packages/api/src/view.spec.jsx",
+      folder: "packages/api/test",
+    }),
+    misplaced("packages/api/src/Health.test.cts", {
+      file: "packages/api/src/Health.test.cts",
+      folder: "packages/api/test",
+    }),
+    misplaced("packages/api/src/Health.test.mjs", {
+      file: "packages/api/src/Health.test.mjs",
+      folder: "packages/api/test",
+    }),
+    misplaced("apps/www-app/test/Foo.test.ts", { file: "apps/www-app/test/Foo.test.ts", folder: "apps/www-app/src" }),
+    misplaced("apps/www-app/Foo.test.ts", { file: "apps/www-app/Foo.test.ts", folder: "apps/www-app/src" }),
+    misplaced("apps/www-marketing/test/home.test.ts", {
+      file: "apps/www-marketing/test/home.test.ts",
+      folder: "apps/www-marketing/src",
+    }),
+    misplaced("./packages/auth/src/Foo.test.ts", {
+      file: "packages/auth/src/Foo.test.ts",
+      folder: "packages/auth/test",
+    }),
+    misplaced(String.raw`packages\auth\src\Foo.test.ts`, {
+      file: "packages/auth/src/Foo.test.ts",
+      folder: "packages/auth/test",
+    }),
+    misplaced(String.raw`apps\www-app\test\Foo.test.ts`, {
+      file: "apps/www-app/test/Foo.test.ts",
+      folder: "apps/www-app/src",
+    }),
     // A folder named `test` inside src or deeper is not the workspace's own test folder.
-    misplaced("apps/infra/src/test/Foo.test.ts", "apps/infra/src/test/Foo.test.ts", "apps/infra/test"),
+    misplaced("apps/infra/src/test/Foo.test.ts", {
+      file: "apps/infra/src/test/Foo.test.ts",
+      folder: "apps/infra/test",
+    }),
     {
       name: "refuses a test under a nested workspace's src",
       filename: "packages/ui/www/src/Field.test.ts",
@@ -108,11 +153,11 @@ ruleTester.run("in-test-folder", inTestFolder, {
         { messageId: "misplaced", data: { file: "packages/ui/www/src/Field.test.ts", folder: "packages/ui/www/test" } },
       ],
     },
-    outside("Foo.test.ts", "Foo.test.ts"),
-    outside("test/Foo.test.ts", "test/Foo.test.ts"),
-    outside("docs/guides/example.test.ts", "docs/guides/example.test.ts"),
-    outside("apps/Foo.test.ts", "apps/Foo.test.ts"),
-    outside("repo-tools/oxlint/test/Foo.test.ts", "repo-tools/oxlint/test/Foo.test.ts"),
+    outside("Foo.test.ts", { file: "Foo.test.ts" }),
+    outside("test/Foo.test.ts", { file: "test/Foo.test.ts" }),
+    outside("docs/guides/example.test.ts", { file: "docs/guides/example.test.ts" }),
+    outside("apps/Foo.test.ts", { file: "apps/Foo.test.ts" }),
+    outside("repo-tools/oxlint/test/Foo.test.ts", { file: "repo-tools/oxlint/test/Foo.test.ts" }),
     {
       name: "refuses a test whose path from an explicit cwd is misplaced",
       cwd: "/work/pourover",

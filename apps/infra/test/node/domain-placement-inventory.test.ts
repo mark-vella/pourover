@@ -11,6 +11,8 @@ import { assert, describe, expect, it } from "@effect/vitest";
 
 import { InventoryFailed, listedObjects } from "../domain-placement/Inventory.ts";
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const readObjects = (info: Schema.Json) =>
   listedObjects("synthetic-namespace").pipe(
     Effect.exit,
@@ -34,7 +36,7 @@ const readObjects = (info: Schema.Json) =>
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
-        Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        encodeJson({
           success: true,
           result: [{ id: "native-id", hasStoredData: true }],
           result_info: info,

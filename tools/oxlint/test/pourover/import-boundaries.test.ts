@@ -1,7 +1,7 @@
 import * as Array from "effect/Array";
 import * as Function from "effect/Function";
 
-import { allowedPackages, dependencyDirection, localImportsWithin } from "../../pourover/import-boundaries.ts";
+import * as ImportBoundaries from "../../pourover/import-boundaries.ts";
 import { ruleTester } from "../support/rule-tester.ts";
 
 const cwd = "/repo";
@@ -26,7 +26,7 @@ const at = (filename: string, code: string) => ({ cwd, filename, options, code }
 // oxlint-disable-next-line effecttsgo/global-json -- quotes a fixture specifier as a JavaScript string literal, escaping its tabs, newlines and backslashes, for a fixture table built synchronously at module load; stringifying a string cannot throw.
 const reexport = (specifier: string) => `export * from ${JSON.stringify(specifier)};`;
 
-ruleTester.run("dependency-direction", dependencyDirection, {
+ruleTester.run("dependency-direction", ImportBoundaries.dependencyDirection, {
   valid: [
     {
       name: "a package imports another package by name",
@@ -820,7 +820,7 @@ const outside = (source: string, target: string) => ({
   data: { source, target, directory: "packages/auth/src/roles" },
 });
 
-ruleTester.run("local-imports-within", localImportsWithin, {
+ruleTester.run("local-imports-within", ImportBoundaries.localImportsWithin, {
   valid: [
     {
       name: "Identity imports the role modules",
@@ -1013,7 +1013,7 @@ const notAllowed = (source: string, line: number) => ({
   data: { source, message: "Browser code." },
 });
 
-ruleTester.run("allowed-packages", allowedPackages, {
+ruleTester.run("allowed-packages", ImportBoundaries.allowedPackages, {
   valid: [
     {
       name: "listed packages and the modules beneath a /** entry are allowed, whatever the quoting",

@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -51,18 +52,8 @@ import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.ap
 import { UserId } from "@pourover/onboarding/UserId";
 
 import { cloudflareDomainProviders } from "../src/providers.ts";
-import { recording, stackName, stackWith, stage } from "./client-maintenance/DrillStack.ts";
-import {
-  type Answer,
-  type Spelling,
-  canaryHits,
-  classifyAnswer,
-  edgeDependentSpellings,
-  edgeInvariantSpellings,
-  exchangeOver,
-  requestText,
-  siblingWorkersDevOrigin,
-} from "./ClientMaintenanceDrill.ts";
+import * as DrillStack from "./client-maintenance/DrillStack.ts";
+import * as Drill from "./ClientMaintenanceDrill.ts";
 import { destroyUnlessKept } from "./Scenario.ts";
 
 const canaries = {
@@ -74,16 +65,16 @@ const canaries = {
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: cloudflareDomainProviders,
   state: Cloudflare.state(),
-  stage,
+  stage: DrillStack.stage,
 });
 
 const ownerRoot = beforeAll(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const configured = yield* Config.option(Config.String("CLIENT_MAINTENANCE_DRILL_DIR"));
+    const maybeConfigured = yield* Config.option(Config.String("CLIENT_MAINTENANCE_DRILL_DIR"));
 
-    if (Option.isSome(configured)) {
-      return { root: configured.value, owned: false };
+    if (Option.isSome(maybeConfigured)) {
+      return { root: maybeConfigured.value, owned: false };
     }
 
     const root = yield* fs.makeTempDirectory({ prefix: "r1t4-owner-" });
@@ -96,27 +87,32 @@ afterAll(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const owner = yield* ownerRoot;
-    const removable = Option.filter(Option.fromNullishOr(owner), ({ owned }) => owned);
+    const maybeRemovable = Option.filter(Option.fromNullishOr(owner), (entry) => entry.owned);
 
-    if (Option.isSome(removable)) {
-      yield* fs.remove(removable.value.root, { recursive: true });
+    if (Option.isSome(maybeRemovable)) {
+      yield* fs.remove(maybeRemovable.value.root, { recursive: true });
     }
   }),
 );
 
 const stageWrite = Semaphore.makeUnsafe(1).withPermits(1);
 
-const stack = beforeAll(stageWrite(deploy(stackWith(recording(1)))).pipe(Effect.timeout("840 seconds")), {
-  timeout: 900_000,
+const stack = beforeAll(
+  stageWrite(deploy(DrillStack.stackWith(DrillStack.recording(1)))).pipe(Effect.timeout("840 seconds")),
+  {
+    timeout: 900_000,
+  },
+);
+
+afterAll(destroy(DrillStack.stackWith(DrillStack.recording(1))).pipe(stageWrite, destroyUnlessKept), {
+  timeout: 1_200_000,
 });
 
-afterAll(destroy(stackWith(recording(1))).pipe(stageWrite, destroyUnlessKept), { timeout: 1_200_000 });
-
-const deployed = Effect.flatMap(stack, ({ gateway, ingress, maintenanceKey }) =>
+const deployed = Effect.flatMap(stack, (output) =>
   Effect.map(
-    Effect.all([Effect.fromNullishOr(ingress), Effect.fromNullishOr(maintenanceKey)], { concurrency: 1 }),
+    Effect.all([Effect.fromNullishOr(output.ingress), Effect.fromNullishOr(output.maintenanceKey)], { concurrency: 1 }),
     ([url, key]) => ({
-      gateway,
+      gateway: output.gateway,
       ingress: url,
       key: Redacted.value(key),
     }),
@@ -141,34 +137,39 @@ const isWorkerRow = (row: State.PersistedState | undefined) =>
 
 const BindingItem = Schema.Struct({
   type: Schema.String,
-  name: Schema.optionalKey(Schema.String),
-  service: Schema.optionalKey(Schema.String),
+  name: Schema.String.pipe(Schema.optionalKey),
+  service: Schema.String.pipe(Schema.optionalKey),
 });
 
 const WorkersDev = Schema.Union([
   Schema.Boolean,
-  Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean), previewsEnabled: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({
+    enabled: Schema.Boolean.pipe(Schema.optionalKey),
+    previewsEnabled: Schema.Boolean.pipe(Schema.optionalKey),
+  }),
 ]);
+
+type WorkerRow = typeof WorkerRow.Type;
 
 const WorkerRow = Schema.Struct({
   fqn: Schema.String,
   props: Schema.Struct({
-    compatibility: Schema.optionalKey(Schema.Struct({ date: Schema.optionalKey(Schema.String) })),
-    workersDev: Schema.optionalKey(WorkersDev),
-    observability: Schema.optionalKey(
-      Schema.Struct({ traces: Schema.optionalKey(Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) })) }),
-    ),
+    compatibility: Schema.Struct({ date: Schema.String.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
+    workersDev: WorkersDev.pipe(Schema.optionalKey),
+    observability: Schema.Struct({
+      traces: Schema.Struct({ enabled: Schema.Boolean.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
+    }).pipe(Schema.optionalKey),
   }),
   attr: Schema.Struct({
     workerName: Schema.String,
     urls: Schema.Array(Schema.String),
-    hash: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.String) })),
+    hash: Schema.Struct({ metadata: Schema.String.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
   }),
   bindings: Schema.Array(
     Schema.Struct({
       data: Schema.Struct({
         bindings: BindingItem.pipe(Schema.Array, Schema.optionalKey),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+        env: Schema.JsonObject.pipe(Schema.optionalKey),
       }),
     }),
   ),
@@ -176,22 +177,22 @@ const WorkerRow = Schema.Struct({
 
 const decodeWorkerRow = Schema.decodeUnknownEffect(WorkerRow);
 
-const workerFacts = (row: typeof WorkerRow.Type) => {
-  const items = Array.flatMap(row.bindings, ({ data }) => data.bindings ?? []);
-  const envNames = Array.flatMap(row.bindings, ({ data }) => Record.keys(data.env ?? {}));
+const workerFacts = (row: WorkerRow) => {
+  const items = Array.flatMap(row.bindings, (binding) => binding.data.bindings ?? []);
+  const envNames = Array.flatMap(row.bindings, (binding) => Record.keys(binding.data.env ?? {}));
 
   return {
     fqn: row.fqn,
     workerName: row.attr.workerName,
     names: Array.sort(
       [
-        ...Array.map(items, ({ type, name }) => `${type}:${name ?? ""}`),
+        ...Array.map(items, (item) => `${item.type}:${item.name ?? ""}`),
         ...Array.map(envNames, (name) => `env:${name}`),
       ],
       Order.String,
     ),
-    services: Array.flatMap(items, ({ type, service }) =>
-      type === "service" && service !== undefined ? [service] : [],
+    services: Array.flatMap(items, (item) =>
+      item.type === "service" && item.service !== undefined ? [item.service] : [],
     ),
     workersDev: row.props.workersDev ?? null,
     compatibilityDate: row.props.compatibility?.date ?? null,
@@ -206,8 +207,13 @@ type WorkerFacts = ReturnType<typeof workerFacts>;
 const deployedGraph = Effect.gen(function* () {
   const makeStore = yield* State.State;
   const store = yield* makeStore;
-  const fqns = yield* store.list({ stack: stackName, stage });
-  const rows = yield* Effect.forEach(fqns, (fqn) => store.get({ stack: stackName, stage, fqn }), { concurrency: 1 });
+  const fqns = yield* store.list({ stack: DrillStack.stackName, stage: DrillStack.stage });
+
+  const rows = yield* Effect.forEach(
+    fqns,
+    (fqn) => store.get({ stack: DrillStack.stackName, stage: DrillStack.stage, fqn }),
+    { concurrency: 1 },
+  );
 
   const workers = yield* Effect.forEach(Array.filter(rows, isWorkerRow), (row) => decodeWorkerRow(row), {
     concurrency: 1,
@@ -223,13 +229,13 @@ const workerAt = (workers: ReadonlyArray<WorkerFacts>, fqn: string) =>
   Effect.fromOption(Array.findFirst(workers, (worker) => worker.fqn === fqn));
 
 const maintenanceNames = (names: ReadonlyArray<string>) =>
-  Array.filter(names, (name) => String.includes("CLIENT_MAINTENANCE_")(name));
+  Array.filter(names, (name) => Function.pipe(name, String.includes("CLIENT_MAINTENANCE_")));
 
 const pastAdmissionClasses = new Set(["decision", "not-applied", "refused-writers-off"]);
 
 const receiverClasses = new Set([...pastAdmissionClasses, "refused-at-admission"]);
 
-const canonical: Spelling = {
+const canonical: Drill.Spelling = {
   target: CLIENT_MAINTENANCE_PATH,
   method: "POST",
   contentType: "application/x-ndjson",
@@ -247,38 +253,51 @@ const rawExchange = Effect.fnUntraced(function* (origin: string, text: string) {
     openTimeout: "10 seconds",
   });
 
-  return yield* exchangeOver(socket, text);
+  return yield* Drill.exchangeOver(socket, text);
 });
 
-const exchangeAt = (origin: string, spelling: Spelling, body: string, headers: globalThis.Record<string, string>) =>
-  rawExchange(origin, requestText(spelling, new URL(origin).host, body, headers));
+const exchangeAt = (
+  origin: string,
+  request: {
+    readonly spelling: Drill.Spelling;
+    readonly body: string;
+    readonly headers: globalThis.Record<string, string>;
+  },
+) => rawExchange(origin, Drill.requestText(request.spelling, new URL(origin).host, request.body, request.headers));
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const abandonLine = Effect.fnUntraced(function* (userId: string, attempt: number, requestId: MaintenanceRequestId) {
+const abandonLine = Effect.fnUntraced(function* (
+  userId: string,
+  details: { readonly attempt: number; readonly requestId: MaintenanceRequestId },
+) {
   const payload = {
     target: UserId.make(userId),
-    commandId: maintenanceCommandIdOf(requestId),
-    input: { action: "abandon", attempt: AccountWriteAttempt.make(attempt), requestId },
+    commandId: maintenanceCommandIdOf(details.requestId),
+    input: { action: "abandon", attempt: AccountWriteAttempt.make(details.attempt), requestId: details.requestId },
   };
 
-  const encoded = yield* Effect.orDie(encodeJson(payload));
+  const encoded = yield* encodeJson(payload).pipe(Effect.orDie);
 
   return `{"_tag":"Request","id":"1","tag":"ResolveAccountResolution","payload":${encoded},"headers":[]}\n`;
 });
 
 const staleLine = (userId: string) =>
-  abandonLine(userId, 7, MaintenanceRequestId.make("f6f6f6f6-6666-4666-b666-666666666666"));
+  abandonLine(userId, { attempt: 7, requestId: MaintenanceRequestId.make("f6f6f6f6-6666-4666-b666-666666666666") });
 
 const liveLine = (userId: string) =>
-  abandonLine(userId, 1, MaintenanceRequestId.make("a7a7a7a7-7777-4777-8777-777777777777"));
+  abandonLine(userId, { attempt: 1, requestId: MaintenanceRequestId.make("a7a7a7a7-7777-4777-8777-777777777777") });
 
-const untilSteady = <E, R>(exchange: Effect.Effect<Answer, E, R>, accepted: (answer: Answer) => boolean) =>
-  Effect.forEach([1, 2, 3], () => Effect.delay(Effect.option(exchange), "2 seconds"), { concurrency: 1 }).pipe(
+const untilSteady = <E, R>(exchange: Effect.Effect<Drill.Answer, E, R>, accepted: (answer: Drill.Answer) => boolean) =>
+  Effect.forEach([1, 2, 3], () => exchange.pipe(Effect.option, Effect.delay("2 seconds")), { concurrency: 1 }).pipe(
     Effect.tap((batch) =>
       Effect.logInfo("Drill poll batch").pipe(
         Effect.annotateLogs({
-          classes: Array.join(Array.map(batch, Option.match({ onNone: () => "failed", onSome: classifyAnswer })), ","),
+          classes: Function.pipe(
+            batch,
+            Array.map(Option.match({ onNone: () => "failed", onSome: Drill.classifyAnswer })),
+            Array.join(","),
+          ),
         }),
       ),
     ),
@@ -287,9 +306,9 @@ const untilSteady = <E, R>(exchange: Effect.Effect<Answer, E, R>, accepted: (ans
     Effect.timeout("3 minutes"),
   );
 
-const inspectBody = (userId: string) => Effect.orDie(encodeJson({ target: userId }));
+const inspectBody = (userId: string) => encodeJson({ target: userId }).pipe(Effect.orDie);
 
-const cliTransport = Effect.map(Layer.build(MaintenanceHttpClient), Context.get(HttpClient.HttpClient));
+const cliTransport = Layer.build(MaintenanceHttpClient).pipe(Effect.map(Context.get(HttpClient.HttpClient)));
 
 type Transport = (base: HttpClient.HttpClient) => HttpClient.HttpClient;
 
@@ -311,11 +330,15 @@ const runCli = Effect.fnUntraced(function* (args: ReadonlyArray<string>, transpo
 
   const http = yield* cliTransport;
 
-  const exit = yield* Command.runWith(clientMaintenanceCommand, { version: "0.0.0" })(args).pipe(
+  const exit = yield* Function.pipe(
+    args,
+    Command.runWith(clientMaintenanceCommand, { version: "0.0.0" }),
     Effect.updateService(Console.Console, (current) =>
       Object.assign(Object.create(current), {
-        log: (...parts: ReadonlyArray<unknown>) => stderr.push(Array.join(Array.map(parts, globalThis.String), " ")),
-        error: (...parts: ReadonlyArray<unknown>) => stderr.push(Array.join(Array.map(parts, globalThis.String), " ")),
+        log: (...parts: ReadonlyArray<unknown>) =>
+          stderr.push(Function.pipe(parts, Array.map(globalThis.String), Array.join(" "))),
+        error: (...parts: ReadonlyArray<unknown>) =>
+          stderr.push(Function.pipe(parts, Array.map(globalThis.String), Array.join(" "))),
       }),
     ),
     Effect.provideService(Stdio.Stdio, stdio),
@@ -379,32 +402,33 @@ const clientAs = Effect.fnUntraced(function* (gateway: string, userId: string) {
   const http = yield* HttpClient.HttpClient;
   const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", `session=${userId}`));
 
-  const protocol = yield* Layer.build(
-    Domain.protocolHttp(`${gateway}/api/onboarding/client`).pipe(
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie)),
-    ),
+  const protocol = yield* Domain.protocolHttp(`${gateway}/api/onboarding/client`).pipe(
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, withCookie)),
+    Layer.build,
   );
 
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
 });
 
-const outcomeOf = (state: ClientOnboardingState | null) =>
-  state === null
-    ? "none"
-    : Predicate.isTagged(state, "Finishing")
-      ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
-      : state._tag;
+const outcomeOf = (state: ClientOnboardingState | null) => {
+  if (state === null) {
+    return "none";
+  }
+
+  return Predicate.isTagged(state, "Finishing")
+    ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
+    : state._tag;
+};
 
 const stateOf = Effect.fnUntraced(function* (gateway: string, userId: string) {
   const client = yield* clientAs(gateway, userId);
-  const state = yield* client.ClientProgress.get(UserId.make(userId));
 
-  return outcomeOf(state);
+  return yield* client.ClientProgress.get(UserId.make(userId)).pipe(Effect.map(outcomeOf));
 }, Effect.scoped);
 
-const settledState = (gateway: string, userId: string, until: string) =>
-  stateOf(gateway, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (outcome) => outcome === until }),
+const settledState = (gateway: string, target: { readonly userId: string; readonly until: string }) =>
+  stateOf(gateway, target.userId).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (outcome) => outcome === target.until }),
     Effect.timeout("60 seconds"),
   );
 
@@ -418,23 +442,29 @@ const requireResolution = Effect.fnUntraced(function* (gateway: string, userId: 
   yield* client.AcceptTerms({ userId: target });
   yield* client.Submit({ userId: target });
 
-  return yield* settledState(gateway, userId, "ResolutionRequired 1");
+  return yield* settledState(gateway, { userId, until: "ResolutionRequired 1" });
 }, Effect.scoped);
 
-const ownerFiles = Effect.fnUntraced(function* (name: string, ingress: string, credential: string) {
+const ownerFiles = Effect.fnUntraced(function* (
+  name: string,
+  connection: { readonly ingress: string; readonly credential: string },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { root } = yield* ownerRoot;
   const directory = path.join(root, name);
   const at = (file: string) => path.join(directory, file);
 
-  const deployment = yield* Effect.orDie(encodeJson({ url: ingress, stage }));
+  const deployment = yield* encodeJson({ url: connection.ingress, stage: DrillStack.stage }).pipe(Effect.orDie);
 
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFileString(at("deployment.json"), deployment);
-  yield* fs.writeFileString(at("credential"), `${credential}\n`, { mode: 0o600 });
+  yield* fs.writeFileString(at("credential"), `${connection.credential}\n`, { mode: 0o600 });
 
-  const prepare = (userId: string, action: "retry" | "abandon", attempt: number, request: string) =>
+  const prepare = (
+    userId: string,
+    options: { readonly action: "retry" | "abandon"; readonly attempt: number; readonly request: string },
+  ) =>
     runCli([
       "prepare",
       "--deployment",
@@ -442,11 +472,11 @@ const ownerFiles = Effect.fnUntraced(function* (name: string, ingress: string, c
       "--target",
       userId,
       "--action",
-      action,
+      options.action,
       "--expected-attempt",
-      `${attempt}`,
+      `${options.attempt}`,
       "--request-file",
-      request,
+      options.request,
     ]);
 
   const sendArgs = (request: string, receipt: string) => [
@@ -462,7 +492,7 @@ const ownerFiles = Effect.fnUntraced(function* (name: string, ingress: string, c
   ];
 
   const inspect = Effect.fnUntraced(function* (userId: string) {
-    const target = yield* Effect.orDie(encodeJson({ target: userId }));
+    const target = yield* encodeJson({ target: userId }).pipe(Effect.orDie);
 
     yield* fs.writeFileString(at(`${userId}.target.json`), target);
 
@@ -480,23 +510,25 @@ const ownerFiles = Effect.fnUntraced(function* (name: string, ingress: string, c
   return { at, prepare, sendArgs, inspect };
 });
 
-const RequestIdOfFile = Schema.fromJsonString(Schema.Struct({ requestId: Schema.String }));
-
 const readRequestId = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(file);
-  const { requestId } = yield* Schema.decodeEffect(RequestIdOfFile)(text);
 
-  return requestId;
+  return yield* Function.pipe(
+    text,
+    Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ requestId: Schema.String }))),
+    Effect.map((decoded) => decoded.requestId),
+  );
 });
 
 const readReceipt = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(file);
 
-  const receiptCodec = MaintenanceReceipt.pipe(Schema.toCodecJson, Schema.fromJsonString);
-
-  return yield* Schema.decodeEffect(receiptCodec)(text);
+  return yield* Function.pipe(
+    text,
+    Schema.decodeEffect(MaintenanceReceipt.pipe(Schema.toCodecJson, Schema.fromJsonString)),
+  );
 });
 
 const fileFacts = Effect.fnUntraced(function* (file: string) {
@@ -560,47 +592,48 @@ test(
 
     const edge = yield* Effect.all(
       {
-        ingress: exchangeAt(ingress, canonical, keyless, {}),
-        onboardingSibling: exchangeAt(
-          siblingWorkersDevOrigin(ingress, onboardingWorker.workerName),
-          canonical,
-          keyless,
-          {},
-        ),
-        gateway: exchangeAt(gateway, canonical, keyless, {}),
+        ingress: exchangeAt(ingress, { spelling: canonical, body: keyless, headers: {} }),
+        onboardingSibling: exchangeAt(Drill.siblingWorkersDevOrigin(ingress, onboardingWorker.workerName), {
+          spelling: canonical,
+          body: keyless,
+          headers: {},
+        }),
+        gateway: exchangeAt(gateway, { spelling: canonical, body: keyless, headers: {} }),
       },
       { concurrency: 1 },
     );
 
     yield* Effect.logInfo("Client maintenance drill graph").pipe(
       Effect.annotateLogs({
-        workerNames: byWorker(workers, ({ workerName }) => workerName),
-        bindingNames: byWorker(workers, ({ names }) => Array.join(names, ",")),
-        edge: Record.map(edge, ({ status }) => status),
+        workerNames: byWorker(workers, (worker) => worker.workerName),
+        bindingNames: byWorker(workers, (worker) => Array.join(worker.names, ",")),
+        edge: Record.map(edge, (answer) => answer.status),
       }),
     );
 
     expect({
-      workers: Array.sort(
-        Array.map(workers, ({ fqn }) => fqn),
-        Order.String,
+      workers: Function.pipe(
+        workers,
+        Array.map((worker) => worker.fqn),
+        Array.sort(Order.String),
       ),
       ingressBindings: ingressWorker.names,
       ingressServices: ingressWorker.services,
-      bindersOfIngress: Array.map(
-        Array.filter(workers, ({ services }) => services.includes(ingressWorker.workerName)),
-        ({ fqn }) => fqn,
+      bindersOfIngress: Function.pipe(
+        workers,
+        Array.filter((worker) => worker.services.includes(ingressWorker.workerName)),
+        Array.map((worker) => worker.fqn),
       ),
-      maintenanceNames: byWorker(workers, ({ names }) => maintenanceNames(names)),
-      workersDev: byWorker(workers, ({ workersDev }) => workersDev),
-      compatibilityDate: byWorker(workers, ({ compatibilityDate }) => compatibilityDate),
+      maintenanceNames: byWorker(workers, (worker) => maintenanceNames(worker.names)),
+      workersDev: byWorker(workers, (worker) => worker.workersDev),
+      compatibilityDate: byWorker(workers, (worker) => worker.compatibilityDate),
       urls: { ingress: ingressWorker.urls, onboarding: onboardingWorker.urls },
-      ingressOnWorkersDev: String.endsWith(".workers.dev")(new URL(ingress).hostname),
+      ingressOnWorkersDev: Function.pipe(new URL(ingress).hostname, String.endsWith(".workers.dev")),
       ingressRowListed: fqns.includes("ClientMaintenance"),
       edge: {
-        ingress: classifyAnswer(edge.ingress),
-        onboardingSiblingReachedReceiver: receiverClasses.has(classifyAnswer(edge.onboardingSibling)),
-        gatewayReachedReceiver: receiverClasses.has(classifyAnswer(edge.gateway)),
+        ingress: Drill.classifyAnswer(edge.ingress),
+        onboardingSiblingReachedReceiver: receiverClasses.has(Drill.classifyAnswer(edge.onboardingSibling)),
+        gatewayReachedReceiver: receiverClasses.has(Drill.classifyAnswer(edge.gateway)),
       },
     }).toStrictEqual({
       workers: ["Api", "Auth", "ClientMaintenance", "Onboarding"],
@@ -642,7 +675,7 @@ test(
   Effect.gen(function* () {
     const { workers } = yield* deployedGraph;
 
-    expect(byWorker(workers, ({ traces }) => traces)).toStrictEqual({
+    expect(byWorker(workers, (worker) => worker.traces)).toStrictEqual({
       Api: true,
       Auth: null,
       ClientMaintenance: true,
@@ -665,63 +698,69 @@ test(
     const inspected = yield* inspectBody(userId);
 
     const sendAll = (
-      spellings: globalThis.Record<string, Spelling>,
-      line: string,
-      headers: globalThis.Record<string, string>,
+      spellings: globalThis.Record<string, Drill.Spelling>,
+      options: { readonly line: string; readonly headers: globalThis.Record<string, string> },
     ) =>
-      Effect.map(
-        Effect.forEach(
-          Record.toEntries(spellings),
-          ([name, spelling]) => {
-            const body = String.startsWith(CLIENT_MAINTENANCE_INSPECT_PATH)(spelling.target) ? inspected : line;
+      Effect.forEach(
+        Record.toEntries(spellings),
+        ([name, spelling]) => {
+          const body = Function.pipe(spelling.target, String.startsWith(CLIENT_MAINTENANCE_INSPECT_PATH))
+            ? inspected
+            : options.line;
 
-            return Effect.map(exchangeAt(ingress, spelling, body, headers), (answer) => [name, answer] as const);
-          },
-          { concurrency: 1 },
-        ),
-        Record.fromEntries,
-      );
+          return exchangeAt(ingress, { spelling, body, headers: options.headers }).pipe(
+            Effect.map((answer) => [name, answer] as const),
+          );
+        },
+        { concurrency: 1 },
+      ).pipe(Effect.map(Record.fromEntries));
 
     const invariant = yield* sendAll(
-      edgeInvariantSpellings(CLIENT_MAINTENANCE_PATH, CLIENT_MAINTENANCE_INSPECT_PATH),
-      stale,
-      authorized,
+      Drill.edgeInvariantSpellings(CLIENT_MAINTENANCE_PATH, CLIENT_MAINTENANCE_INSPECT_PATH),
+      { line: stale, headers: authorized },
     );
 
-    const dependent = yield* sendAll(edgeDependentSpellings(CLIENT_MAINTENANCE_PATH), live, wronglyKeyed);
+    const dependent = yield* sendAll(Drill.edgeDependentSpellings(CLIENT_MAINTENANCE_PATH), {
+      line: live,
+      headers: wronglyKeyed,
+    });
 
     const refusals = yield* Effect.all(
       {
-        staleKeyed: exchangeAt(ingress, canonical, stale, authorized),
-        liveWronglyKeyed: exchangeAt(ingress, canonical, live, wronglyKeyed),
+        staleKeyed: exchangeAt(ingress, { spelling: canonical, body: stale, headers: authorized }),
+        liveWronglyKeyed: exchangeAt(ingress, { spelling: canonical, body: live, headers: wronglyKeyed }),
       },
       { concurrency: 1 },
     );
 
     const beforeAccepted = yield* stateOf(gateway, userId);
-    const accepted = yield* exchangeAt(ingress, canonical, live, authorized);
-    const after = yield* settledState(gateway, userId, "Abandoned 1");
-    const dependentClasses = Record.map(dependent, classifyAnswer);
+    const accepted = yield* exchangeAt(ingress, { spelling: canonical, body: live, headers: authorized });
+    const after = yield* settledState(gateway, { userId, until: "Abandoned 1" });
+    const dependentClasses = Record.map(dependent, Drill.classifyAnswer);
 
-    const isUnexplained = (answer: Answer) =>
-      classifyAnswer(answer) === "other" && (answer.status === 200 || answer.status >= 500);
+    const isUnexplained = (answer: Drill.Answer) =>
+      Drill.classifyAnswer(answer) === "other" && (answer.status === 200 || answer.status >= 500);
 
     yield* Effect.logInfo("Client maintenance drill edge answers").pipe(
-      Effect.annotateLogs(Record.map(dependent, ({ status, text }) => `${status} ${String.slice(0, 120)(text)}`)),
+      Effect.annotateLogs(
+        Record.map(dependent, (answer) => `${answer.status} ${Function.pipe(answer.text, String.slice(0, 120))}`),
+      ),
     );
 
     yield* Effect.logInfo("Client maintenance drill edge classes").pipe(Effect.annotateLogs(dependentClasses));
 
     expect({
       required,
-      invariant: Record.map(invariant, ({ status, text }) => [status, text]),
-      pastAdmission: Record.keys(
-        Record.filter(dependentClasses, (answerClass) => pastAdmissionClasses.has(answerClass)),
+      invariant: Record.map(invariant, (answer) => [answer.status, answer.text]),
+      pastAdmission: Function.pipe(
+        dependentClasses,
+        Record.filter((answerClass) => pastAdmissionClasses.has(answerClass)),
+        Record.keys,
       ),
-      unexplainedDependent: Record.keys(Record.filter(dependent, isUnexplained)),
-      refusals: Record.map(refusals, classifyAnswer),
+      unexplainedDependent: Function.pipe(dependent, Record.filter(isUnexplained), Record.keys),
+      refusals: Record.map(refusals, Drill.classifyAnswer),
       beforeAccepted,
-      accepted: classifyAnswer(accepted),
+      accepted: Drill.classifyAnswer(accepted),
       after,
     }).toStrictEqual({
       required: "ResolutionRequired 1",
@@ -754,9 +793,9 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, key } = yield* deployed;
     const fs = yield* FileSystem.FileSystem;
-    const owner = yield* ownerFiles("happy", ingress, key);
-    const refusals = yield* ownerFiles("refusals", ingress, key);
-    const wrong = yield* ownerFiles("wrong-key", ingress, canaries.wrongKey);
+    const owner = yield* ownerFiles("happy", { ingress, credential: key });
+    const refusals = yield* ownerFiles("refusals", { ingress, credential: key });
+    const wrong = yield* ownerFiles("wrong-key", { ingress, credential: canaries.wrongKey });
 
     const required = yield* Effect.all(
       [requireResolution(gateway, "u-drill-retry"), requireResolution(gateway, "u-drill-abandon")],
@@ -764,12 +803,23 @@ test(
     );
 
     const inspectedBefore = yield* owner.inspect("u-drill-retry");
-    const preparedRetry = yield* owner.prepare("u-drill-retry", "retry", 1, owner.at("retry.request.json"));
-    const preparedAbandon = yield* owner.prepare("u-drill-abandon", "abandon", 1, owner.at("abandon.request.json"));
+
+    const preparedRetry = yield* owner.prepare("u-drill-retry", {
+      action: "retry",
+      attempt: 1,
+      request: owner.at("retry.request.json"),
+    });
+
+    const preparedAbandon = yield* owner.prepare("u-drill-abandon", {
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("abandon.request.json"),
+    });
+
     const retried = yield* runCli(owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.receipt.json")));
     const abandoned = yield* runCli(owner.sendArgs(owner.at("abandon.request.json"), owner.at("abandon.receipt.json")));
-    const retryState = yield* settledState(gateway, "u-drill-retry", "ResolutionRequired 2");
-    const abandonState = yield* settledState(gateway, "u-drill-abandon", "Abandoned 1");
+    const retryState = yield* settledState(gateway, { userId: "u-drill-retry", until: "ResolutionRequired 2" });
+    const abandonState = yield* settledState(gateway, { userId: "u-drill-abandon", until: "Abandoned 1" });
     const inspectedAfter = yield* owner.inspect("u-drill-retry");
     const retryRequestId = yield* readRequestId(owner.at("retry.request.json"));
     const abandonRequestId = yield* readRequestId(owner.at("abandon.request.json"));
@@ -777,12 +827,24 @@ test(
     const abandonReceipt = yield* readReceipt(owner.at("abandon.receipt.json"));
 
     const original = yield* fs.readFileString(owner.at("retry.request.json"));
-    const asAbandon = String.replace('"action":"retry"', '"action":"abandon"')(original);
+    const asAbandon = Function.pipe(original, String.replace('"action":"retry"', '"action":"abandon"'));
 
     yield* fs.writeFileString(refusals.at("conflict.request.json"), asAbandon, { mode: 0o600 });
-    yield* refusals.prepare("u-drill-retry", "retry", 1, refusals.at("stale.request.json"));
-    yield* refusals.prepare("u-drill-never", "retry", 1, refusals.at("missing.request.json"));
-    yield* refusals.prepare("u-drill-retry", "retry", 2, refusals.at("later.request.json"));
+    yield* refusals.prepare("u-drill-retry", {
+      action: "retry",
+      attempt: 1,
+      request: refusals.at("stale.request.json"),
+    });
+    yield* refusals.prepare("u-drill-never", {
+      action: "retry",
+      attempt: 1,
+      request: refusals.at("missing.request.json"),
+    });
+    yield* refusals.prepare("u-drill-retry", {
+      action: "retry",
+      attempt: 2,
+      request: refusals.at("later.request.json"),
+    });
 
     const conflicted = yield* runCli(
       refusals.sendArgs(refusals.at("conflict.request.json"), refusals.at("conflict.receipt.json")),
@@ -901,14 +963,22 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, key } = yield* deployed;
     const fs = yield* FileSystem.FileSystem;
-    const owner = yield* ownerFiles("lost", ingress, key);
+    const owner = yield* ownerFiles("lost", { ingress, credential: key });
 
     yield* Effect.all(
       [requireResolution(gateway, "u-drill-lost-retry"), requireResolution(gateway, "u-drill-lost-abandon")],
       { concurrency: 1 },
     );
-    yield* owner.prepare("u-drill-lost-retry", "retry", 1, owner.at("retry.request.json"));
-    yield* owner.prepare("u-drill-lost-abandon", "abandon", 1, owner.at("abandon.request.json"));
+    yield* owner.prepare("u-drill-lost-retry", {
+      action: "retry",
+      attempt: 1,
+      request: owner.at("retry.request.json"),
+    });
+    yield* owner.prepare("u-drill-lost-abandon", {
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("abandon.request.json"),
+    });
 
     const retryArgs = owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.receipt.json"));
     const abandonArgs = owner.sendArgs(owner.at("abandon.request.json"), owner.at("abandon.receipt.json"));
@@ -922,8 +992,8 @@ test(
       { concurrency: 1 },
     );
 
-    const retryState = yield* settledState(gateway, "u-drill-lost-retry", "ResolutionRequired 2");
-    const abandonState = yield* settledState(gateway, "u-drill-lost-abandon", "Abandoned 1");
+    const retryState = yield* settledState(gateway, { userId: "u-drill-lost-retry", until: "ResolutionRequired 2" });
+    const abandonState = yield* settledState(gateway, { userId: "u-drill-lost-abandon", until: "Abandoned 1" });
     const resentRetry = yield* runCli(retryArgs);
     const resentAbandon = yield* runCli(abandonArgs);
 
@@ -959,7 +1029,7 @@ test(
       states: [retryState, abandonState],
       resent: [resentRetry.code, resentAbandon.code, againRetry.code, againAbandon.code],
       identical: [againTexts[0] === firstTexts[0], againTexts[1] === firstTexts[1]],
-      decisions: Array.map(receipts, ({ stream, streamVersion, decision }) => [stream, streamVersion, decision._tag]),
+      decisions: Array.map(receipts, (receipt) => [receipt.stream, receipt.streamVersion, receipt.decision._tag]),
       finalStates,
     }).toStrictEqual({
       lost: [
@@ -981,11 +1051,11 @@ test(
 );
 
 const metadataHashOf = (workers: ReadonlyArray<WorkerFacts>) =>
-  Option.getOrNull(
-    Option.flatMapNullishOr(
-      Array.findFirst(workers, ({ fqn }) => fqn === "Onboarding"),
-      ({ metadataHash }) => metadataHash,
-    ),
+  Function.pipe(
+    workers,
+    Array.findFirst((worker) => worker.fqn === "Onboarding"),
+    Option.flatMapNullishOr((worker) => worker.metadataHash),
+    Option.getOrNull,
   );
 
 test(
@@ -993,11 +1063,11 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, key } = yield* deployed;
     const fs = yield* FileSystem.FileSystem;
-    const happy = yield* ownerFiles("happy", ingress, key);
-    const replay = yield* ownerFiles("redeployed", ingress, key);
+    const happy = yield* ownerFiles("happy", { ingress, credential: key });
+    const replay = yield* ownerFiles("redeployed", { ingress, credential: key });
     const graphBefore = yield* deployedGraph;
 
-    yield* stageWrite(deploy(stackWith(recording(2))));
+    yield* stageWrite(deploy(DrillStack.stackWith(DrillStack.recording(2))));
 
     const graphAfter = yield* deployedGraph;
     const before = metadataHashOf(graphBefore.workers);
@@ -1006,7 +1076,7 @@ test(
     const inspected = yield* happy
       .inspect("u-drill-retry")
       .pipe(
-        Effect.repeat({ schedule: Schedule.spaced("1 second"), until: ({ code }) => code === 0, times: 30 }),
+        Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (result) => result.code === 0, times: 30 }),
         Effect.timeout("2 minutes"),
       );
 
@@ -1051,17 +1121,20 @@ test(
   "phase 2: writers switched to retry refuse a send at the entry while inspect answers, and removing maintenance takes the ingress and every capability binding away",
   Effect.gen(function* () {
     const { gateway, ingress, key } = yield* deployed;
-    const owner = yield* ownerFiles("disable", ingress, key);
+    const owner = yield* ownerFiles("disable", { ingress, credential: key });
     const userId = "u-drill-lost-retry";
 
     const keyed = { authorization: `Bearer ${key}` };
     const staleBody = yield* staleLine(userId);
-    const staleProbe = exchangeAt(ingress, canonical, staleBody, keyed);
+    const staleProbe = exchangeAt(ingress, { spelling: canonical, body: staleBody, headers: keyed });
 
-    yield* owner.prepare(userId, "retry", 2, owner.at("disabled.request.json"));
-    yield* stageWrite(deploy(stackWith({ maintenance: "on", writers: "retry", generation: 2 })));
+    yield* owner.prepare(userId, { action: "retry", attempt: 2, request: owner.at("disabled.request.json") });
+    yield* stageWrite(deploy(DrillStack.stackWith({ maintenance: "on", writers: "retry", generation: 2 })));
 
-    const writersOff = yield* untilSteady(staleProbe, (answer) => classifyAnswer(answer) === "refused-writers-off");
+    const writersOff = yield* untilSteady(
+      staleProbe,
+      (answer) => Drill.classifyAnswer(answer) === "refused-writers-off",
+    );
 
     const refused = yield* runCli(owner.sendArgs(owner.at("disabled.request.json"), owner.at("disabled.receipt.json")));
 
@@ -1069,18 +1142,19 @@ test(
     const inspected = yield* owner.inspect("u-drill-abandon");
     const stateWhileDisabled = yield* stateOf(gateway, userId);
 
-    yield* stageWrite(deploy(stackWith({ maintenance: "removed", generation: 2 })));
+    yield* stageWrite(deploy(DrillStack.stackWith({ maintenance: "removed", generation: 2 })));
 
-    const gone = yield* untilSteady(staleProbe, (answer) => classifyAnswer(answer) === "other");
+    const gone = yield* untilSteady(staleProbe, (answer) => Drill.classifyAnswer(answer) === "other");
 
     const { fqns, workers } = yield* deployedGraph;
     const finalState = yield* stateOf(gateway, userId);
 
     yield* Effect.logInfo("Client maintenance drill removed ingress answered").pipe(
       Effect.annotateLogs({
-        statuses: Array.join(
-          Array.map(gone, ({ status }) => `${status}`),
-          ",",
+        statuses: Function.pipe(
+          gone,
+          Array.map((answer) => `${answer.status}`),
+          Array.join(","),
         ),
       }),
     );
@@ -1090,10 +1164,10 @@ test(
       receipt,
       inspected: [inspected.code, ...firstLines(inspected.stdout, 2)],
       stateWhileDisabled,
-      writersOff: Array.map(writersOff, classifyAnswer),
-      gone: Array.map(gone, classifyAnswer),
-      maintenanceRows: Array.filter(fqns, (fqn) => String.includes("ClientMaintenance")(fqn)),
-      maintenanceNames: byWorker(workers, ({ names }) => maintenanceNames(names)),
+      writersOff: Array.map(writersOff, Drill.classifyAnswer),
+      gone: Array.map(gone, Drill.classifyAnswer),
+      maintenanceRows: Array.filter(fqns, (fqn) => Function.pipe(fqn, String.includes("ClientMaintenance"))),
+      maintenanceNames: byWorker(workers, (worker) => maintenanceNames(worker.names)),
       finalState,
     }).toStrictEqual({
       refused: [5, refusedAtEntry("MaintenanceDisabled")],
@@ -1128,29 +1202,30 @@ test(
       Effect.forEach(Array.filter(files, keepFile), (file) => fs.readFileString(file), { concurrency: 1 });
 
     const keptAs = (kind: "cli" | "fault") => (file: string) =>
-      String.startsWith(`${kind}-`)(path.basename(path.dirname(file)));
+      Function.pipe(path.basename(path.dirname(file)), String.startsWith(`${kind}-`));
 
     const outputs = yield* textsOf(keptAs("cli"));
     const faults = yield* textsOf(keptAs("fault"));
 
     const ownerTexts = yield* textsOf(
-      (file) => String.endsWith(".request.json")(file) || String.endsWith(".receipt.json")(file),
+      (file) =>
+        Function.pipe(file, String.endsWith(".request.json")) || Function.pipe(file, String.endsWith(".receipt.json")),
     );
 
     const credentials = yield* textsOf((file) => path.basename(file) === "credential");
     const client = yield* clientAs(gateway, "u-drill-retry");
     const stored = yield* client.ClientProgress.get(UserId.make("u-drill-retry"));
-    const storedText = yield* Effect.orDie(encodeJson(stored));
+    const storedText = yield* encodeJson(stored).pipe(Effect.orDie);
     const scanned = { key, wrongKey: canaries.wrongKey, profile: canaries.profile, email: canaries.email };
 
     expect({
       scanned: [outputs.length > 20, ownerTexts.length > 10],
-      outputHits: canaryHits(scanned, outputs),
-      fileHits: canaryHits(scanned, ownerTexts),
+      outputHits: Drill.canaryHits(scanned, outputs),
+      fileHits: Drill.canaryHits(scanned, ownerTexts),
       controls: {
-        credentials: canaryHits(scanned, credentials),
-        state: canaryHits(scanned, [storedText]),
-        faults: canaryHits(scanned, faults),
+        credentials: Drill.canaryHits(scanned, credentials),
+        state: Drill.canaryHits(scanned, [storedText]),
+        faults: Drill.canaryHits(scanned, faults),
       },
     }).toStrictEqual({
       scanned: [true, true],

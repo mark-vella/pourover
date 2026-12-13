@@ -4,8 +4,10 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
@@ -16,9 +18,9 @@ import * as Tracer from "effect/Tracer";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import { InventoryFailed, TargetsRemain, readInventory, requireTargetsGone } from "../domain-placement/Inventory.ts";
-import { BaselineCollision, OwnedRunFailed, requireAbsent, runOwned } from "../domain-placement/Lifecycle.ts";
-import { retainedCanaries } from "./retainedCanaries.ts";
+import * as Inventory from "../domain-placement/Inventory.ts";
+import * as Lifecycle from "../domain-placement/Lifecycle.ts";
+import * as RetainedCanaries from "./retainedCanaries.ts";
 
 const STACK = "PvPlacement";
 
@@ -28,17 +30,17 @@ const TOKEN = "e2-bearer-canary-5f1c";
 
 const OPAQUE = "e2-opaque-canary-9b2d";
 
-const OWNED = { id: "owned-namespace", name: "pvplacement-e2placement_CounterAggregate", script: null };
+type Namespace = { readonly id: string; readonly name: string; readonly script: string | null };
 
-const UNRELATED = [
+const OWNED: Namespace = { id: "owned-namespace", name: "pvplacement-e2placement_CounterAggregate", script: null };
+
+const UNRELATED: ReadonlyArray<Namespace> = [
   { id: "ns-a", name: "pourover-gateway-dev_Session", script: "pourover-gateway-dev" },
   { id: "ns-b", name: "acme-api_Room", script: "acme-api" },
   { id: "ns-c", name: "globex-app_Flow", script: "globex-app" },
   { id: "ns-d", name: "demos_Bucket", script: null },
   { id: "ns-e", name: "other_Account", script: "other" },
 ];
-
-type Namespace = (typeof UNRELATED)[number];
 
 type NamespaceListing = (page: number, all: ReadonlyArray<Namespace>) => Schema.Json;
 
@@ -48,23 +50,26 @@ type Page = {
   readonly result_info: Readonly<Record<string, number>>;
 };
 
-const valid =
-  (perPage: number, totals: boolean) =>
-  (page: number, all: ReadonlyArray<Namespace>): Page => {
-    const result = all.slice((page - 1) * perPage, page * perPage);
-    const info = { page, per_page: perPage, count: result.length };
+const pageOf = (perPage: number, totals: boolean, page: number, all: ReadonlyArray<Namespace>): Page => {
+  const result = all.slice((page - 1) * perPage, page * perPage);
+  const info = { page, per_page: perPage, count: result.length };
 
-    return {
-      success: true,
-      result,
-      result_info: totals ? { ...info, total_count: all.length, total_pages: Math.ceil(all.length / perPage) } : info,
-    };
+  return {
+    success: true,
+    result,
+    result_info: totals ? { ...info, total_count: all.length, total_pages: Math.ceil(all.length / perPage) } : info,
   };
+};
+
+const valid =
+  (perPage: number, totals: boolean): NamespaceListing =>
+  (page, all) =>
+    pageOf(perPage, totals, page, all);
 
 const pageTotalsOnly =
   (perPage: number): NamespaceListing =>
   (page, all) => {
-    const body = valid(perPage, false)(page, all);
+    const body = pageOf(perPage, false, page, all);
 
     return {
       ...body,
@@ -72,8 +77,10 @@ const pageTotalsOnly =
     };
   };
 
-const json = (request: Parameters<Parameters<typeof HttpClient.make>[0]>[0], body: Schema.Json, status = 200) =>
-  Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(body).pipe(
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const json = (request: HttpClientRequest.HttpClientRequest, body: Schema.Json, status = 200) =>
+  encodeJson(body).pipe(
     Effect.orDie,
     Effect.map((text) => HttpClientResponse.fromWeb(request, new Response(text, { status }))),
   );
@@ -101,13 +108,13 @@ const fakeCloud = Effect.fnUntraced(function* (
         return yield* json(request, { success: false }, 405);
       }
 
-      if (String.endsWith("/workers/scripts")(url.pathname)) {
+      if (Function.pipe(url.pathname, String.endsWith("/workers/scripts"))) {
         const names = yield* Ref.get(scripts);
 
         return yield* json(request, scriptListing(names));
       }
 
-      if (String.endsWith("/workers/durable_objects/namespaces")(url.pathname)) {
+      if (Function.pipe(url.pathname, String.endsWith("/workers/durable_objects/namespaces"))) {
         const all = yield* Ref.get(namespaces);
 
         return yield* json(request, listing(Number(url.searchParams.get("page")), all));
@@ -117,15 +124,15 @@ const fakeCloud = Effect.fnUntraced(function* (
     }),
   );
 
-  const read = Effect.map(readInventory(STACK, STAGE), ({ inventory }) => inventory);
+  const read = Effect.map(Inventory.readInventory(STACK, STAGE), (result) => result.inventory);
 
   return {
     scripts,
     namespaces,
     calls,
     client,
-    run: runOwned({
-      baseline: requireAbsent(read, ""),
+    run: Lifecycle.runOwned({
+      baseline: Lifecycle.requireAbsent(read, ""),
       started: call("started"),
       work: call("deploy").pipe(
         Effect.andThen(Ref.update(scripts, (all) => [...all, "pvplacement-e2placement"])),
@@ -133,11 +140,13 @@ const fakeCloud = Effect.fnUntraced(function* (
       ),
       destroy: call("destroy").pipe(
         Effect.andThen(
-          Ref.update(scripts, (all) => Array.filter(all, (name) => !String.startsWith("pvplacement")(name))),
+          Ref.update(scripts, (all) =>
+            Array.filter(all, (name) => !Function.pipe(name, String.startsWith("pvplacement"))),
+          ),
         ),
-        Effect.andThen(Ref.update(namespaces, (all) => Array.filter(all, ({ id }) => id !== OWNED.id))),
+        Effect.andThen(Ref.update(namespaces, (all) => Array.filter(all, (namespace) => namespace.id !== OWNED.id))),
       ),
-      verify: requireAbsent(read, ""),
+      verify: Lifecycle.requireAbsent(read, ""),
       evidence: () => call("evidence"),
       budget: Duration.minutes(5),
     }),
@@ -194,19 +203,19 @@ const ownedRun = Effect.fnUntraced(function* (listing: NamespaceListing, scriptL
   return { exit, calls, namespaces, stages };
 });
 
-const pagination = InventoryFailed.make({
+const pagination = Inventory.InventoryFailed.make({
   route: "/workers/durable_objects/namespaces",
   reason: "pagination",
   status: 200,
 });
 
-const firstPageBody = InventoryFailed.make({
+const firstPageBody = Inventory.InventoryFailed.make({
   route: "/workers/durable_objects/namespaces?page=1&per_page=100",
   reason: "body",
   status: 200,
 });
 
-const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFailed]> = [
+const badPages: ReadonlyArray<readonly [string, NamespaceListing, Inventory.InventoryFailed]> = [
   ["no result_info", () => ({ success: true, result: [] }), firstPageBody],
   ["null result_info", () => ({ success: true, result: [], result_info: null }), firstPageBody],
   [
@@ -221,7 +230,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   ],
   [
     "a count that disagrees with the result",
-    (page, all) => ({ ...valid(100, true)(page, all), result: [] }),
+    (page, all) => ({ ...pageOf(100, true, page, all), result: [] }),
     pagination,
   ],
   [
@@ -236,7 +245,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "page counts that disagree with the total",
     (page, all) => {
-      const body = valid(2, true)(page, all);
+      const body = pageOf(2, true, page, all);
 
       return { ...body, result_info: { ...body.result_info, total_pages: 2 } };
     },
@@ -250,7 +259,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "a terminal empty page contradicting the advertised page total",
     (page, all) => {
-      const body = valid(2, false)(page, all);
+      const body = pageOf(2, false, page, all);
       const result = page === 3 ? [] : body.result;
 
       return { ...body, result, result_info: { ...body.result_info, count: result.length, total_pages: 3 } };
@@ -260,7 +269,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "a short intermediate page with only a page total",
     (page, all) => {
-      const body = valid(2, false)(page, all);
+      const body = pageOf(2, false, page, all);
       const result = page === 1 ? body.result.slice(0, 1) : body.result;
 
       return { ...body, result, result_info: { ...body.result_info, count: result.length, total_pages: 3 } };
@@ -270,17 +279,17 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "a non-empty page advertising zero pages without a count total",
     (page, all) => {
-      const body = valid(100, false)(page, all);
+      const body = pageOf(100, false, page, all);
 
       return { ...body, result_info: { ...body.result_info, total_pages: 0 } };
     },
     pagination,
   ],
-  ["a repeated first page", (_page, all) => valid(2, true)(1, all), pagination],
+  ["a repeated first page", (_page, all) => pageOf(2, true, 1, all), pagination],
   [
     "the same ids on a later page",
     (page, all) => {
-      const body = valid(2, true)(page, all);
+      const body = pageOf(2, true, page, all);
 
       return page === 2 ? { ...body, result: all.slice(0, 2) } : body;
     },
@@ -289,7 +298,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "a later page that reports another page number",
     (page, all) => {
-      const body = valid(2, true)(page, all);
+      const body = pageOf(2, true, page, all);
 
       return page === 2 ? { ...body, result_info: { ...body.result_info, page: 3 } } : body;
     },
@@ -298,7 +307,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "a count that disagrees with a non-empty result",
     (page, all) => {
-      const body = valid(2, true)(page, all);
+      const body = pageOf(2, true, page, all);
 
       return page === 1 ? { ...body, result_info: { ...body.result_info, count: 3 } } : body;
     },
@@ -316,7 +325,7 @@ const badPages: ReadonlyArray<readonly [string, NamespaceListing, InventoryFaile
   [
     "totals that change between pages",
     (page, all) => {
-      const body = valid(2, true)(page, all);
+      const body = pageOf(2, true, page, all);
 
       return page === 2 ? { ...body, result_info: { ...body.result_info, total_count: 6 } } : body;
     },
@@ -365,7 +374,7 @@ describe("baseline inventory protocol", () => {
 
         assert(Exit.isFailure(exit));
         expect(Cause.squash(exit.cause)).toEqual(
-          InventoryFailed.make({ route: "/workers/scripts", reason: "pagination", status: 200 }),
+          Inventory.InventoryFailed.make({ route: "/workers/scripts", reason: "pagination", status: 200 }),
         );
         expect(calls).toEqual([]);
         expect(namespaces).toEqual(UNRELATED);
@@ -376,11 +385,11 @@ describe("baseline inventory protocol", () => {
   it.effect("an owned namespace on a later page is a collision before anything starts", () =>
     Effect.gen(function* () {
       const { exit, calls } = yield* ownedRun((page, all) =>
-        valid(2, true)(page, [...all.slice(0, 4), OWNED, ...all.slice(4)]),
+        pageOf(2, true, page, [...all.slice(0, 4), OWNED, ...all.slice(4)]),
       );
 
       assert(Exit.isFailure(exit));
-      expect(Cause.squash(exit.cause)).toEqual(BaselineCollision.make({ owned: [`namespace:${OWNED.id}`] }));
+      expect(Cause.squash(exit.cause)).toEqual(Lifecycle.BaselineCollision.make({ owned: [`namespace:${OWNED.id}`] }));
       expect(calls).toEqual([]);
     }),
   );
@@ -455,7 +464,7 @@ describe("baseline inventory protocol", () => {
         result_info: { page, per_page: 100, count: 0, total_count: 0, total_pages: 0 },
       }));
 
-      const read = yield* readInventory(STACK, STAGE).pipe(withCloud(cloud.client));
+      const read = yield* Inventory.readInventory(STACK, STAGE).pipe(withCloud(cloud.client));
 
       expect(read.counts).toEqual({ scripts: 3, namespaces: 0 });
       expect(read.inventory).toEqual({ scripts: [], namespaces: [], stateResources: [] });
@@ -466,9 +475,9 @@ describe("baseline inventory protocol", () => {
 type Server = Parameters<typeof HttpClient.make>[0];
 
 const served: Server = (request) =>
-  String.endsWith("/workers/scripts")(new URL(request.url).pathname)
+  Function.pipe(new URL(request.url).pathname, String.endsWith("/workers/scripts"))
     ? json(request, { success: true, result: [{ id: OPAQUE }] })
-    : json(request, valid(100, true)(1, []));
+    : json(request, pageOf(100, true, 1, []));
 
 const refusing: Server = (request) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, new Response(OPAQUE, { status: 503 })));
@@ -499,31 +508,31 @@ describe("inventory retained telemetry", () => {
       "a refused listing",
       refusing,
       Effect.succeed(Redacted.make(TOKEN)),
-      InventoryFailed.make({ route: "/workers/scripts", reason: "status", status: 503 }),
+      Inventory.InventoryFailed.make({ route: "/workers/scripts", reason: "status", status: 503 }),
     ],
     [
       "an unreadable body",
       garbled,
       Effect.succeed(Redacted.make(TOKEN)),
-      InventoryFailed.make({ route: "/workers/scripts", reason: "body", status: 200 }),
+      Inventory.InventoryFailed.make({ route: "/workers/scripts", reason: "body", status: 200 }),
     ],
     [
       "a transport Error",
       broken,
       Effect.succeed(Redacted.make(TOKEN)),
-      InventoryFailed.make({ route: "/workers/scripts", reason: "transport", status: null }),
+      Inventory.InventoryFailed.make({ route: "/workers/scripts", reason: "transport", status: null }),
     ],
     [
       "a transport string cause",
       stringCause,
       Effect.succeed(Redacted.make(TOKEN)),
-      InventoryFailed.make({ route: "/workers/scripts", reason: "transport", status: null }),
+      Inventory.InventoryFailed.make({ route: "/workers/scripts", reason: "transport", status: null }),
     ],
     [
       "a credential resolution defect",
       served,
       Effect.die(new Error(`${OPAQUE} ${TOKEN}`)),
-      InventoryFailed.make({ route: "credentials", reason: "credentials", status: null }),
+      Inventory.InventoryFailed.make({ route: "credentials", reason: "credentials", status: null }),
     ],
   ] as const) {
     it.effect(`${label} leaves no credential or opaque detail in retained spans`, () =>
@@ -541,7 +550,7 @@ describe("inventory retained telemetry", () => {
 
         const client = HttpClient.make(server);
 
-        const exit = yield* readInventory(STACK, STAGE).pipe(
+        const exit = yield* Inventory.readInventory(STACK, STAGE).pipe(
           Effect.withSpan("inventory-owner"),
           Effect.exit,
           withCredentials(token),
@@ -560,13 +569,18 @@ describe("inventory retained telemetry", () => {
         }
 
         expect(
-          retainedCanaries(
-            Array.map(spans, ({ name, attributes, events, status }) => ({ name, attributes, events, status })),
+          RetainedCanaries.retainedCanaries(
+            Array.map(spans, (span) => ({
+              name: span.name,
+              attributes: span.attributes,
+              events: span.events,
+              status: span.status,
+            })),
             canaries,
           ),
         ).toEqual([]);
 
-        const named = () => Array.flatMap(spans, ({ name }) => (name === "state_store.init" ? [] : [name]));
+        const named = () => Array.flatMap(spans, (span) => (span.name === "state_store.init" ? [] : [span.name]));
 
         expect(named()).toEqual(["inventory-owner"]);
 
@@ -582,7 +596,7 @@ describe("inventory retained telemetry", () => {
 
   it.effect("an environment resolution defect becomes a typed failure without its detail", () =>
     Effect.gen(function* () {
-      const exit = yield* readInventory(STACK, STAGE).pipe(
+      const exit = yield* Inventory.readInventory(STACK, STAGE).pipe(
         Effect.exit,
         Effect.provideService(Cloudflare.CloudflareEnvironment, Effect.die(new Error(OPAQUE))),
         withCredentials(Effect.succeed(Redacted.make(TOKEN))),
@@ -592,9 +606,9 @@ describe("inventory retained telemetry", () => {
 
       assert(Exit.isFailure(exit));
       expect(Cause.squash(exit.cause)).toEqual(
-        InventoryFailed.make({ route: "environment", reason: "environment", status: null }),
+        Inventory.InventoryFailed.make({ route: "environment", reason: "environment", status: null }),
       );
-      expect(retainedCanaries(exit, canaries)).toEqual([]);
+      expect(RetainedCanaries.retainedCanaries(exit, canaries)).toEqual([]);
     }),
   );
 });
@@ -606,7 +620,7 @@ describe("exact target verification", () => {
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })));
 
   const verified = (status: number) =>
-    requireTargetsGone(["pvplacement-e2placement"], ["owned-namespace"]).pipe(
+    Inventory.requireTargetsGone(["pvplacement-e2placement"], ["owned-namespace"]).pipe(
       withCredentials(Effect.succeed(Redacted.make(TOKEN))),
       Effect.provideService(HttpClient.HttpClient, HttpClient.make(targets(status))),
     );
@@ -626,10 +640,12 @@ describe("exact target verification", () => {
     it.effect(`${status} is never absence, and a simultaneous work failure survives`, () =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
-          runOwned({
+          Lifecycle.runOwned({
             baseline: Effect.succeed({ scripts: [], namespaces: [], stateResources: [] }),
             started: Effect.void,
-            work: Effect.fail(InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 })),
+            work: Effect.fail(
+              Inventory.InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
+            ),
             destroy: Effect.void,
             verify: Effect.as(verified(status), { scripts: [], namespaces: [], stateResources: [] }),
             evidence: () => Effect.void,
@@ -639,18 +655,18 @@ describe("exact target verification", () => {
 
         assert(Exit.isFailure(exit));
         expect(Cause.squash(exit.cause)).toEqual(
-          OwnedRunFailed.make({
+          Lifecycle.OwnedRunFailed.make({
             failed: ["work", "verify"],
             failures: [
               {
                 stage: "work",
                 kind: "failure",
-                known: InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
+                known: Inventory.InventoryFailed.make({ route: "/control/phase", reason: "status", status: 502 }),
               },
               {
                 stage: "verify",
                 kind: "failure",
-                known: TargetsRemain.make({
+                known: Inventory.TargetsRemain.make({
                   targets: [
                     { kind: "script", id: "pvplacement-e2placement", status },
                     { kind: "namespace", id: "owned-namespace", status },

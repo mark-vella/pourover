@@ -10,6 +10,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Domain from "@alchemy.run/domain";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 
+/** Branded identifier for a Ticker aggregate instance in the view-outbox redelivery fixture. */
 export const TickerId = Schema.NonEmptyString.pipe(Schema.brand("TickerId"));
 
 class Bumped extends Domain.Event("Bumped", {}) {}
@@ -35,7 +36,9 @@ class TickerFeed extends Domain.View("TickerFeed", {
   initial: { count: 0 },
   evolve: { Bumped: (state) => ({ count: state.count + 1 }) },
   events: [FeedEmitted],
-  emit: { Bumped: (_event, { after }) => (after === null ? undefined : FeedEmitted.make({ count: after.count })) },
+  emit: {
+    Bumped: (_event, change) => (change.after === null ? undefined : FeedEmitted.make({ count: change.after.count })),
+  },
 }) {}
 
 class FeedSink extends Domain.ExternalSystem("FeedSink", {
@@ -48,14 +51,15 @@ const FeedConsumerLive = FeedConsumer.toLayer(
   Effect.gen(function* () {
     const sink = yield* FeedSink;
 
-    return Effect.fn(function* ({ source, event }) {
-      yield* sink.take({ key: source.id, count: event.count });
+    return Effect.fn(function* (input) {
+      yield* sink.take({ key: input.source.id, count: input.event.count });
     }, Effect.orDie);
   }),
 );
 
 class Feeds extends Domain.Model("Feeds", { aggregates: [Ticker], views: [TickerFeed], policies: [FeedConsumer] }) {}
 
+/** Public Domain API exposing Ticker bumps for the local view-outbox redelivery test. */
 export class FeedsApi extends Domain.Api("FeedsApi", {
   model: Feeds,
   commands: ["Bump"],
@@ -73,13 +77,13 @@ const hangs: Record<string, Hang> = {};
 
 // A hung receive holds its object's blockConcurrencyWhile gate until workerd resets the instance.
 const hangNextReceive = Effect.fnUntraced(function* (key: string) {
-  const state = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
+  const maybeState = yield* Effect.serviceOption(Cloudflare.DurableObjectState);
 
-  if (Option.isNone(state)) {
+  if (Option.isNone(maybeState)) {
     return yield* Effect.die(new Error("The feed sink ran without its Durable Object state"));
   }
 
-  const native = state.value.raw.storage;
+  const native = maybeState.value.raw.storage;
   const installedAt = yield* Clock.currentTimeMillis;
   const hang: Hang = { installedAt, firedAt: null };
   hangs[key] = hang;
@@ -100,11 +104,11 @@ const hangNextReceive = Effect.fnUntraced(function* (key: string) {
 
 const ScriptedFeedSink = FeedSink.toLayer(
   Effect.succeed({
-    take: Effect.fnUntraced(function* ({ key, count }) {
+    take: Effect.fnUntraced(function* (input) {
       const startedAt = yield* Clock.currentTimeMillis;
 
-      if (count === 1 && hangs[key] === undefined) {
-        yield* hangNextReceive(key);
+      if (input.count === 1 && hangs[input.key] === undefined) {
+        yield* hangNextReceive(input.key);
 
         // Since beta.88 a policy drains from its alarm. A take that returned here would hand the planted transaction to
         // the alarm's own bookkeeping (alchemy src/Workers/Workerd/AlarmCallback.ts:599), outside blockConcurrencyWhile,
@@ -116,7 +120,7 @@ const ScriptedFeedSink = FeedSink.toLayer(
       }
 
       return yield* Effect.sync(() => {
-        (takes[key] ??= []).push({ startedAt, count });
+        (takes[input.key] ??= []).push({ startedAt, count: input.count });
       });
     }),
   }),
@@ -126,6 +130,7 @@ const FeedsLive = Feeds.layer(FeedConsumerLive.pipe(Layer.provide(ScriptedFeedSi
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
+/** Local fixture Worker exercising view-to-policy outbox redelivery across a hung policy receive. */
 export default class ViewOutboxWorker extends Cloudflare.Worker<ViewOutboxWorker>()(
   "OnboardingRedeliveryViews",
   { main: import.meta.url },

@@ -1,57 +1,57 @@
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type * as Component from "effect/ui/Component";
 import * as UiStruct from "effect/ui/UiStruct";
 
-import { NotValidated } from "@pourover/ui-www/Field";
+import * as FieldModule from "@pourover/ui-www/Field";
 
 import { redactPassword } from "../../domain/Password.ts";
 import { carriesStopReminders, resetTokenOf } from "../../routes.ts";
-import {
-  RequestPasswordReset,
-  ResetPassword,
-  SendMagicLink,
-  SignIn,
-  SignUp,
-  focusFirstField,
-  leaveResetPage,
-} from "./command.ts";
-import { isEmailValid, isFormValid, validateEmail, validateName, validatePassword } from "./form.ts";
+import * as LoginCommand from "./command.ts";
+import * as Form from "./form.ts";
 import { LoginPageEvents, LoginPageMessage } from "./message.ts";
-import { AuthProblem, type LoginPageModel, Mode, Submission, landedOn } from "./model.ts";
+import * as Model from "./model.ts";
 
-type Update = Component.Update<LoginPageModel, LoginPageMessage, LoginPageEvents, {}>;
+type Update = Component.Update<Model.LoginPageModel, LoginPageMessage, LoginPageEvents, {}>;
 
-const isSubmitting = (model: LoginPageModel) => Submission.guards.Submitting(model.submission);
+const isSubmitting = (model: Model.LoginPageModel) => Model.Submission.guards.Submitting(model.submission);
 
-const emptyPassword = () => NotValidated({ value: redactPassword("") });
+const emptyPassword = () => FieldModule.NotValidated({ value: redactPassword("") });
 
-const settle = ($: Update, model: LoginPageModel, submission: Submission) =>
-  $.set(UiStruct.evolve(model, { submission })).run(focusFirstField(model.mode));
+const settle = ($: Update, next: { readonly model: Model.LoginPageModel; readonly submission: Model.Submission }) =>
+  $.set(UiStruct.evolve(next.model, { submission: next.submission })).run(
+    LoginCommand.focusFirstField(next.model.mode),
+  );
 
-const switchMode = (model: LoginPageModel, mode: Mode): LoginPageModel =>
+const switchMode = (model: Model.LoginPageModel, mode: Model.Mode): Model.LoginPageModel =>
   UiStruct.evolve(model, {
     mode,
     password: Predicate.isTagged(model.password, "NotValidated")
       ? emptyPassword()
-      : validatePassword(mode)(model.password.value),
-    submission: Submission.Idle(),
+      : Function.pipe(model.password.value, Form.validatePassword(mode)),
+    submission: Model.Submission.Idle(),
   });
 
 const submit = ($: Update) => {
   const { model } = $;
 
-  if (isSubmitting(model) || !isFormValid(model)) {
+  if (isSubmitting(model) || !Form.isFormValid(model)) {
     return model;
   }
 
-  const command = Mode.match(model.mode, {
+  const command = Model.Mode.match(model.mode, {
     SignIn: () =>
-      SignIn.make({ email: model.email.value, password: model.password.value, stopReminders: model.stopReminders }),
-    RequestReset: () => RequestPasswordReset.make({ email: model.email.value }),
-    ChooseNewPassword: ({ token }) => ResetPassword.make({ token, newPassword: model.password.value }),
+      LoginCommand.SignIn.make({
+        email: model.email.value,
+        password: model.password.value,
+        stopReminders: model.stopReminders,
+      }),
+    RequestReset: () => LoginCommand.RequestPasswordReset.make({ email: model.email.value }),
+    ChooseNewPassword: (choose) =>
+      LoginCommand.ResetPassword.make({ token: choose.token, newPassword: model.password.value }),
     SignUp: () =>
-      SignUp.make({
+      LoginCommand.SignUp.make({
         name: model.name.value,
         email: model.email.value,
         password: model.password.value,
@@ -59,83 +59,93 @@ const submit = ($: Update) => {
       }),
   });
 
-  return $.set(UiStruct.evolve(model, { submission: Submission.Submitting() })).run(command);
+  return $.set(UiStruct.evolve(model, { submission: Model.Submission.Submitting() })).run(command);
 };
 
+/** Applies a login page message to produce the next model and any authentication commands or login events. */
 export const update = ($: Update, message: LoginPageMessage) =>
   LoginPageMessage.match(message, {
-    ChangedName: ({ value }) =>
+    ChangedName: (changed) =>
       isSubmitting($.model)
         ? $.model
-        : UiStruct.evolve($.model, { name: validateName(value), submission: Submission.Idle() }),
+        : UiStruct.evolve($.model, { name: Form.validateName(changed.value), submission: Model.Submission.Idle() }),
 
-    ChangedEmail: ({ value }) =>
+    ChangedEmail: (changed) =>
       isSubmitting($.model)
         ? $.model
-        : UiStruct.evolve($.model, { email: validateEmail(value), submission: Submission.Idle() }),
+        : UiStruct.evolve($.model, { email: Form.validateEmail(changed.value), submission: Model.Submission.Idle() }),
 
-    ChangedPassword: ({ value }) =>
+    ChangedPassword: (changed) =>
       isSubmitting($.model)
         ? $.model
-        : UiStruct.evolve($.model, { password: validatePassword($.model.mode)(value), submission: Submission.Idle() }),
+        : UiStruct.evolve($.model, {
+            password: Function.pipe(changed.value, Form.validatePassword($.model.mode)),
+            submission: Model.Submission.Idle(),
+          }),
 
-    ClickedSignInMode: () => (isSubmitting($.model) ? $.model : switchMode($.model, Mode.SignIn())),
+    ClickedSignInMode: () => (isSubmitting($.model) ? $.model : switchMode($.model, Model.Mode.SignIn())),
 
-    ClickedSignUpMode: () => (isSubmitting($.model) ? $.model : switchMode($.model, Mode.SignUp())),
+    ClickedSignUpMode: () => (isSubmitting($.model) ? $.model : switchMode($.model, Model.Mode.SignUp())),
 
     SubmittedForm: () => submit($),
 
     ClickedSendMagicLink: () =>
-      isSubmitting($.model) || !isEmailValid($.model)
+      isSubmitting($.model) || !Form.isEmailValid($.model)
         ? $.model
-        : $.set(UiStruct.evolve($.model, { submission: Submission.Submitting() })).run(
-            SendMagicLink.make({ email: $.model.email.value, stopReminders: $.model.stopReminders }),
+        : $.set(UiStruct.evolve($.model, { submission: Model.Submission.Submitting() })).run(
+            LoginCommand.SendMagicLink.make({ email: $.model.email.value, stopReminders: $.model.stopReminders }),
           ),
 
-    SucceededSignIn: ({ actor }) =>
-      $.emit(LoginPageEvents.SucceededLogin({ actor, stopReminders: $.model.stopReminders })),
+    SucceededSignIn: (succeeded) =>
+      $.emit(LoginPageEvents.SucceededLogin({ actor: succeeded.actor, stopReminders: $.model.stopReminders })),
 
-    FailedSignIn: ({ problem }) => settle($, $.model, Submission.Failed({ problem })),
+    FailedSignIn: (failed) =>
+      settle($, { model: $.model, submission: Model.Submission.Failed({ problem: failed.problem }) }),
 
-    SucceededSignUp: ({ email }) => settle($, $.model, Submission.SentVerification({ email })),
+    SucceededSignUp: (succeeded) =>
+      settle($, { model: $.model, submission: Model.Submission.SentVerification({ email: succeeded.email }) }),
 
-    FailedSignUp: ({ problem }) => settle($, $.model, Submission.Failed({ problem })),
+    FailedSignUp: (failed) =>
+      settle($, { model: $.model, submission: Model.Submission.Failed({ problem: failed.problem }) }),
 
-    SucceededSendMagicLink: ({ email }) => settle($, $.model, Submission.SentMagicLink({ email })),
+    SucceededSendMagicLink: (succeeded) =>
+      settle($, { model: $.model, submission: Model.Submission.SentMagicLink({ email: succeeded.email }) }),
 
-    FailedSendMagicLink: ({ problem }) => settle($, $.model, Submission.Failed({ problem })),
+    FailedSendMagicLink: (failed) =>
+      settle($, { model: $.model, submission: Model.Submission.Failed({ problem: failed.problem }) }),
 
-    ChangedRoute: ({ route }) => {
-      const stopped = carriesStopReminders(route) ? UiStruct.evolve($.model, { stopReminders: true }) : $.model;
+    ChangedRoute: (changed) => {
+      const stopped = carriesStopReminders(changed.route) ? UiStruct.evolve($.model, { stopReminders: true }) : $.model;
 
-      return Option.match(resetTokenOf(route), {
+      return Option.match(resetTokenOf(changed.route), {
         onNone: () => stopped,
-        onSome: (token) => UiStruct.evolve(stopped, { ...landedOn(token), password: emptyPassword() }),
+        onSome: (token) => UiStruct.evolve(stopped, { ...Model.landedOn(token), password: emptyPassword() }),
       });
     },
 
-    ClickedForgotPassword: () => (isSubmitting($.model) ? $.model : switchMode($.model, Mode.RequestReset())),
+    ClickedForgotPassword: () => (isSubmitting($.model) ? $.model : switchMode($.model, Model.Mode.RequestReset())),
 
-    SucceededRequestPasswordReset: ({ email }) => settle($, $.model, Submission.SentPasswordReset({ email })),
+    SucceededRequestPasswordReset: (succeeded) =>
+      settle($, { model: $.model, submission: Model.Submission.SentPasswordReset({ email: succeeded.email }) }),
 
-    FailedRequestPasswordReset: ({ problem }) => settle($, $.model, Submission.Failed({ problem })),
+    FailedRequestPasswordReset: (failed) =>
+      settle($, { model: $.model, submission: Model.Submission.Failed({ problem: failed.problem }) }),
 
     SucceededResetPassword: () =>
       $.set(
         UiStruct.evolve($.model, {
-          mode: Mode.SignIn(),
+          mode: Model.Mode.SignIn(),
           password: emptyPassword(),
-          submission: Submission.PasswordReset(),
+          submission: Model.Submission.PasswordReset(),
         }),
-      ).run(leaveResetPage(), focusFirstField(Mode.SignIn())),
+      ).run(LoginCommand.leaveResetPage(), LoginCommand.focusFirstField(Model.Mode.SignIn())),
 
     // A spent link cannot be retried, so the page asks for a new one.
-    FailedResetPassword: ({ problem }) =>
-      AuthProblem.guards.ResetLinkInvalid(problem)
-        ? settle(
-            $,
-            UiStruct.evolve($.model, { mode: Mode.RequestReset(), password: emptyPassword() }),
-            Submission.Failed({ problem }),
-          )
-        : settle($, $.model, Submission.Failed({ problem })),
+    FailedResetPassword: (failed) =>
+      Model.AuthProblem.guards.ResetLinkInvalid(failed.problem)
+        ? settle($, {
+            model: UiStruct.evolve($.model, { mode: Model.Mode.RequestReset(), password: emptyPassword() }),
+            submission: Model.Submission.Failed({ problem: failed.problem }),
+          })
+        : settle($, { model: $.model, submission: Model.Submission.Failed({ problem: failed.problem }) }),
   });

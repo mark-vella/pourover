@@ -42,6 +42,7 @@ import { ReminderMail } from "@pourover/onboarding/Client/ReminderMail.external"
 import { ReminderOffsets } from "@pourover/onboarding/Client/ReminderOffsets";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 
+/** Canary secrets and PII strings checked for leaks across spans, logs, and defect responses. */
 export const canaries = {
   key: "r1t1KEYCANARYk7Qw9Zp2Lx4Vb6Nm8Rt0Ys3Uc5Ae1Gh7Jd9Fq",
   cookie: "r1t1COOKIECANARYc8Hv",
@@ -49,8 +50,10 @@ export const canaries = {
   error: "r1t1ERRORCANARYe5Tq",
 } as const;
 
+/** Target user IDs armed to throw a synthetic data-bearing defect inside the aggregate Durable Object. */
 export const defectTargets = ["u-do-defect-owner", "u-do-defect-natural"] as const;
 
+/** Recorded summary of one completed span inspected by the local telemetry probe tests. */
 export interface SpanSummary {
   readonly event: number;
   readonly name: string;
@@ -92,7 +95,7 @@ const hitsIn = (root: unknown, rootPath: string) => {
   const visit = (value: unknown, path: string): void => {
     if (Predicate.isString(value)) {
       for (const [name, canary] of Record.toEntries(canaries)) {
-        if (String.includes(canary)(value)) {
+        if (Function.pipe(value, String.includes(canary))) {
           hits.push(`${name}@${path}`);
         }
       }
@@ -152,11 +155,16 @@ const countingCompletions = (span: Tracer.Span) => {
   return () => completions;
 };
 
-const exitOutcome = (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isSuccess(exit) ? (exit.value === undefined ? "void" : "value") : "failure";
+const exitOutcome = (exit: Exit.Exit<unknown, unknown>) => {
+  if (!Exit.isSuccess(exit)) {
+    return "failure";
+  }
+
+  return exit.value === undefined ? "void" : "value";
+};
 
 const summarize = (span: Tracer.Span, event: number, ends: number): SpanSummary => {
-  const exit = Predicate.isTagged(span.status, "Ended") ? Option.some(span.status.exit) : Option.none();
+  const maybeExit = Predicate.isTagged(span.status, "Ended") ? Option.some(span.status.exit) : Option.none();
 
   return {
     event,
@@ -170,8 +178,8 @@ const summarize = (span: Tracer.Span, event: number, ends: number): SpanSummary 
       Predicate.isFunction(span.asyncContext.run),
     ends,
     nativeEndUnchanged: nativeSpan.end === nativeSpanEnd,
-    exit: Option.match(exit, { onNone: () => "open", onSome: exitOutcome }),
-    exitHits: Option.match(exit, { onNone: () => [], onSome: (ended) => hitsIn(ended, "exit") }),
+    exit: Option.match(maybeExit, { onNone: () => "open", onSome: exitOutcome }),
+    exitHits: Option.match(maybeExit, { onNone: () => [], onSome: (ended) => hitsIn(ended, "exit") }),
     spanHits: [...hitsIn(span, "span"), ...hitsIn(span.status, "span.status")],
   };
 };
@@ -200,25 +208,32 @@ const capturing = (tracer: Layer.Layer<never>) =>
     }),
   ).pipe(Layer.provide(tracer));
 
-const capturingLogger = Logger.make(({ message, logLevel, cause, fiber }) => {
-  const record = { message, cause, annotations: fiber.getRef(References.CurrentLogAnnotations) };
+const capturingLogger = Logger.make((options) => {
+  const record = {
+    message: options.message,
+    cause: options.cause,
+    annotations: options.fiber.getRef(References.CurrentLogAnnotations),
+  };
+
   logHits.push(...hitsIn(record, `log${logs.length}`));
 
-  if (cause.reasons.length > 0) {
-    const reasons = Array.map(cause.reasons, (reason) =>
+  if (options.cause.reasons.length > 0) {
+    const reasons = Array.map(options.cause.reasons, (reason) =>
       Match.valueTags(reason, {
-        Fail: ({ error }) => `Fail ${Predicate.isString(error) ? error : "<value>"}`,
-        Die: ({ defect }) => `Die ${Predicate.isString(defect) ? defect : "<value>"}`,
+        Fail: (fail) => `Fail ${Predicate.isString(fail.error) ? fail.error : "<value>"}`,
+        Die: (die) => `Die ${Predicate.isString(die.defect) ? die.defect : "<value>"}`,
         Interrupt: () => "Interrupt",
       }),
     );
 
     logCauses.push(
-      `${Function.pipe(Array.ensure(message), Array.map(globalThis.String), Array.join(" "))}: ${Array.join(reasons, ", ")}`,
+      `${Function.pipe(Array.ensure(options.message), Array.map(globalThis.String), Array.join(" "))}: ${Array.join(reasons, ", ")}`,
     );
   }
 
-  logs.push(`${logLevel} ${Function.pipe(Array.ensure(message), Array.map(globalThis.String), Array.join(" "))}`);
+  logs.push(
+    `${options.logLevel} ${Function.pipe(Array.ensure(options.message), Array.map(globalThis.String), Array.join(" "))}`,
+  );
 });
 
 const isMaintenanceCommand = Schema.is(Schema.TaggedStruct("ResolveAccountResolution", {}));
@@ -226,12 +241,12 @@ const isMaintenanceCommand = Schema.is(Schema.TaggedStruct("ResolveAccountResolu
 const defecting = Effect.fn("r1t1.do-defect")(function* (kit: AggregateKit, input: HandleInput) {
   armed.delete(input.id);
   const decided = yield* kit.handle(input);
-  const state = yield* Effect.serviceOption(Cloudflare.Workers.DurableObjectState);
+  const maybeState = yield* Effect.serviceOption(Cloudflare.Workers.DurableObjectState);
 
   defects.push({
     target: input.id,
-    inDurableObject: Option.isSome(state),
-    objectName: Option.match(state, { onNone: () => null, onSome: ({ id }) => id.name ?? null }),
+    inDurableObject: Option.isSome(maybeState),
+    objectName: Option.match(maybeState, { onNone: () => null, onSome: (state) => state.id.name ?? null }),
   });
 
   yield* Effect.logInfo("r1t1 DO fault armed");
@@ -261,16 +276,16 @@ const DefectingDecide = Layer.effect(
 const UnwritableAccountStatus = AccountStatus.toLayer(
   Effect.succeed({
     deleteAuthUser: () => Effect.die("this fixture deletes no account"),
-    markOnboarded: () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" })),
+    markOnboarded: () => AccountNotWritable.make({ reason: "missing-user" }),
   }),
 );
 
 // Unlike the shared `CookieActorLookup`, which reads a header that starts with `session=`, this finds `session=`
 // anywhere among several cookies.
 const MultiCookieActorLookup = Layer.succeed(ActorLookup, {
-  getActor: ({ cookie }) =>
+  getActor: (input) =>
     Effect.succeed(
-      Option.match(Option.fromNullishOr(/(?:^|;\s*)session=([^;]+)/u.exec(cookie)?.[1]), {
+      Option.match(Option.fromNullishOr(/(?:^|;\s*)session=([^;]+)/u.exec(input.cookie)?.[1]), {
         onNone: () => null,
         onSome: (userId) => ({ userId, role: "client", status: "created" }) as const,
       }),
@@ -281,18 +296,21 @@ const SilentReminderMail = ReminderMail.toLayer(Effect.succeed({ send: () => Eff
 
 const credentialId = MaintenanceCredentialId.make("r1t1-probe");
 
-const capability = Option.some({
+const maybeCapability = Option.some({
   key: Redacted.make(canaries.key),
   credentialId,
   expiresAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
 });
 
-// `wrapConsole` puts the capturing logger where the Worker's own console sits, under whatever the probe's telemetry wraps it in.
-export const probe = (
-  tracer: Layer.Layer<never>,
-  wrapConsole: (capture: Layer.Layer<never>) => Layer.Layer<never>,
-  decoratePlatform: Layer.Layer<Platform, never, Platform>,
-) =>
+/**
+ * Builds the Worker implementation for a local telemetry probe with the given tracer, console wrapper, and platform
+ * decorator.
+ */
+export const probe = (input: {
+  readonly tracer: Layer.Layer<never>;
+  readonly wrapConsole: (capture: Layer.Layer<never>) => Layer.Layer<never>;
+  readonly decoratePlatform: Layer.Layer<Platform, never, Platform>;
+}) =>
   Effect.gen(function* () {
     const api = yield* ClientOnboardingApi;
     const receiver = yield* clientMaintenanceReceiver;
@@ -338,18 +356,21 @@ export const probe = (
             ),
           ),
         ),
-        MaintenanceAdmission.layer(capability, "record"),
+        MaintenanceAdmission.layer(maybeCapability, "record"),
         Layer.succeed(
           AuthUserDirectory,
           AuthUserDirectory.of({ describe: () => Effect.die("this fixture describes no auth user") }),
         ),
         CaseTimings.layer,
         Alchemy.Telemetry.layer(
-          Layer.mergeAll(capturing(tracer), wrapConsole(Logger.layer([capturingLogger], { mergeWithExisting: true }))),
+          Layer.mergeAll(
+            capturing(input.tracer),
+            input.wrapConsole(Logger.layer([capturingLogger], { mergeWithExisting: true })),
+          ),
         ),
       ).pipe(
         Layer.provide(DefectingDecide),
-        Layer.provide(decoratePlatform),
+        Layer.provide(input.decoratePlatform),
         Layer.provide(DomainCloudflare.layerDurableObjects()),
       ),
     ),

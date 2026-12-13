@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 
 import * as Domain from "@alchemy.run/domain";
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 
 // Pourover patched Api.ts and Watch.ts through beta.87 so that an `events` read judged the key's current state before
 // its history: upstream judged only the entries it sent, so a View that emits none, as `ClientProgress` does, let any
@@ -60,7 +60,7 @@ class NoteCards extends Domain.Projection("NoteCards", {
 }) {}
 
 const refuseSealed = Effect.succeed((request: { readonly key: { readonly id: string } }) =>
-  request.key.id === "sealed" ? Effect.fail(Sealed.make({})) : Effect.void,
+  request.key.id === "sealed" ? Sealed.make({}) : Effect.void,
 );
 
 class Notes extends Domain.Model("Notes", {
@@ -105,31 +105,28 @@ const settle = (control: InMemory.Control) =>
     Effect.repeat({ until: (idle) => idle, times: 200 }),
   );
 
-describe("@alchemy.run/domain read validation", () => {
-  it.effect("refuses a view's and a stream's events read of a key whose validate refuses, with nothing to judge", () =>
-    Effect.gen(function* () {
-      const platform = InMemory.make({ manual: true });
-      const hosted = yield* Layer.build(NotesLive.pipe(Layer.provide(platform.layer)));
-      const api = yield* Effect.provideContext(NotesApi.clientInProcess, hosted);
-      const sealed = NoteId.make("sealed");
+it.effect("refuses a view's and a stream's events read of a key whose validate refuses, with nothing to judge", () =>
+  Effect.gen(function* () {
+    const platform = InMemory.make({ manual: true });
+    const hosted = yield* Layer.build(NotesLive.pipe(Layer.provide(platform.layer)));
+    const api = yield* Effect.provideContext(NotesApi.clientInProcess, hosted);
+    const sealed = NoteId.make("sealed");
 
-      yield* api.Write({ noteId: sealed, text: "kept from readers" });
-      yield* settle(platform.control);
+    yield* api.Write({ noteId: sealed, text: "kept from readers" });
+    yield* settle(platform.control);
 
-      const firstOf = <A, E>(events: Stream.Stream<A, E>) =>
-        events.pipe(Stream.take(1), Stream.runCollect, Effect.flip);
+    const firstOf = <A, E>(events: Stream.Stream<A, E>) => events.pipe(Stream.take(1), Stream.runCollect, Effect.flip);
 
-      const viewEvents = yield* firstOf(api.NoteText.events(sealed));
-      const streamEvents = yield* firstOf(api.NoteCard.events(sealed));
-      const viewList = yield* api.NoteText.list(sealed).pipe(Effect.flip);
-      const streamList = yield* api.NoteCard.list(sealed).pipe(Effect.flip);
+    const viewEvents = yield* firstOf(api.NoteText.events(sealed));
+    const streamEvents = yield* firstOf(api.NoteCard.events(sealed));
+    const viewList = yield* api.NoteText.list(sealed).pipe(Effect.flip);
+    const streamList = yield* api.NoteCard.list(sealed).pipe(Effect.flip);
 
-      expect([viewEvents, streamEvents, viewList, streamList]).toStrictEqual([
-        Sealed.make({}),
-        Sealed.make({}),
-        Sealed.make({}),
-        Sealed.make({}),
-      ]);
-    }),
-  );
-});
+    expect([viewEvents, streamEvents, viewList, streamList]).toStrictEqual([
+      Sealed.make({}),
+      Sealed.make({}),
+      Sealed.make({}),
+      Sealed.make({}),
+    ]);
+  }),
+);

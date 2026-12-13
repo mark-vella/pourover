@@ -3,6 +3,7 @@ import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
@@ -40,24 +41,20 @@ import { CLIENT_MAINTENANCE_INSPECT_PATH } from "@pourover/onboarding/ClientMain
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import {
-  ClientMaintenanceKey,
-  type ClientMaintenanceSettings,
-  composeClientMaintenance,
-} from "../../src/composeClientMaintenance.ts";
-import { cloudflareDomainProviders } from "../../src/providers.ts";
-import { exchangeOver } from "../ClientMaintenanceDrill.ts";
-import { reminderOffsets } from "../composeTestStack.ts";
-import { destroyUnlessKept } from "../Scenario.ts";
-import NoUsersAuthWorker from "./account-resolution/auth.ts";
-import NaturalTelemetryProbe from "./client-maintenance/natural.ts";
-import OwnerTelemetryProbe from "./client-maintenance/owner.ts";
-import { type SpanSummary, canaries, defectTargets } from "./client-maintenance/telemetry.ts";
+import * as ComposeClientMaintenance from "../../src/composeClientMaintenance.ts";
+import * as Providers from "../../src/providers.ts";
+import * as Drill from "../ClientMaintenanceDrill.ts";
+import * as TestStack from "../composeTestStack.ts";
+import * as Scenario from "../Scenario.ts";
+import * as NoUsersAuth from "./account-resolution/auth.ts";
+import * as NaturalProbe from "./client-maintenance/natural.ts";
+import * as OwnerProbe from "./client-maintenance/owner.ts";
+import * as Telemetry from "./client-maintenance/telemetry.ts";
 
 const inspectedTimings = { review: 3600, finalNotice: 7200, expiry: 10_800 } as const;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: cloudflareDomainProviders,
+  providers: Providers.cloudflareDomainProviders,
   state: Alchemy.localState(),
   dev: true,
 });
@@ -71,35 +68,37 @@ type Settings = { readonly record: boolean; readonly capability: boolean };
 const synthetic = {
   credentialId: MaintenanceCredentialId.make("r1t2-owner"),
   expiresAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
-} satisfies ClientMaintenanceSettings;
+} satisfies ComposeClientMaintenance.ClientMaintenanceSettings;
 
-const stackWith = ({ record, capability }: Settings) =>
+const stackWith = (settings: Settings) =>
   Alchemy.Stack(
     stackName,
-    { providers: cloudflareDomainProviders, state: Alchemy.localState() },
+    { providers: Providers.cloudflareDomainProviders, state: Alchemy.localState() },
     Effect.gen(function* () {
       const { auth, onboarding, api, ingress } = yield* Effect.all(
         {
           auth: AuthWorker,
           onboarding: OnboardingWorker,
           api: ApiWorker,
-          ingress: capability ? composeClientMaintenance(synthetic) : ClientMaintenanceIngress,
+          ingress: settings.capability
+            ? ComposeClientMaintenance.composeClientMaintenance(synthetic)
+            : ClientMaintenanceIngress,
         },
         { concurrency: 1 },
       ).pipe(
         // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test stack is a deployment entry point; it builds the real gateway, Onboarding entry and maintenance ingress against an auth Worker that stores no user.
-        Effect.provide(RecordingOnboardingWorker.pipe(Layer.provideMerge(NoUsersAuthWorker))),
+        Effect.provide(RecordingOnboardingWorker.pipe(Layer.provideMerge(NoUsersAuth.default))),
       );
 
-      const keyOfStack = capability
-        ? Effect.map(ClientMaintenanceKey, ({ text }) => text)
+      const keyOfStack = settings.capability
+        ? Effect.map(ComposeClientMaintenance.ClientMaintenanceKey, (key) => key.text)
         : Effect.succeed(Redacted.make(""));
 
       const maintenanceKey = yield* keyOfStack;
 
-      const owner = yield* OwnerTelemetryProbe;
-      const natural = yield* NaturalTelemetryProbe;
-      const offsets = yield* reminderOffsetsBinding(reminderOffsets).pipe(Effect.orDie);
+      const owner = yield* OwnerProbe.default;
+      const natural = yield* NaturalProbe.default;
+      const offsets = yield* reminderOffsetsBinding(TestStack.reminderOffsets).pipe(Effect.orDie);
       const accountWriteKey = yield* Alchemy.Random("AccountWriteKey");
 
       const timings = yield* caseTimingsBinding(inspectedTimings).pipe(Effect.orDie);
@@ -110,7 +109,7 @@ const stackWith = ({ record, capability }: Settings) =>
       yield* auth.bind`${ACCOUNT_WRITE_KEY}`({ env: { [ACCOUNT_WRITE_KEY]: accountWriteKey.text } });
       yield* onboarding.bind`${ACCOUNT_WRITE_KEY}`({ env: { [ACCOUNT_WRITE_KEY]: accountWriteKey.text } });
 
-      if (record) {
+      if (settings.record) {
         yield* onboarding.bind`${ACCOUNT_RESOLUTION}`(plainText(ACCOUNT_RESOLUTION, "record"));
       }
 
@@ -127,7 +126,7 @@ const stackWith = ({ record, capability }: Settings) =>
 
 const stack = beforeAll(deploy(stackWith({ record: true, capability: true })), { timeout: 300_000 });
 
-afterAll(destroyUnlessKept(destroy(stackWith({ record: true, capability: true }))), { timeout: 120_000 });
+afterAll(Scenario.destroyUnlessKept(destroy(stackWith({ record: true, capability: true }))), { timeout: 120_000 });
 
 const untilReachable = <A, E, R>(self: Effect.Effect<A, E, R>) =>
   Effect.retry(self, {
@@ -139,7 +138,7 @@ const untilReachable = <A, E, R>(self: Effect.Effect<A, E, R>) =>
 
 const clientAs = Effect.fnUntraced(function* (url: string, userId: string) {
   const http = yield* HttpClient.HttpClient;
-  const cookie = `session=${userId}; probe=${canaries.cookie}`;
+  const cookie = `session=${userId}; probe=${Telemetry.canaries.cookie}`;
   const withCookie = HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", cookie));
 
   const protocol = yield* Layer.build(
@@ -162,17 +161,20 @@ const maintenanceAs = Effect.fnUntraced(function* (url: string, key: string) {
   return yield* Effect.provideContext(ClientMaintenanceApi.client, protocol);
 });
 
-const outcomeOf = (state: ClientOnboardingState | null) =>
-  state === null
-    ? "none"
-    : Predicate.isTagged(state, "Finishing")
-      ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
-      : state._tag;
+const outcomeOf = (state: ClientOnboardingState | null) => {
+  if (state === null) {
+    return "none";
+  }
+
+  return Predicate.isTagged(state, "Finishing")
+    ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
+    : state._tag;
+};
 
 const profileOf = (state: ClientOnboardingState | null) =>
   Predicate.isTagged(state, "Finishing") || Predicate.isTagged(state, "Completed") ? state.profile.displayName : null;
 
-const profile = { displayName: canaries.profile, countryCode: "MT" } as const;
+const profile = { displayName: Telemetry.canaries.profile, countryCode: "MT" } as const;
 
 const requireResolution = Effect.fnUntraced(function* (url: string, userId: string) {
   const client = yield* clientAs(url, userId);
@@ -191,18 +193,23 @@ const requireResolution = Effect.fnUntraced(function* (url: string, userId: stri
   return { client, target, required };
 });
 
+type MaintenanceRequest = ReturnType<typeof request>;
+
 const request = (action: "retry" | "abandon", userId: string, requestId: MaintenanceRequestId) => ({
   commandId: maintenanceCommandIdOf(requestId),
   input: { userId: UserId.make(userId), action, attempt: firstAttempt, requestId },
 });
 
-const asCall = ({ commandId, input }: ReturnType<typeof request>) => [input, { commandId }] as const;
+const asCall = (req: MaintenanceRequest) => [req.input, { commandId: req.commandId }] as const;
 
-const waitFor = ({ stream, version }: { readonly stream: string; readonly version: number }) => ({ stream, version });
+const waitFor = (receipt: { readonly stream: string; readonly version: number }) => ({
+  stream: receipt.stream,
+  version: receipt.version,
+});
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const rpcLine = (payload: ReturnType<typeof request>) =>
+const rpcLine = (payload: MaintenanceRequest) =>
   encodeJson(payload).pipe(
     Effect.orDie,
     Effect.map(
@@ -212,15 +219,23 @@ const rpcLine = (payload: ReturnType<typeof request>) =>
 
 const ndjson = "application/x-ndjson";
 
-type Sent = { readonly method?: "POST" | "GET" | "PUT"; readonly contentType?: string };
+type Sent = { readonly method?: "POST" | "GET" | "PUT" | undefined; readonly contentType?: string | undefined };
 
 const raw = Effect.fnUntraced(
-  function* (url: string, body: string, headers: globalThis.Record<string, string>, sent: Sent = {}) {
-    const { method = "POST", contentType = ndjson } = sent;
+  function* (input: {
+    readonly url: string;
+    readonly body: string;
+    readonly headers: globalThis.Record<string, string>;
+    readonly sent?: Sent | undefined;
+  }) {
+    const method = input.sent?.method ?? "POST";
+    const contentType = input.sent?.contentType ?? ndjson;
 
-    const outgoing = HttpClientRequest.make(method)(url).pipe(
-      HttpClientRequest.setHeaders({ "content-type": contentType, ...headers }),
-      method === "GET" ? (same) => same : HttpClientRequest.bodyText(body, contentType),
+    const outgoing = Function.pipe(
+      input.url,
+      HttpClientRequest.make(method),
+      HttpClientRequest.setHeaders({ "content-type": contentType, ...input.headers }),
+      method === "GET" ? (same) => same : HttpClientRequest.bodyText(input.body, contentType),
     );
 
     const response = yield* HttpClient.execute(outgoing);
@@ -233,16 +248,23 @@ const raw = Effect.fnUntraced(
 
 const registryNotFound = /^Worker "[a-z0-9-]+" not found\. Make sure the worker is running locally\.$/u;
 
-const isEntryUnreachable = ({ status, text }: { readonly status: number; readonly text: string }) =>
-  status === 503 && (text === "" || registryNotFound.test(text));
+const isEntryUnreachable = (answer: { readonly status: number; readonly text: string }) =>
+  answer.status === 503 && (answer.text === "" || registryNotFound.test(answer.text));
 
 const inspectBody = (userId: string) => encodeJson({ target: userId }).pipe(Effect.orDie);
 
-const inspect = (ingress: string, userId: string, headers: globalThis.Record<string, string>) =>
-  inspectBody(userId).pipe(
+const inspect = (input: {
+  readonly ingress: string;
+  readonly userId: string;
+  readonly headers: globalThis.Record<string, string>;
+}) =>
+  inspectBody(input.userId).pipe(
     Effect.flatMap((body) =>
-      raw(`${ingress}${CLIENT_MAINTENANCE_INSPECT_PATH}`, body, headers, {
-        contentType: "application/json",
+      raw({
+        url: `${input.ingress}${CLIENT_MAINTENANCE_INSPECT_PATH}`,
+        body,
+        headers: input.headers,
+        sent: { contentType: "application/json" },
       }),
     ),
   );
@@ -251,27 +273,27 @@ const inspect = (ingress: string, userId: string, headers: globalThis.Record<str
  * Sends one HTTP/1.1 request with this exact request target and headers. A URL-parsing client resolves dot segments,
  * `%2e` and backslashes before it sends, and undici refuses an `upgrade` header (lib/core/request.js:546-547).
  */
-const rawTarget = Effect.fnUntraced(function* (
-  origin: string,
-  target: string,
-  body: string,
-  headers: globalThis.Record<string, string> = {},
-) {
-  const { hostname, host, port } = new URL(origin);
+const rawTarget = Effect.fnUntraced(function* (input: {
+  readonly origin: string;
+  readonly target: string;
+  readonly body: string;
+  readonly headers?: globalThis.Record<string, string> | undefined;
+}) {
+  const { hostname, host, port } = new URL(input.origin);
   const socket = yield* NodeSocket.makeNet({ host: hostname, port: Number(port) });
 
-  return yield* exchangeOver(
+  return yield* Drill.exchangeOver(
     socket,
     Array.join(
       [
-        `POST ${target} HTTP/1.1`,
+        `POST ${input.target} HTTP/1.1`,
         `host: ${host}`,
         `content-type: ${ndjson}`,
-        `content-length: ${body.length}`,
+        `content-length: ${input.body.length}`,
         "connection: close",
-        ...Array.map(Record.toEntries(headers), ([name, value]) => `${name}: ${value}`),
+        ...Array.map(Record.toEntries(input.headers ?? {}), ([name, value]) => `${name}: ${value}`),
         "",
-        body,
+        input.body,
       ],
       "\r\n",
     ),
@@ -297,18 +319,19 @@ const secondsAfter = (iso: string, seconds: number) =>
 
 const modelCaseTimings = { review: 604_800, expiry: 2_592_000 } as const;
 
-const resolutionRequiredAt = Effect.fnUntraced(function* (
-  attempt: number,
-  text: string,
-  openedAt: string,
-  timings: { readonly review: number; readonly expiry: number } = inspectedTimings,
-) {
-  const { at } = yield* decodeAt(text);
+const resolutionRequiredAt = Effect.fnUntraced(function* (input: {
+  readonly attempt: number;
+  readonly text: string;
+  readonly openedAt: string;
+  readonly timings?: { readonly review: number; readonly expiry: number } | undefined;
+}) {
+  const timings = input.timings ?? inspectedTimings;
+  const { at } = yield* decodeAt(input.text);
 
   return (
-    `{"_tag":"ResolutionRequired","attempt":${attempt},"reason":"missing-user","at":"${at}",` +
-    `"clock":{"openedAt":"${openedAt}","reviewAt":"${secondsAfter(openedAt, timings.review)}",` +
-    `"expiresAt":"${secondsAfter(openedAt, timings.expiry)}"}}`
+    `{"_tag":"ResolutionRequired","attempt":${input.attempt},"reason":"missing-user","at":"${at}",` +
+    `"clock":{"openedAt":"${input.openedAt}","reviewAt":"${secondsAfter(input.openedAt, timings.review)}",` +
+    `"expiresAt":"${secondsAfter(input.openedAt, timings.expiry)}"}}`
   );
 });
 
@@ -322,9 +345,9 @@ test(
     const ada = yield* requireResolution(viaGateway, "u-maint-ada");
     const authorized = { authorization: `Bearer ${key}` };
 
-    const samBefore = yield* inspect(ingress, "u-maint-sam", authorized);
-    const nobody = yield* inspect(ingress, "u-maint-nobody", authorized);
-    const never = yield* inspect(ingress, "u-maint-never-started", authorized);
+    const samBefore = yield* inspect({ ingress, userId: "u-maint-sam", headers: authorized });
+    const nobody = yield* inspect({ ingress, userId: "u-maint-nobody", headers: authorized });
+    const never = yield* inspect({ ingress, userId: "u-maint-never-started", headers: authorized });
     const nobodyClient = yield* clientAs(viaGateway, "u-maint-nobody");
     const nobodyStart = yield* nobodyClient.StartOnboarding({ userId: UserId.make("u-maint-nobody") });
 
@@ -341,8 +364,8 @@ test(
     );
 
     const adaAfter = yield* ada.client.ClientProgress.get(ada.target, { atLeast: waitFor(abandoned) });
-    const samInspected = yield* inspect(ingress, "u-maint-sam", authorized);
-    const adaInspected = yield* inspect(ingress, "u-maint-ada", authorized);
+    const samInspected = yield* inspect({ ingress, userId: "u-maint-sam", headers: authorized });
+    const adaInspected = yield* inspect({ ingress, userId: "u-maint-ada", headers: authorized });
     const replayed = yield* maintenance.ResolveAccountResolution(...asCall(request("retry", "u-maint-sam", retryId)));
 
     // Another decision under the same request id is refused and recorded nowhere (beta.88's command fingerprint).
@@ -350,13 +373,24 @@ test(
       .ResolveAccountResolution(...asCall(request("abandon", "u-maint-sam", retryId)))
       .pipe(Effect.flip);
 
-    const samAfterReuse = yield* inspect(ingress, "u-maint-sam", authorized);
+    const samAfterReuse = yield* inspect({ ingress, userId: "u-maint-sam", headers: authorized });
     const writes = yield* writesOf(gateway);
-    const decisionOf = ({ reply, stream, version }: typeof retried) => ({ decision: reply.decision, stream, version });
+
+    const decisionOf = (result: typeof retried) => ({
+      decision: result.reply.decision,
+      stream: result.stream,
+      version: result.version,
+    });
+
     const answers = [samBefore, nobody, samInspected, adaInspected];
     const samOpened = yield* decodeAt(samBefore.text);
-    const samBeforeText = yield* resolutionRequiredAt(1, samBefore.text, samOpened.at);
-    const samInspectedText = yield* resolutionRequiredAt(2, samInspected.text, samOpened.at);
+    const samBeforeText = yield* resolutionRequiredAt({ attempt: 1, text: samBefore.text, openedAt: samOpened.at });
+
+    const samInspectedText = yield* resolutionRequiredAt({
+      attempt: 2,
+      text: samInspected.text,
+      openedAt: samOpened.at,
+    });
 
     expect({
       required: [sam.required, ada.required],
@@ -374,7 +408,9 @@ test(
       sam: [outcomeOf(samAfter), profileOf(samAfter)],
       ada: [outcomeOf(adaAfter), profileOf(adaAfter)],
       writes: Array.filter(writes, (userId) => userId === "u-maint-sam").length,
-      profileInAnyAnswer: Array.some(answers, ({ text }) => String.includes(canaries.profile)(text)),
+      profileInAnyAnswer: Array.some(answers, (answer) =>
+        Function.pipe(answer.text, String.includes(Telemetry.canaries.profile)),
+      ),
     }).toStrictEqual({
       required: ["ResolutionRequired 1", "ResolutionRequired 1"],
       samBefore: { status: 200, text: samBeforeText },
@@ -404,8 +440,8 @@ test(
       samAfterReuse: { status: 200, text: samInspectedText },
       samInspected: { status: 200, text: samInspectedText },
       adaInspected: { status: 200, tag: "Abandoned" },
-      sam: ["ResolutionRequired 2", canaries.profile],
-      ada: ["Abandoned 1", canaries.profile],
+      sam: ["ResolutionRequired 2", Telemetry.canaries.profile],
+      ada: ["Abandoned 1", Telemetry.canaries.profile],
       writes: 2,
       profileInAnyAnswer: false,
     });
@@ -422,8 +458,12 @@ test(
     const authorized = { authorization: `Bearer ${Redacted.value(maintenanceKey)}` };
     const line = yield* rpcLine(request("abandon", userId, nearId));
     const inspectText = yield* inspectBody(userId);
-    const at = (path: string, sent?: Sent, body = line) => raw(`${ingress}${path}`, body, authorized, sent);
-    const unkeyedAt = (path: string, sent?: Sent, body = line) => raw(`${ingress}${path}`, body, {}, sent);
+
+    const at = (path: string, sent?: Sent, body = line) =>
+      raw({ url: `${ingress}${path}`, body, headers: authorized, sent });
+
+    const unkeyedAt = (path: string, sent?: Sent, body = line) =>
+      raw({ url: `${ingress}${path}`, body, headers: {}, sent });
 
     const answers = yield* Effect.all(
       {
@@ -442,11 +482,11 @@ test(
         root: at("/"),
         get: unkeyedAt(CLIENT_MAINTENANCE_PATH, { method: "GET" }),
         put: unkeyedAt(CLIENT_MAINTENANCE_PATH, { method: "PUT" }),
-        oversized: unkeyedAt(CLIENT_MAINTENANCE_PATH, {}, `${line}${String.repeat(2048)(" ")}`),
+        oversized: unkeyedAt(CLIENT_MAINTENANCE_PATH, {}, `${line}${Function.pipe(" ", String.repeat(2048))}`),
         oversizedInspect: unkeyedAt(
           CLIENT_MAINTENANCE_INSPECT_PATH,
           { contentType: "application/json" },
-          `${inspectText}${String.repeat(2048)(" ")}`,
+          `${inspectText}${Function.pipe(" ", String.repeat(2048))}`,
         ),
         ndjsonInspect: unkeyedAt(CLIENT_MAINTENANCE_INSPECT_PATH, {}, inspectText),
         jsonMaintenance: unkeyedAt(CLIENT_MAINTENANCE_PATH, { contentType: "application/json" }),
@@ -459,12 +499,17 @@ test(
 
     const rawTargets = yield* Effect.all(
       {
-        dotSegment: rawTarget(origin, "/maintenance/./client-account-resolution", unkeyed),
-        dotDotSegment: rawTarget(origin, "/maintenance/x/../client-account-resolution", unkeyed),
-        encodedDot: rawTarget(origin, "/maintenance/%2e/client-account-resolution", unkeyed),
-        backslash: rawTarget(origin, "/maintenance\\client-account-resolution", unkeyed),
-        emptySegment: rawTarget(origin, `${CLIENT_MAINTENANCE_PATH}//`, unkeyed),
-        upgrade: rawTarget(origin, CLIENT_MAINTENANCE_PATH, line, { upgrade: "websocket" }),
+        dotSegment: rawTarget({ origin, target: "/maintenance/./client-account-resolution", body: unkeyed }),
+        dotDotSegment: rawTarget({ origin, target: "/maintenance/x/../client-account-resolution", body: unkeyed }),
+        encodedDot: rawTarget({ origin, target: "/maintenance/%2e/client-account-resolution", body: unkeyed }),
+        backslash: rawTarget({ origin, target: "/maintenance\\client-account-resolution", body: unkeyed }),
+        emptySegment: rawTarget({ origin, target: `${CLIENT_MAINTENANCE_PATH}//`, body: unkeyed }),
+        upgrade: rawTarget({
+          origin,
+          target: CLIENT_MAINTENANCE_PATH,
+          body: line,
+          headers: { upgrade: "websocket" },
+        }),
       },
       { concurrency: 1 },
     );
@@ -472,8 +517,8 @@ test(
     const after = yield* client.ClientProgress.get(target);
 
     expect({
-      answers: Record.map(answers, ({ status, text }) => [status, text]),
-      rawTargets: Record.map(rawTargets, ({ status, text }) => [status, text]),
+      answers: Record.map(answers, (answer) => [answer.status, answer.text]),
+      rawTargets: Record.map(rawTargets, (answer) => [answer.status, answer.text]),
       after: outcomeOf(after),
     }).toStrictEqual({
       answers: {
@@ -520,14 +565,14 @@ test(
 
     const refusals = yield* Effect.all(
       {
-        noKey: inspect(ingress, userId, {}),
-        wrongKey: inspect(ingress, userId, { authorization: `Bearer ${canaries.key}` }),
-        notBearer: inspect(ingress, userId, { authorization: canaries.key }),
+        noKey: inspect({ ingress, userId, headers: {} }),
+        wrongKey: inspect({ ingress, userId, headers: { authorization: `Bearer ${Telemetry.canaries.key}` } }),
+        notBearer: inspect({ ingress, userId, headers: { authorization: Telemetry.canaries.key } }),
       },
       { concurrency: 1 },
     );
 
-    expect(Record.map(refusals, ({ status, text }) => [status, text])).toStrictEqual({
+    expect(Record.map(refusals, (answer) => [answer.status, answer.text])).toStrictEqual({
       noKey: [401, '{"_tag":"MaintenanceUnauthorized"}'],
       wrongKey: [401, '{"_tag":"MaintenanceUnauthorized"}'],
       notBearer: [401, '{"_tag":"MaintenanceUnauthorized"}'],
@@ -542,8 +587,18 @@ test(
     const { ingress, onboarding, maintenanceKey } = yield* stack;
     const authorized = { authorization: `Bearer ${Redacted.value(maintenanceKey)}` };
     const nonStringId = '{"_tag":"Request","id":true,"tag":"ResolveAccountResolution","payload":{},"headers":[]}\n';
-    const direct = yield* raw(`${onboarding}${CLIENT_MAINTENANCE_PATH}`, nonStringId, authorized);
-    const viaIngress = yield* raw(`${ingress}${CLIENT_MAINTENANCE_PATH}`, nonStringId, authorized);
+
+    const direct = yield* raw({
+      url: `${onboarding}${CLIENT_MAINTENANCE_PATH}`,
+      body: nonStringId,
+      headers: authorized,
+    });
+
+    const viaIngress = yield* raw({
+      url: `${ingress}${CLIENT_MAINTENANCE_PATH}`,
+      body: nonStringId,
+      headers: authorized,
+    });
 
     expect({ direct, viaIngress }).toStrictEqual({
       direct: { status: 200, text: '{"_tag":"Defect","defect":"Invalid request id: true"}\n' },
@@ -553,7 +608,7 @@ test(
   { timeout: 60_000 },
 );
 
-type ComposedCredentialId<Id extends ClientMaintenanceSettings["credentialId"]> = Id;
+type ComposedCredentialId<Id extends ComposeClientMaintenance.ClientMaintenanceSettings["credentialId"]> = Id;
 
 type _DecodedIdComposes = ComposedCredentialId<MaintenanceCredentialId>;
 
@@ -578,9 +633,11 @@ const decodeStateRow = Schema.decodeUnknownEffect(
   ),
 );
 
+type WorkerState = typeof WorkerState.Type;
+
 const WorkerState = Schema.Struct({
   logicalId: Schema.String,
-  props: Schema.optionalKey(Schema.Struct({ workersDev: Schema.optionalKey(Schema.Unknown) })),
+  props: Schema.Struct({ workersDev: Schema.Unknown.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
   attr: Schema.Struct({ workerName: Schema.String }),
   bindings: Schema.Array(
     Schema.Struct({
@@ -589,15 +646,13 @@ const WorkerState = Schema.Struct({
         bindings: Schema.Struct({
           type: Schema.String,
           name: Schema.String,
-          service: Schema.optionalKey(Schema.Unknown),
+          service: Schema.Unknown.pipe(Schema.optionalKey),
         }).pipe(Schema.Array, Schema.optionalKey),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+        env: Schema.JsonObject.pipe(Schema.optionalKey),
       }),
     }),
   ),
 });
-
-type WorkerState = typeof WorkerState.Type;
 
 const decodeWorkerState = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkerState));
 
@@ -622,9 +677,10 @@ const resolvedWorkers = Effect.gen(function* () {
   const root = path.join(".alchemy", "state", stackName, Test.defaultStage());
   const names = yield* fs.readDirectory(root);
 
-  const files = Array.map(
-    Array.filter(names, (name) => String.endsWith(".json")(name) && name !== "__stack_output__.json"),
-    (name) => path.join(root, name),
+  const files = Function.pipe(
+    names,
+    Array.filter((name) => Function.pipe(name, String.endsWith(".json")) && name !== "__stack_output__.json"),
+    Array.map((name) => path.join(root, name)),
   );
 
   const workers = yield* Effect.forEach(files, workerStateIn, { concurrency: 1 });
@@ -635,23 +691,27 @@ const resolvedWorkers = Effect.gen(function* () {
   Effect.provide(NodeServices.layer),
 );
 
-const bindingsOf = ({ bindings }: WorkerState) =>
-  Array.sort(
-    Array.flatMap(bindings, ({ data }) => [
-      ...Array.map(data.bindings ?? [], ({ type, name }) => `${type}:${name}`),
-      ...Array.map(Record.keys(data.env ?? {}), (name) => `env:${name}`),
+const bindingsOf = (worker: WorkerState) =>
+  Function.pipe(
+    worker.bindings,
+    Array.flatMap((binding) => [
+      ...Array.map(binding.data.bindings ?? [], (entry) => `${entry.type}:${entry.name}`),
+      ...Array.map(Record.keys(binding.data.env ?? {}), (name) => `env:${name}`),
     ]),
-    String.Order,
+    Array.sort(String.Order),
   );
 
-const isMaintenanceBinding = (binding: string) => String.includes(":CLIENT_MAINTENANCE_")(binding);
+const isMaintenanceBinding = (binding: string) => Function.pipe(binding, String.includes(":CLIENT_MAINTENANCE_"));
 
 const maintenanceHolders = (workers: ReadonlyArray<WorkerState>) =>
-  Record.filter(
-    Record.fromEntries(
-      Array.map(workers, (worker) => [worker.logicalId, Array.filter(bindingsOf(worker), isMaintenanceBinding)]),
-    ),
-    Array.isArrayNonEmpty,
+  Function.pipe(
+    workers,
+    Array.map((worker): readonly [string, ReadonlyArray<string>] => [
+      worker.logicalId,
+      Array.filter(bindingsOf(worker), isMaintenanceBinding),
+    ]),
+    Record.fromEntries,
+    Record.filter(Array.isReadonlyArrayNonEmpty),
   );
 
 test(
@@ -659,42 +719,50 @@ test(
   Effect.gen(function* () {
     yield* stack;
     const workers = yield* resolvedWorkers;
-    const ingress = Array.findFirst(workers, ({ logicalId }) => logicalId === "ClientMaintenance");
-    const ingressName = Option.map(ingress, ({ attr }) => attr.workerName);
+    const maybeIngress = Array.findFirst(workers, (worker) => worker.logicalId === "ClientMaintenance");
+    const maybeIngressName = Option.map(maybeIngress, (worker) => worker.attr.workerName);
 
-    const bindsIngress = Array.map(
+    const bindsIngress = Function.pipe(
+      workers,
       Array.filter(
-        workers,
-        ({ logicalId, bindings }) =>
-          logicalId !== "ClientMaintenance" &&
+        (worker) =>
+          worker.logicalId !== "ClientMaintenance" &&
           Array.some(
-            bindings,
-            ({ sid, data }) =>
-              sid === "ClientMaintenance" ||
+            worker.bindings,
+            (binding) =>
+              binding.sid === "ClientMaintenance" ||
               Array.some(
-                data.bindings ?? [],
-                ({ name, service }) =>
-                  name === "ClientMaintenance" || Option.exists(ingressName, (workerName) => workerName === service),
+                binding.data.bindings ?? [],
+                (entry) =>
+                  entry.name === "ClientMaintenance" ||
+                  Option.exists(maybeIngressName, (workerName) => workerName === entry.service),
               ),
           ),
       ),
-      ({ logicalId }) => logicalId,
+      Array.map((worker) => worker.logicalId),
     );
 
-    const graph = Record.fromEntries(
-      Array.map(workers, (worker) => [
-        worker.logicalId,
-        {
-          workersDev: worker.props?.workersDev ?? null,
-          services: Array.filter(bindingsOf(worker), (binding) => String.startsWith("service:")(binding)),
-        },
-      ]),
+    const graph = Function.pipe(
+      workers,
+      Array.map(
+        (worker) =>
+          [
+            worker.logicalId,
+            {
+              workersDev: worker.props?.workersDev ?? null,
+              services: Array.filter(bindingsOf(worker), (binding) =>
+                Function.pipe(binding, String.startsWith("service:")),
+              ),
+            },
+          ] as const,
+      ),
+      Record.fromEntries,
     );
 
     const none = { services: [], workersDev: null };
 
     expect({
-      ingress: Option.map(ingress, bindingsOf),
+      ingress: Option.map(maybeIngress, bindingsOf),
       bindsIngress,
       maintenanceHolders: maintenanceHolders(workers),
       graph,
@@ -742,7 +810,11 @@ const SpansAnswer = Schema.Struct({
   logHits: Schema.Array(Schema.String),
   logCauses: Schema.Array(Schema.String),
   defects: Schema.Array(
-    Schema.Struct({ target: Schema.String, inDurableObject: Schema.Boolean, objectName: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      target: Schema.String,
+      inDurableObject: Schema.Boolean,
+      objectName: Schema.String.pipe(Schema.NullOr),
+    }),
   ),
 });
 
@@ -754,23 +826,31 @@ const spansOf = (url: string) =>
 
 const decideName = "Domain.decide ClientOnboarding.ResolveAccountResolution";
 
-const drive = Effect.fnUntraced(function* (url: string, userId: string, requestId: MaintenanceRequestId) {
-  const { client, target } = yield* requireResolution(url, userId);
-  const maintenance = yield* maintenanceAs(url, canaries.key);
+const drive = Effect.fnUntraced(function* (input: {
+  readonly url: string;
+  readonly userId: string;
+  readonly requestId: MaintenanceRequestId;
+}) {
+  const { client, target } = yield* requireResolution(input.url, input.userId);
+  const maintenance = yield* maintenanceAs(input.url, Telemetry.canaries.key);
 
   const [decided, concurrent] = yield* Effect.all(
     [
-      maintenance.ResolveAccountResolution(...asCall(request("abandon", userId, requestId))),
+      maintenance.ResolveAccountResolution(...asCall(request("abandon", input.userId, input.requestId))),
       client.ClientProgress.get(target),
     ],
     { concurrency: 2 },
   );
 
-  const inspected = yield* inspect(url, userId, { authorization: `Bearer ${canaries.key}` });
-  yield* HttpClient.get(`${url}/control`);
+  const inspected = yield* inspect({
+    ingress: input.url,
+    userId: input.userId,
+    headers: { authorization: `Bearer ${Telemetry.canaries.key}` },
+  });
+
+  yield* HttpClient.get(`${input.url}/control`);
   const after = yield* client.ClientProgress.get(target, { atLeast: waitFor(decided) });
-  const answer = yield* HttpClient.get(`${url}/spans`).pipe(Effect.flatMap((response) => response.json));
-  const { summaries, logs } = yield* Schema.decodeUnknownEffect(SpansAnswer)(answer);
+  const { summaries, logs } = yield* spansOf(input.url);
   const named = (name: string) => Array.filter(summaries, (summary) => summary.name === name);
 
   return {
@@ -779,7 +859,7 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
     inspected: [
       inspected.status,
       String.split(inspected.text, '"')[3],
-      String.includes(canaries.profile)(inspected.text),
+      Function.pipe(inspected.text, String.includes(Telemetry.canaries.profile)),
     ],
     after: [outcomeOf(after), profileOf(after)],
     summaries,
@@ -788,12 +868,12 @@ const drive = Effect.fnUntraced(function* (url: string, userId: string, requestI
   };
 });
 
-const eventsOf = (summaries: ReadonlyArray<SpanSummary>, name: string) =>
-  Array.dedupe(
-    Array.map(
-      Array.filter(summaries, (summary) => summary.name === name),
-      ({ event }) => event,
-    ),
+const eventsOf = (summaries: ReadonlyArray<Telemetry.SpanSummary>, name: string) =>
+  Function.pipe(
+    summaries,
+    Array.filter((summary) => summary.name === name),
+    Array.map((summary) => summary.event),
+    Array.dedupe,
   );
 
 test(
@@ -801,12 +881,12 @@ test(
   Effect.gen(function* () {
     const { owner, natural } = yield* stack;
     const ownerId = MaintenanceRequestId.make("f6f6f6f6-6666-4666-8666-666666666666");
-    const ownerRun = yield* drive(owner, "u-telemetry-owner", ownerId);
+    const ownerRun = yield* drive({ url: owner, userId: "u-telemetry-owner", requestId: ownerId });
     const naturalId = MaintenanceRequestId.make("a7a7a7a7-7777-4777-9777-777777777777");
-    const naturalRun = yield* drive(natural, "u-telemetry-natural", naturalId);
+    const naturalRun = yield* drive({ url: natural, userId: "u-telemetry-natural", requestId: naturalId });
 
     const exitHitsOf = (run: typeof ownerRun) =>
-      Array.flatMap(run.summaries, ({ name, exitHits }) => Array.map(exitHits, (hit) => `${name}: ${hit}`));
+      Array.flatMap(run.summaries, (summary) => Array.map(summary.exitHits, (hit) => `${summary.name}: ${hit}`));
 
     const admissionEvents = eventsOf(ownerRun.summaries, "MaintenanceAdmission.admit");
     const decideEvents = eventsOf(ownerRun.summaries, decideName);
@@ -818,31 +898,34 @@ test(
       after: ownerRun.after,
       naturalAfter: naturalRun.after,
       ownerExitHits: exitHitsOf(ownerRun),
-      naturalDecideKeepsProfile: Array.some(naturalRun.named(decideName), ({ exitHits }) =>
-        Array.some(exitHits, (hit) => String.startsWith("profile@")(hit)),
+      naturalDecideKeepsProfile: Array.some(naturalRun.named(decideName), (summary) =>
+        Array.some(summary.exitHits, (hit) => Function.pipe(hit, String.startsWith("profile@"))),
       ),
-      ownerDecide: Array.map(ownerRun.named(decideName), ({ exit, ends, ctor, runInContext }) => [
-        exit,
-        ends,
-        ctor,
-        runInContext,
+      ownerDecide: Array.map(ownerRun.named(decideName), (summary) => [
+        summary.exit,
+        summary.ends,
+        summary.ctor,
+        summary.runInContext,
       ]),
       decideInItsOwnEvent:
         decideEvents.length === 1 && !Array.some(admissionEvents, (event) => decideEvents.includes(event)),
-      everyEndedOnce: Array.every(ownerRun.summaries, ({ ends }) => ends === 1),
-      nativeEndUnchanged: Array.every(ownerRun.summaries, ({ nativeEndUnchanged }) => nativeEndUnchanged),
-      everyCloudflareSpan: Array.every(ownerRun.summaries, ({ ctor, runInContext }) => ctor === "Span" && runInContext),
-      controlAttributeSeen: Array.some(ownerRun.named("r1t1.control"), ({ spanHits }) =>
-        Array.some(spanHits, (hit) => String.startsWith("profile@")(hit)),
+      everyEndedOnce: Array.every(ownerRun.summaries, (summary) => summary.ends === 1),
+      nativeEndUnchanged: Array.every(ownerRun.summaries, (summary) => summary.nativeEndUnchanged),
+      everyCloudflareSpan: Array.every(
+        ownerRun.summaries,
+        (summary) => summary.ctor === "Span" && summary.runInContext,
       ),
-      keyOrCookieAnywhere: Array.flatMap(ownerRun.summaries, ({ spanHits }) =>
-        Array.filter(spanHits, (hit) => !String.startsWith("profile@")(hit)),
+      controlAttributeSeen: Array.some(ownerRun.named("r1t1.control"), (summary) =>
+        Array.some(summary.spanHits, (hit) => Function.pipe(hit, String.startsWith("profile@"))),
+      ),
+      keyOrCookieAnywhere: Array.flatMap(ownerRun.summaries, (summary) =>
+        Array.filter(summary.spanHits, (hit) => !Function.pipe(hit, String.startsWith("profile@"))),
       ),
       telemetryBuildWarning: Array.some(ownerRun.logs, (line) =>
-        String.includes("Failed to build telemetry layer")(line),
+        Function.pipe(line, String.includes("Failed to build telemetry layer")),
       ),
       logsCarryCanary: Array.some(ownerRun.logs, (line) =>
-        Array.some(Record.values(canaries), (canary) => String.includes(canary)(line)),
+        Array.some(Record.values(Telemetry.canaries), (canary) => Function.pipe(line, String.includes(canary))),
       ),
     }).toStrictEqual({
       decided: [
@@ -854,8 +937,8 @@ test(
         [200, "Abandoned", false],
         [200, "Abandoned", false],
       ],
-      after: ["Abandoned 1", canaries.profile],
-      naturalAfter: ["Abandoned 1", canaries.profile],
+      after: ["Abandoned 1", Telemetry.canaries.profile],
+      naturalAfter: ["Abandoned 1", Telemetry.canaries.profile],
       ownerExitHits: [],
       naturalDecideKeepsProfile: true,
       ownerDecide: [["void", 1, "Span", true]],
@@ -873,7 +956,9 @@ test(
 );
 
 const canaryNames = (text: string) =>
-  Array.filter(Record.keys(canaries), (name) => String.includes(canaries[name])(text));
+  Array.filter(Record.keys(Telemetry.canaries), (name) =>
+    Function.pipe(text, String.includes(Telemetry.canaries[name])),
+  );
 
 const decodeDefectLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -881,24 +966,47 @@ const decodeDefectLine = Schema.decodeUnknownEffect(
   ),
 );
 
-const faulted = Effect.fnUntraced(function* (url: string, userId: string, requestId: MaintenanceRequestId) {
-  yield* requireResolution(url, userId);
-  const before = yield* spansOf(url);
+const faulted = Effect.fnUntraced(function* (input: {
+  readonly url: string;
+  readonly userId: string;
+  readonly requestId: MaintenanceRequestId;
+}) {
+  yield* requireResolution(input.url, input.userId);
+  const before = yield* spansOf(input.url);
 
-  const line = yield* rpcLine(request("abandon", userId, requestId));
+  const line = yield* rpcLine(request("abandon", input.userId, input.requestId));
 
-  const response = yield* raw(`${url}${CLIENT_MAINTENANCE_PATH}`, line, {
-    authorization: `Bearer ${canaries.key}`,
+  const response = yield* raw({
+    url: `${input.url}${CLIENT_MAINTENANCE_PATH}`,
+    body: line,
+    headers: { authorization: `Bearer ${Telemetry.canaries.key}` },
   });
 
   const defectLine = yield* decodeDefectLine(String.trimEnd(response.text));
-  const afterFault = yield* inspect(url, userId, { authorization: `Bearer ${canaries.key}` });
-  const maintenance = yield* maintenanceAs(url, canaries.key);
-  const resent = yield* maintenance.ResolveAccountResolution(...asCall(request("abandon", userId, requestId)));
-  const after = yield* spansOf(url);
+
+  const afterFault = yield* inspect({
+    ingress: input.url,
+    userId: input.userId,
+    headers: { authorization: `Bearer ${Telemetry.canaries.key}` },
+  });
+
+  const maintenance = yield* maintenanceAs(input.url, Telemetry.canaries.key);
+
+  const resent = yield* maintenance.ResolveAccountResolution(
+    ...asCall(request("abandon", input.userId, input.requestId)),
+  );
+
+  const after = yield* spansOf(input.url);
   const summaries = Array.drop(after.summaries, before.summaries.length);
-  const exitHits = Array.flatMap(summaries, ({ name, exitHits: hits }) => Array.map(hits, (hit) => `${name}: ${hit}`));
-  const spanHits = Array.flatMap(summaries, ({ name, spanHits: hits }) => Array.map(hits, (hit) => `${name}: ${hit}`));
+
+  const exitHits = Array.flatMap(summaries, (summary) =>
+    Array.map(summary.exitHits, (hit) => `${summary.name}: ${hit}`),
+  );
+
+  const spanHits = Array.flatMap(summaries, (summary) =>
+    Array.map(summary.spanHits, (hit) => `${summary.name}: ${hit}`),
+  );
+
   const defectEvents = eventsOf(summaries, "r1t1.do-defect");
   const admissionEvents = eventsOf(summaries, "MaintenanceAdmission.admit");
 
@@ -911,10 +1019,11 @@ const faulted = Effect.fnUntraced(function* (url: string, userId: string, reques
     },
     afterFault,
     resent: [resent.reply.decision._tag, resent.reply.decision.requestId, resent.stream, resent.version],
-    defects: Array.filter(after.defects, (defect) => defect.target === userId),
-    defectSpans: Array.map(
-      Array.filter(summaries, ({ name }) => name === "r1t1.do-defect"),
-      ({ exit, ends }) => [exit, ends],
+    defects: Array.filter(after.defects, (defect) => defect.target === input.userId),
+    defectSpans: Function.pipe(
+      summaries,
+      Array.filter((summary) => summary.name === "r1t1.do-defect"),
+      Array.map((summary) => [summary.exit, summary.ends]),
     ),
     defectOutsideAdmissionEvents:
       defectEvents.length === 1 &&
@@ -932,22 +1041,31 @@ test(
   "a data-bearing defect thrown inside the aggregate Durable Object records nothing and ends no owner span or log line holding it",
   Effect.gen(function* () {
     const { owner, natural } = yield* stack;
-    const [ownerTarget, naturalTarget] = defectTargets;
+    const [ownerTarget, naturalTarget] = Telemetry.defectTargets;
     const ownerId = MaintenanceRequestId.make("b8b8b8b8-8888-4888-a888-888888888888");
     const naturalId = MaintenanceRequestId.make("c9c9c9c9-9999-4999-b999-999999999999");
-    const ownerRun = yield* faulted(owner, ownerTarget, ownerId);
-    const naturalRun = yield* faulted(natural, naturalTarget, naturalId);
+    const ownerRun = yield* faulted({ url: owner, userId: ownerTarget, requestId: ownerId });
+    const naturalRun = yield* faulted({ url: natural, userId: naturalTarget, requestId: naturalId });
 
     const afterFaultTexts = yield* Effect.forEach(
       [ownerRun.afterFault, naturalRun.afterFault],
-      ({ text }) =>
-        decodeAt(text).pipe(Effect.flatMap(({ at }) => resolutionRequiredAt(1, text, at, modelCaseTimings))),
+      (answer) =>
+        Effect.gen(function* () {
+          const { at } = yield* decodeAt(answer.text);
+
+          return yield* resolutionRequiredAt({
+            attempt: 1,
+            text: answer.text,
+            openedAt: at,
+            timings: modelCaseTimings,
+          });
+        }),
       { concurrency: 1 },
     );
 
     const summarizeCause = (line: string) => ({
       firstLine: Option.getOrUndefined(Array.head(String.split(line, "\n"))),
-      hasFrame: String.includes("\n    at ")(line),
+      hasFrame: Function.pipe(line, String.includes("\n    at ")),
     });
 
     expect({
@@ -964,7 +1082,7 @@ test(
       defectOutsideAdmissionEvents: [ownerRun.defectOutsideAdmissionEvents, naturalRun.defectOutsideAdmissionEvents],
       ownerExitHits: ownerRun.exitHits,
       naturalExitHoldsDefect: Array.some(naturalRun.exitHits, (hit) =>
-        String.startsWith("r1t1.do-defect: error@")(hit),
+        Function.pipe(hit, String.startsWith("r1t1.do-defect: error@")),
       ),
     }).toStrictEqual({
       // beta.88 answers a defect as Domain's own internal error, and logs the cause instead
@@ -1039,8 +1157,10 @@ test(
 
     const unset = yield* deploy(stackWith({ record: true, capability: false }));
 
-    const unsetAnswer = yield* raw(`${unset.ingress}${CLIENT_MAINTENANCE_PATH}`, line, {
-      authorization: `Bearer ${canaries.key}`,
+    const unsetAnswer = yield* raw({
+      url: `${unset.ingress}${CLIENT_MAINTENANCE_PATH}`,
+      body: line,
+      headers: { authorization: `Bearer ${Telemetry.canaries.key}` },
     }).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("500 millis"),
@@ -1056,14 +1176,24 @@ test(
     const writersOff = yield* deploy(stackWith({ record: false, capability: true }));
     const authorized = { authorization: `Bearer ${Redacted.value(writersOff.maintenanceKey)}` };
 
-    const writersOffAnswer = yield* raw(`${writersOff.ingress}${CLIENT_MAINTENANCE_PATH}`, line, authorized).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: ({ status }) => status === 403, times: 60 }),
+    const writersOffAnswer = yield* raw({
+      url: `${writersOff.ingress}${CLIENT_MAINTENANCE_PATH}`,
+      body: line,
+      headers: authorized,
+    }).pipe(
+      Effect.repeat({ schedule: Schedule.spaced("500 millis"), until: (answer) => answer.status === 403, times: 60 }),
     );
 
-    const writersOffInspect = yield* inspect(writersOff.ingress, "u-maint-ada", authorized);
+    const writersOffInspect = yield* inspect({
+      ingress: writersOff.ingress,
+      userId: "u-maint-ada",
+      headers: authorized,
+    });
 
-    const writersOffWrongKey = yield* inspect(writersOff.ingress, "u-maint-ada", {
-      authorization: `Bearer ${canaries.key}`,
+    const writersOffWrongKey = yield* inspect({
+      ingress: writersOff.ingress,
+      userId: "u-maint-ada",
+      headers: { authorization: `Bearer ${Telemetry.canaries.key}` },
     });
 
     expect({
@@ -1074,7 +1204,7 @@ test(
       writersOffInspect: {
         status: writersOffInspect.status,
         tag: String.split(writersOffInspect.text, '"')[3],
-        holdsProfile: String.includes(canaries.profile)(writersOffInspect.text),
+        holdsProfile: Function.pipe(writersOffInspect.text, String.includes(Telemetry.canaries.profile)),
       },
       writersOffWrongKey,
     }).toStrictEqual({

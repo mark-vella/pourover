@@ -8,6 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Formatter from "effect/Formatter";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -17,7 +18,7 @@ import * as Schema from "effect/Schema";
 
 import * as Domain from "@alchemy.run/domain";
 import * as InMemory from "@alchemy.run/domain/InMemory";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 
 import type { Actor } from "@pourover/auth/Identity";
 
@@ -131,9 +132,9 @@ const EarlierPick = Schema.TaggedStruct("Earlier", {
 
 const UnseenPick = Schema.TaggedStruct("Unseen", {});
 
-const Pick = Schema.Union([LatestPick, EarlierPick, UnseenPick]);
-
 type Pick = typeof Pick.Type;
+
+const Pick = Schema.Union([LatestPick, EarlierPick, UnseenPick]);
 
 const StartStep = Schema.TaggedStruct("StartOnboarding", {});
 
@@ -147,9 +148,9 @@ const StopStep = Schema.TaggedStruct("StopReminders", {});
 
 const DeleteStep = Schema.TaggedStruct("DeleteAccount", { session: Schema.Literals(["fresh", "stale"]) });
 
-const ClientCommand = Schema.Union([StartStep, SaveStep, AcceptStep, SubmitStep, StopStep, DeleteStep]);
-
 type ClientCommand = typeof ClientCommand.Type;
+
+const ClientCommand = Schema.Union([StartStep, SaveStep, AcceptStep, SubmitStep, StopStep, DeleteStep]);
 
 const RemindStep = Schema.TaggedStruct("RemindClient", { stage: ReminderStage });
 
@@ -169,6 +170,8 @@ const ExpireCaseStep = Schema.TaggedStruct("ExpireAccountCase", {});
 
 const ConfirmStep = Schema.TaggedStruct("ConfirmCaseErased", {});
 
+type TimerCommand = typeof TimerCommand.Type;
+
 const TimerCommand = Schema.Union([
   RemindStep,
   ChurnStep,
@@ -180,8 +183,6 @@ const TimerCommand = Schema.Union([
   ExpireCaseStep,
   ConfirmStep,
 ]);
-
-type TimerCommand = typeof TimerCommand.Type;
 
 const Advance = Schema.Literals([
   "1 minute",
@@ -203,9 +204,9 @@ const TimerStep = Schema.TaggedStruct("Timer", { command: TimerCommand, names: P
 
 const AdvanceStep = Schema.TaggedStruct("Advance", { by: Advance });
 
-const Step = Schema.Union([SamStep, AnnStep, TimerStep, AdvanceStep]);
-
 type Step = typeof Step.Type;
+
+const Step = Schema.Union([SamStep, AnnStep, TimerStep, AdvanceStep]);
 
 // Picks one Arbitrary in proportion to its weight. A roll shrinks toward the first choice.
 const weighted = <A>(
@@ -215,16 +216,16 @@ const weighted = <A>(
   // before it, so every choice but the last is paired with its sum, and a roll below none of them picks the last.
   const sums = Array.scan(choices, 0, (sum, [weight]) => sum + weight);
   const total = Array.lastNonEmpty(sums);
-  const earlier = Array.zip(Array.drop(Array.dropRight(sums, 1), 1), choices);
+  const earlier = Function.pipe(sums, Array.dropRight(1), Array.drop(1), (items) => Array.zip(items, choices));
   const [, last] = Array.lastNonEmpty(choices);
 
-  return Arbitrary.flatMap(
-    Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: total - 1 }))),
-    (roll) =>
+  return Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: total - 1 }))).pipe(
+    Arbitrary.flatMap((roll) =>
       Option.match(
         Array.findFirst(earlier, ([sum]) => roll < sum),
         { onNone: () => last, onSome: ([, [, choice]]) => choice },
       ),
+    ),
   );
 };
 
@@ -232,7 +233,9 @@ const commands = <A>(
   wrap: (command: ClientCommand) => A,
   choices: Array.NonEmptyReadonlyArray<readonly [weight: number, member: Schema.Codec<ClientCommand>]>,
 ) =>
-  weighted(Array.map(choices, ([weight, member]) => [weight, Arbitrary.map(Arbitrary.schema(member), wrap)] as const));
+  weighted(
+    Array.map(choices, ([weight, member]) => [weight, Arbitrary.schema(member).pipe(Arbitrary.map(wrap))] as const),
+  );
 
 // A deletion ends the workflow for good, so it is rare enough that most runs reach the later states first.
 const samSteps = commands(
@@ -247,7 +250,7 @@ const samSteps = commands(
   ],
 );
 
-const annSteps = Arbitrary.map(Arbitrary.schema(ClientCommand), (command): Step => AnnStep.make({ command }));
+const annSteps = Arbitrary.schema(ClientCommand).pipe(Arbitrary.map((command): Step => AnnStep.make({ command })));
 
 const timer = (weight: number, member: Schema.Codec<TimerCommand>) => [weight, Arbitrary.schema(member)] as const;
 
@@ -269,21 +272,21 @@ const timerCommands = weighted([
   timer(2, ConfirmStep),
 ]);
 
-const timerSteps = Arbitrary.map(Arbitrary.all({ command: timerCommands, names: picks }), ({ command, names }): Step =>
-  TimerStep.make({ command, names: names satisfies Pick }),
+const timerSteps = Arbitrary.all({ command: timerCommands, names: picks }).pipe(
+  Arbitrary.map((input): Step => TimerStep.make({ command: input.command, names: input.names satisfies Pick })),
 );
 
-const advanceSteps = Arbitrary.map(Arbitrary.schema(Advance), (by): Step => AdvanceStep.make({ by }));
+const advanceSteps = Arbitrary.schema(Advance).pipe(Arbitrary.map((by): Step => AdvanceStep.make({ by })));
 
 // Of every 20 steps, about 9 are Sam's, 2 another client's, 7 timers and 2 clock advances.
-const step = weighted([
+const anyStep = weighted([
   [9, samSteps],
   [2, annSteps],
   [7, timerSteps],
   [2, advanceSteps],
 ]);
 
-const sequences = Arbitrary.array(step, { minLength: 1, maxLength: 40 });
+const sequences = Arbitrary.array(anyStep, { minLength: 1, maxLength: 40 });
 
 const sameState = Schema.toEquivalence(ClientOnboardingState);
 
@@ -310,7 +313,7 @@ type Refusal = OnboardingForbidden | StepNotAllowed | ReauthenticationRequired |
 type Attempt = { readonly stale: boolean; readonly naming: string; readonly send: Effect.Effect<Sent, Refusal> };
 
 const sent = <E, R>(effect: Effect.Effect<Sent, E, R>) =>
-  Effect.map(effect, ({ events, version }): Sent => ({ events, version }));
+  Effect.map(effect, (result): Sent => ({ events: result.events, version: result.version }));
 
 // Every number a timer can name, in the order the run recorded them.
 type Pools = {
@@ -320,22 +323,22 @@ type Pools = {
   through: globalThis.Array<number>;
 };
 
-const resolve = (pick: Pick, pool: ReadonlyArray<number>, version: number) =>
+const resolve = (pick: Pick, params: { readonly pool: ReadonlyArray<number>; readonly version: number }) =>
   Match.valueTags(pick, {
-    Latest: () => Array.last(pool),
-    Earlier: ({ back }) => Array.get(pool, Math.max(0, pool.length - 1 - back)),
+    Latest: () => Array.last(params.pool),
+    Earlier: (earlier) => Array.get(params.pool, Math.max(0, params.pool.length - 1 - earlier.back)),
     Unseen: () => Option.none(),
-  }).pipe(Option.getOrElse(() => version + 1));
+  }).pipe(Option.getOrElse(() => params.version + 1));
 
 const isStale = (value: number, pool: ReadonlyArray<number>) =>
-  Option.match(Array.last(pool), { onNone: () => true, onSome: (latest) => value !== latest });
+  Array.last(pool).pipe(Option.match({ onNone: () => true, onSome: (latest) => value !== latest }));
 
 // Each OnboardingStarted, ProfileSaved, TermsAccepted and OnboardingResumed starts a generation, its seq. A submit
 // starts account write attempt 1. AccountResolutionRequired opens a case at its seq, since this test never retries. An
 // expiry or a deletion request names the seq an erase runs through.
-const remember = (pools: Pools, { events, version }: Sent) =>
-  Array.forEach(events, (event, index) => {
-    const seq = version - events.length + 1 + index;
+const remember = (pools: Pools, committed: Sent) =>
+  Array.forEach(committed.events, (event, index) => {
+    const seq = committed.version - committed.events.length + 1 + index;
 
     Match.valueTags(event, {
       OnboardingStarted: () => pools.generation.push(seq),
@@ -343,7 +346,7 @@ const remember = (pools: Pools, { events, version }: Sent) =>
       TermsAccepted: () => pools.generation.push(seq),
       OnboardingResumed: () => pools.generation.push(seq),
       OnboardingSubmitted: () => pools.attempt.push(1),
-      AccountWriteRetried: ({ attempt }) => pools.attempt.push(attempt),
+      AccountWriteRetried: (retried) => pools.attempt.push(retried.attempt),
       AccountResolutionRequired: () => pools.case.push(seq),
       AccountCaseExpired: () => pools.through.push(seq),
       WorkflowExpired: () => pools.through.push(seq),
@@ -363,30 +366,35 @@ const remember = (pools: Pools, { events, version }: Sent) =>
 const tags = (events: ReadonlyArray<ClientOnboardingEvent>) => Array.map(events, (event) => event._tag);
 
 const showCommand = (command: ClientCommand | TimerCommand) => {
-  const { _tag: name, ...rest } = command;
+  const { _tag, ...rest } = command;
   const fields: Record.ReadonlyRecord<string, string> = rest;
 
-  return Record.isEmptyRecord(fields) ? name : `${name} ${Formatter.format(fields)}`;
+  return Record.isEmptyRecord(fields) ? _tag : `${_tag} ${Formatter.format(fields)}`;
 };
 
 // A step as generated. A timer's number is known only once the run reaches it, so a run appends it (`naming`).
 const showStep = (current: Step) =>
   Match.valueTags(current, {
-    Sam: ({ command }) => `Sam: ${showCommand(command)}`,
-    Ann: ({ command }) => `Ann, on Sam's workflow: ${showCommand(command)}`,
-    Timer: ({ command }) => `timer: ${showCommand(command)}`,
-    Advance: ({ by }) => `the clock moves ${by}`,
+    Sam: (samStep) => `Sam: ${showCommand(samStep.command)}`,
+    Ann: (annStep) => `Ann, on Sam's workflow: ${showCommand(annStep.command)}`,
+    Timer: (timerStep) => `timer: ${showCommand(timerStep.command)}`,
+    Advance: (advanceStep) => `the clock moves ${advanceStep.by}`,
   });
 
 // Runs one sequence on its own platform. `trace` gets one line per step as it runs, so a defect anywhere in the run,
 // the host's build and settle included, still fails as law 0 with the step it reached.
 const runSequence = Effect.fnUntraced(
-  function* (steps: ReadonlyArray<Step>, reached: Set<string>, trace: globalThis.Array<string>) {
+  function* (
+    steps: ReadonlyArray<Step>,
+    params: { readonly reached: Set<string>; readonly trace: globalThis.Array<string> },
+  ) {
+    const { reached, trace } = params;
     const clock = { now: t0 };
     const platform = InMemory.make({ manual: true, now: () => clock.now });
 
-    const hosted = yield* Layer.build(
-      OnboardingUnderTest.layer(ClientProgressLive).pipe(Layer.provide(platform.layer)),
+    const hosted = yield* OnboardingUnderTest.layer(ClientProgressLive).pipe(
+      Layer.provide(platform.layer),
+      Layer.build,
     );
 
     const onboardings = Context.get(hosted, ClientOnboarding);
@@ -396,7 +404,7 @@ const runSequence = Effect.fnUntraced(
 
     let version = 0;
     let state = yield* onboardings.get(sam);
-    let previous: Option.Option<{ readonly command: ClientCommand; readonly accepted: boolean }> = Option.none();
+    let maybePrevious: Option.Option<{ readonly command: ClientCommand; readonly accepted: boolean }> = Option.none();
     let stopped = false;
     let deleted = false;
 
@@ -412,8 +420,8 @@ const runSequence = Effect.fnUntraced(
       naming: "",
       send: Match.valueTags(command, {
         StartOnboarding: () => sent(onboardings.send(StartOnboarding.make({ userId: sam }))),
-        SaveProfile: ({ profile }) =>
-          sent(onboardings.send(SaveProfile.make({ userId: sam, profile: profiles[profile] }))),
+        SaveProfile: (save) =>
+          sent(onboardings.send(SaveProfile.make({ userId: sam, profile: profiles[save.profile] }))),
         AcceptTerms: () => sent(onboardings.send(AcceptTerms.make({ userId: sam }))),
         Submit: () => sent(onboardings.send(Submit.make({ userId: sam }))),
         StopReminders: () => sent(onboardings.send(StopReminders.make({ userId: sam }))),
@@ -422,27 +430,35 @@ const runSequence = Effect.fnUntraced(
     });
 
     // The number a timer names, whether a later one has replaced it or it was never recorded, and how to print it.
-    const named = (kind: string, pick: Pick, pool: ReadonlyArray<number>) => {
-      const value = resolve(pick, pool, version);
-      const stale = isStale(value, pool);
-      const which = Array.contains(pool, value) ? (stale ? "an earlier one" : "the latest") : "never recorded";
+    const named = (kind: string, spec: { readonly pick: Pick; readonly pool: ReadonlyArray<number> }) => {
+      const value = resolve(spec.pick, { pool: spec.pool, version });
+      const stale = isStale(value, spec.pool);
+      let which = "never recorded";
+
+      if (Array.contains(spec.pool, value)) {
+        which = stale ? "an earlier one" : "the latest";
+      }
 
       return { value, stale, naming: `, naming ${kind} ${value} (${which})` };
     };
 
     const sendTimer = (command: TimerCommand, names: Pick): Attempt =>
       Match.valueTags(command, {
-        RemindClient: ({ stage }) => {
-          const { value, stale, naming } = named("generation", names, pools.generation);
+        RemindClient: (remind) => {
+          const { value, stale, naming } = named("generation", { pick: names, pool: pools.generation });
 
           return {
             stale,
             naming,
-            send: sent(onboardings.send(RemindClient.make({ userId: sam, stage, generation: Generation.make(value) }))),
+            send: sent(
+              onboardings.send(
+                RemindClient.make({ userId: sam, stage: remind.stage, generation: Generation.make(value) }),
+              ),
+            ),
           };
         },
         ChurnClient: () => {
-          const { value, stale, naming } = named("generation", names, pools.generation);
+          const { value, stale, naming } = named("generation", { pick: names, pool: pools.generation });
 
           return {
             stale,
@@ -451,7 +467,7 @@ const runSequence = Effect.fnUntraced(
           };
         },
         ExpireWorkflow: () => {
-          const { value, stale, naming } = named("generation", names, pools.generation);
+          const { value, stale, naming } = named("generation", { pick: names, pool: pools.generation });
 
           return {
             stale,
@@ -460,7 +476,7 @@ const runSequence = Effect.fnUntraced(
           };
         },
         CompleteOnboarding: () => {
-          const { value, stale, naming } = named("attempt", names, pools.attempt);
+          const { value, stale, naming } = named("attempt", { pick: names, pool: pools.attempt });
 
           return {
             stale,
@@ -475,32 +491,38 @@ const runSequence = Effect.fnUntraced(
           naming: "",
           send: sent(onboardings.send(RecheckAccountWrite.make({ userId: sam }))),
         }),
-        RequireAccountResolution: ({ reason }) => {
-          const { value, stale, naming } = named("attempt", names, pools.attempt);
+        RequireAccountResolution: (require) => {
+          const { value, stale, naming } = named("attempt", { pick: names, pool: pools.attempt });
 
           return {
             stale,
             naming,
             send: sent(
               onboardings.send(
-                RequireAccountResolution.make({ userId: sam, attempt: AccountWriteAttempt.make(value), reason }),
+                RequireAccountResolution.make({
+                  userId: sam,
+                  attempt: AccountWriteAttempt.make(value),
+                  reason: require.reason,
+                }),
               ),
             ).pipe(record),
           };
         },
-        ReviewAccountCase: ({ stage }) => {
-          const { value, stale, naming } = named("case", names, pools.case);
+        ReviewAccountCase: (review) => {
+          const { value, stale, naming } = named("case", { pick: names, pool: pools.case });
 
           return {
             stale,
             naming,
             send: sent(
-              onboardings.send(ReviewAccountCase.make({ userId: sam, stage, openedSeq: AccountCaseSeq.make(value) })),
+              onboardings.send(
+                ReviewAccountCase.make({ userId: sam, stage: review.stage, openedSeq: AccountCaseSeq.make(value) }),
+              ),
             ),
           };
         },
         ExpireAccountCase: () => {
-          const { value, stale, naming } = named("case", names, pools.case);
+          const { value, stale, naming } = named("case", { pick: names, pool: pools.case });
 
           return {
             stale,
@@ -511,7 +533,7 @@ const runSequence = Effect.fnUntraced(
           };
         },
         ConfirmCaseErased: () => {
-          const { value, stale, naming } = named("erase", names, pools.through);
+          const { value, stale, naming } = named("erase", { pick: names, pool: pools.through });
 
           return {
             stale,
@@ -535,28 +557,28 @@ const runSequence = Effect.fnUntraced(
       const stateBefore = state;
 
       const { stale, naming, send } = Match.valueTags(current, {
-        Sam: ({ command }) => sendClient(command, "u-sam"),
-        Ann: ({ command }) => sendClient(command, "u-ann"),
-        Timer: ({ command, names }) => sendTimer(command, names),
+        Sam: (samStep) => sendClient(samStep.command, "u-sam"),
+        Ann: (annStep) => sendClient(annStep.command, "u-ann"),
+        Timer: (timerStep) => sendTimer(timerStep.command, timerStep.names),
       });
 
       trace.push(`${showStep(current)}${naming}`);
 
       const exit = yield* Effect.exit(send);
-      const outcome = Exit.getSuccess(exit);
-      const refusal = Exit.findErrorOption(exit);
+      const maybeOutcome = Exit.getSuccess(exit);
+      const maybeRefusal = Exit.findErrorOption(exit);
 
-      if (Exit.isFailure(exit) && Option.isNone(refusal)) {
+      if (Exit.isFailure(exit) && Option.isNone(maybeRefusal)) {
         return yield* broken(laws.died, Cause.pretty(exit.cause));
       }
 
-      const recorded = Option.match(outcome, { onNone: () => [], onSome: ({ events }) => events });
+      const recorded = Option.match(maybeOutcome, { onNone: () => [], onSome: (committed) => committed.events });
 
-      const refusedWith = (tag: string) => Option.exists(refusal, (error) => Predicate.isTagged(error, tag));
+      const refusedWith = (tag: string) => Option.exists(maybeRefusal, (error) => Predicate.isTagged(error, tag));
 
       const what = `recorded [${Array.join(tags(recorded), ", ")}] from ${stateBefore._tag}`;
 
-      const answer = Option.match(refusal, {
+      const answer = Option.match(maybeRefusal, {
         onNone: () => `accepted: ${what}`,
         onSome: (error) => `refused with ${error._tag} in ${stateBefore._tag}`,
       });
@@ -595,20 +617,20 @@ const runSequence = Effect.fnUntraced(
           Predicate.isTagged(stateBefore.accountWrite, "Pending");
 
         const repeats = Option.exists(
-          previous,
-          ({ command, accepted }) => accepted && sameCommand(command, current.command),
+          maybePrevious,
+          (prev) => prev.accepted && sameCommand(prev.command, current.command),
         );
 
         if (repeats && !pendingSubmit && recorded.length > 0) {
           return yield* broken(laws.repeat, `${current.command._tag} ${what}`);
         }
 
-        previous = Option.some({ command: current.command, accepted: Option.isSome(outcome) });
+        maybePrevious = Option.some({ command: current.command, accepted: Option.isSome(maybeOutcome) });
       } else {
-        previous = Option.none();
+        maybePrevious = Option.none();
       }
 
-      Option.match(outcome, {
+      Option.match(maybeOutcome, {
         onNone: () => undefined,
         onSome: (committed) => {
           version = committed.version;
@@ -628,11 +650,11 @@ const runSequence = Effect.fnUntraced(
       state = yield* onboardings.get(sam);
       reached.add(state._tag);
 
-      const shown = yield* progress
+      const maybeShown = yield* progress
         .get(ClientOnboarding.ref(sam))
         .pipe(Effect.mapError(() => broken(laws.view, "the View read timed out")));
 
-      const agrees = Option.match(shown, {
+      const agrees = Option.match(maybeShown, {
         onNone: () => version === 0,
         onSome: (viewed) => version > 0 && sameState(viewed, state),
       });
@@ -640,7 +662,7 @@ const runSequence = Effect.fnUntraced(
       if (!agrees) {
         return yield* broken(
           laws.view,
-          `the View shows ${Option.match(shown, { onNone: () => "nothing", onSome: (viewed) => Formatter.format(viewed) })}, the aggregate ${Formatter.format(state)}`,
+          `the View shows ${Option.match(maybeShown, { onNone: () => "nothing", onSome: (viewed) => Formatter.format(viewed) })}, the aggregate ${Formatter.format(state)}`,
         );
       }
     }
@@ -650,11 +672,14 @@ const runSequence = Effect.fnUntraced(
   Effect.scoped,
   // A defect outside a step's send, such as a settle that never idles or a stored state that no longer decodes, would
   // otherwise skip checkEffect's shrink and report. As a law, it is shrunk and printed like any other.
-  (run, _steps, _reached, trace) =>
+  (run, _steps, params) =>
     Effect.catchDefect(run, (defect) =>
-      Effect.fail(
-        LawBroken.make({ law: laws.died, step: trace.length, detail: Cause.pretty(Cause.die(defect)), trace }),
-      ),
+      LawBroken.make({
+        law: laws.died,
+        step: params.trace.length,
+        detail: Cause.pretty(Cause.die(defect)),
+        trace: params.trace,
+      }),
     ),
 );
 
@@ -677,68 +702,77 @@ const showSequence = (shrunk: ReadonlyArray<Step>, trace: ReadonlyArray<string>)
 const showFailure = (failure: Arbitrary.PropertyFailure<LawBroken>, shrunk: ReadonlyArray<Step>) =>
   Match.valueTags(failure, {
     ReturnedFalse: () => ["The property returned false", "Shrunk sequence:", ...showSequence(shrunk, [])],
-    PropertyError: ({ error: { law, step: at, detail, trace } }) => [
-      `Law broken: ${law}`,
-      at === 0 ? `Before the first step: ${detail}` : `At step ${at}: ${detail}`,
-      "Shrunk sequence:",
-      ...showSequence(shrunk, trace),
-    ],
+    PropertyError: (propertyError) => {
+      const { law, step, detail, trace } = propertyError.error;
+
+      return [
+        `Law broken: ${law}`,
+        step === 0 ? `Before the first step: ${detail}` : `At step ${step}: ${detail}`,
+        "Shrunk sequence:",
+        ...showSequence(shrunk, trace),
+      ];
+    },
   });
 
-const report = (result: Arbitrary.CheckResult<ReadonlyArray<Step>, LawBroken>, { seed, runs, replaying }: Search) =>
+const report = (result: Arbitrary.CheckResult<ReadonlyArray<Step>, LawBroken>, search: Search) =>
   Match.valueTags(result, {
     Passed: () => undefined,
     Exhausted: (exhausted) => Arbitrary.formatCheckFailure(exhausted),
     // A replayed failure that now keeps every law has been fixed.
     ReplayMismatch: (mismatch) =>
       mismatch.reason === "PropertyPassed" ? undefined : Arbitrary.formatCheckFailure(mismatch),
-    Falsified: ({ failure, runs: run, shrinks, shrunkInput, replay }) =>
-      Array.join(
+    Falsified: (falsified) => {
+      const { failure, runs, shrinks, shrunkInput, replay } = falsified;
+
+      return Array.join(
         [
-          replaying
+          search.replaying
             ? "The replayed onboarding model run failed again."
-            : `The onboarding model failed on run ${run} of ${runs}, seed ${seed}, shrunk ${shrinks} times.`,
+            : `The onboarding model failed on run ${runs} of ${search.runs}, seed ${search.seed}, shrunk ${shrinks} times.`,
           ...showFailure(failure, shrunkInput),
           `Replay: ${replayCommand(replay)}`,
         ],
         "\n",
-      ),
+      );
+    },
   });
 
-describe("ClientOnboarding as a model", () => {
-  it.effect(
-    "keeps seven laws over generated command sequences",
-    () =>
-      Effect.gen(function* () {
-        const seed = yield* Config.Int("ONBOARDING_MODEL_SEED").pipe(Config.withDefault(defaultSeed));
-        const runs = yield* Config.Int("ONBOARDING_MODEL_RUNS").pipe(Config.withDefault(defaultRuns));
-        const replay = yield* Config.option(Config.String("ONBOARDING_MODEL_REPLAY"));
-        const reached = new Set<string>();
+it.effect(
+  "keeps seven laws over generated command sequences",
+  () =>
+    Effect.gen(function* () {
+      const seed = yield* Config.schema(Schema.Int, "ONBOARDING_MODEL_SEED").pipe(Config.withDefault(defaultSeed));
 
-        const result = yield* Arbitrary.checkEffect(sequences, (steps) => runSequence(steps, reached, []), {
-          seed,
-          runs,
-          size: 80,
-          maxShrinks: 500,
-          replay: Option.getOrUndefined(replay),
-        });
+      const runs = yield* Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), "ONBOARDING_MODEL_RUNS").pipe(
+        Config.withDefault(defaultRuns),
+      );
 
-        const failure = report(result, { seed, runs, replaying: Option.isSome(replay) });
+      const maybeReplay = yield* Config.option(Config.String("ONBOARDING_MODEL_REPLAY"));
+      const reached = new Set<string>();
 
-        if (failure !== undefined) {
-          assert.fail(failure);
-        }
+      const result = yield* Arbitrary.checkEffect(sequences, (steps) => runSequence(steps, { reached, trace: [] }), {
+        seed,
+        runs,
+        size: 80,
+        maxShrinks: 500,
+        replay: Option.getOrUndefined(maybeReplay),
+      });
 
-        // A run that never reaches a state checks no law in it, so a search must reach every one.
-        if (Option.isSome(replay)) {
-          return;
-        }
+      const failure = report(result, { seed, runs, replaying: Option.isSome(maybeReplay) });
 
-        expect(
-          Array.filter(allStates, (tag) => !reached.has(tag)),
-          `no law broke, but the runs of seed ${seed} never reached these states; raise ONBOARDING_MODEL_RUNS to search further`,
-        ).toStrictEqual([]);
-      }),
-    60_000,
-  );
-});
+      if (failure !== undefined) {
+        assert.fail(failure);
+      }
+
+      // A run that never reaches a state checks no law in it, so a search must reach every one.
+      if (Option.isSome(maybeReplay)) {
+        return;
+      }
+
+      expect(
+        Array.filter(allStates, (tag) => !reached.has(tag)),
+        `no law broke, but the runs of seed ${seed} never reached these states; raise ONBOARDING_MODEL_RUNS to search further`,
+      ).toStrictEqual([]);
+    }),
+  60_000,
+);

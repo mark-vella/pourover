@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -110,7 +111,7 @@ const capabilityOf = (capability: Capability) => {
   return Effect.all(
     {
       ingress: composeClientMaintenance({ credentialId: ownerId, expiresAt }),
-      key: Effect.map(ClientMaintenanceKey, ({ text }) => text),
+      key: Effect.map(ClientMaintenanceKey, (key) => key.text),
     },
     { concurrency: 1 },
   );
@@ -118,7 +119,7 @@ const capabilityOf = (capability: Capability) => {
 
 const stackName = "PouroverClientMaintenanceCli";
 
-const stackWith = ({ record, capability }: Settings) =>
+const stackWith = (settings: Settings) =>
   Alchemy.Stack(
     stackName,
     { providers: cloudflareDomainProviders, state: Alchemy.localState() },
@@ -128,7 +129,7 @@ const stackWith = ({ record, capability }: Settings) =>
           auth: AuthWorker,
           onboarding: OnboardingWorker,
           api: ApiWorker,
-          maintenance: capabilityOf(capability),
+          maintenance: capabilityOf(settings.capability),
         },
         { concurrency: 1 },
       ).pipe(
@@ -144,7 +145,7 @@ const stackWith = ({ record, capability }: Settings) =>
       yield* auth.bind`${ACCOUNT_WRITE_KEY}`({ env: { [ACCOUNT_WRITE_KEY]: accountWriteKey.text } });
       yield* onboarding.bind`${ACCOUNT_WRITE_KEY}`({ env: { [ACCOUNT_WRITE_KEY]: accountWriteKey.text } });
 
-      if (record) {
+      if (settings.record) {
         yield* onboarding.bind`${ACCOUNT_RESOLUTION}`(plainText(ACCOUNT_RESOLUTION, "record"));
       }
 
@@ -214,7 +215,9 @@ const runCli = Effect.fnUntraced(function* (args: ReadonlyArray<string>, transpo
 
   const http = yield* cliTransport;
 
-  const exit = yield* Command.runWith(clientMaintenanceCommand, { version: "0.0.0" })(args).pipe(
+  const exit = yield* Function.pipe(
+    args,
+    Command.runWith(clientMaintenanceCommand, { version: "0.0.0" }),
     Effect.updateService(Console.Console, (current) =>
       Object.assign(Object.create(current), {
         log: (...parts: ReadonlyArray<unknown>) => stderr.push(Array.join(Array.map(parts, globalThis.String), " ")),
@@ -312,25 +315,34 @@ const clientAs = Effect.fnUntraced(function* (gateway: string, userId: string) {
   return yield* Effect.provideContext(ClientOnboardingApi.client, protocol);
 });
 
-const outcomeOf = (state: ClientOnboardingState | null) =>
-  state === null
-    ? "none"
-    : Predicate.isTagged(state, "Finishing")
-      ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
-      : state._tag;
+const outcomeOf = (state: ClientOnboardingState | null) => {
+  if (state === null) {
+    return "none";
+  }
+
+  return Predicate.isTagged(state, "Finishing")
+    ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
+    : state._tag;
+};
 
 type Receipt = { readonly stream: string; readonly version: number };
 
-const stateOf = Effect.fnUntraced(function* (gateway: string, userId: string, atLeast?: Receipt) {
-  const client = yield* clientAs(gateway, userId);
-  const state = yield* client.ClientProgress.get(UserId.make(userId), atLeast === undefined ? {} : { atLeast });
+const stateOf = Effect.fnUntraced(function* (input: {
+  readonly gateway: string;
+  readonly userId: string;
+  readonly atLeast?: Receipt | undefined;
+}) {
+  const client = yield* clientAs(input.gateway, input.userId);
 
-  return outcomeOf(state);
+  return yield* client.ClientProgress.get(
+    UserId.make(input.userId),
+    input.atLeast === undefined ? {} : { atLeast: input.atLeast },
+  ).pipe(Effect.map(outcomeOf));
 });
 
-const settledState = (gateway: string, userId: string, until: string) =>
-  stateOf(gateway, userId).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("250 millis"), until: (outcome) => outcome === until }),
+const settledState = (input: { readonly gateway: string; readonly userId: string; readonly until: string }) =>
+  stateOf({ gateway: input.gateway, userId: input.userId }).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("250 millis"), until: (outcome) => outcome === input.until }),
     Effect.timeout("30 seconds"),
   );
 
@@ -344,7 +356,7 @@ const requireResolution = Effect.fnUntraced(function* (gateway: string, userId: 
   yield* client.AcceptTerms({ userId: target });
   yield* client.Submit({ userId: target });
 
-  return yield* settledState(gateway, userId, "ResolutionRequired 1");
+  return yield* settledState({ gateway, userId, until: "ResolutionRequired 1" });
 });
 
 const writesOf = (gateway: string, userId: string) =>
@@ -354,50 +366,55 @@ const writesOf = (gateway: string, userId: string) =>
     Effect.map((writes) => Array.filter(writes, (written) => written === userId).length),
   );
 
-const ownerFiles = Effect.fnUntraced(function* (
-  name: string,
-  ingress: string,
-  credential: string,
-  root: Effect.Effect<string, Config.ConfigError> = ownerDirectory,
-) {
+const ownerFiles = Effect.fnUntraced(function* (input: {
+  readonly name: string;
+  readonly ingress: string;
+  readonly credential: string;
+  readonly root?: Effect.Effect<string, Config.ConfigError> | undefined;
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const parent = yield* root;
-  const directory = path.join(parent, name);
+  const parent = yield* input.root ?? ownerDirectory;
+  const directory = path.join(parent, input.name);
   const at = (file: string) => path.join(directory, file);
 
   yield* fs.makeDirectory(directory, { recursive: true });
-  const deployment = yield* encodeJson({ url: ingress, stage: "local_r1t3" });
+  const deployment = yield* encodeJson({ url: input.ingress, stage: "local_r1t3" });
 
   yield* fs.writeFileString(at("deployment.json"), deployment);
-  yield* fs.writeFileString(at("credential"), `${credential}\n`, { mode: 0o600 });
-  keysGiven.push(credential);
+  yield* fs.writeFileString(at("credential"), `${input.credential}\n`, { mode: 0o600 });
+  keysGiven.push(input.credential);
 
-  const prepare = (userId: string, action: "retry" | "abandon", attempt: number, request: string) =>
+  const prepare = (options: {
+    readonly userId: string;
+    readonly action: "retry" | "abandon";
+    readonly attempt: number;
+    readonly request: string;
+  }) =>
     runCli([
       "prepare",
       "--deployment",
       at("deployment.json"),
       "--target",
-      userId,
+      options.userId,
       "--action",
-      action,
+      options.action,
       "--expected-attempt",
-      `${attempt}`,
+      `${options.attempt}`,
       "--request-file",
-      request,
+      options.request,
     ]);
 
-  const sendArgs = (request: string, receipt: string) => [
+  const sendArgs = (options: { readonly request: string; readonly receipt: string }) => [
     "send",
     "--deployment",
     at("deployment.json"),
     "--request-file",
-    request,
+    options.request,
     "--credential-file",
     at("credential"),
     "--receipt-file",
-    receipt,
+    options.receipt,
   ];
 
   const inspect = Effect.fnUntraced(function* (userId: string) {
@@ -419,20 +436,22 @@ const ownerFiles = Effect.fnUntraced(function* (
   return { at, prepare, sendArgs, inspect };
 });
 
-const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeJsonObject = Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject));
+
+const decodeReceipt = Schema.decodeEffect(MaintenanceReceipt.pipe(Schema.toCodecJson, Schema.fromJsonString));
 
 const readJson = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(file);
 
-  return yield* Schema.decodeEffect(JsonObject)(text);
+  return yield* decodeJsonObject(text);
 });
 
 const readReceipt = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const text = yield* fs.readFileString(file);
 
-  return yield* Schema.decodeEffect(MaintenanceReceipt.pipe(Schema.toCodecJson, Schema.fromJsonString))(text);
+  return yield* decodeReceipt(text);
 });
 
 const fileFacts = Effect.fnUntraced(function* (file: string) {
@@ -470,7 +489,7 @@ test(
   "prepare, inspect and send a retry and an abandon through the real ingress, and save literal 0600 receipts",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
-    const owner = yield* ownerFiles("happy", ingress, Redacted.value(maintenanceKey));
+    const owner = yield* ownerFiles({ name: "happy", ingress, credential: Redacted.value(maintenanceKey) });
 
     const required = yield* Effect.all(
       [requireResolution(gateway, "u-cli-retry"), requireResolution(gateway, "u-cli-abandon")],
@@ -478,12 +497,31 @@ test(
     );
 
     const inspectedBefore = yield* owner.inspect("u-cli-retry");
-    const preparedRetry = yield* owner.prepare("u-cli-retry", "retry", 1, owner.at("retry.request.json"));
-    const preparedAbandon = yield* owner.prepare("u-cli-abandon", "abandon", 1, owner.at("abandon.request.json"));
-    const retried = yield* runCli(owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.receipt.json")));
-    const abandoned = yield* runCli(owner.sendArgs(owner.at("abandon.request.json"), owner.at("abandon.receipt.json")));
-    const retryState = yield* settledState(gateway, "u-cli-retry", "ResolutionRequired 2");
-    const abandonState = yield* settledState(gateway, "u-cli-abandon", "Abandoned 1");
+
+    const preparedRetry = yield* owner.prepare({
+      userId: "u-cli-retry",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("retry.request.json"),
+    });
+
+    const preparedAbandon = yield* owner.prepare({
+      userId: "u-cli-abandon",
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("abandon.request.json"),
+    });
+
+    const retried = yield* runCli(
+      owner.sendArgs({ request: owner.at("retry.request.json"), receipt: owner.at("retry.receipt.json") }),
+    );
+
+    const abandoned = yield* runCli(
+      owner.sendArgs({ request: owner.at("abandon.request.json"), receipt: owner.at("abandon.receipt.json") }),
+    );
+
+    const retryState = yield* settledState({ gateway, userId: "u-cli-retry", until: "ResolutionRequired 2" });
+    const abandonState = yield* settledState({ gateway, userId: "u-cli-abandon", until: "Abandoned 1" });
     const inspectedAfter = yield* owner.inspect("u-cli-retry");
     const retryRequest = yield* readJson(owner.at("retry.request.json"));
     const abandonRequest = yield* readJson(owner.at("abandon.request.json"));
@@ -580,13 +618,28 @@ test(
   "restart phase 1: a retry is decided, and its request and receipt files are kept for a later runtime",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
-    const owner = yield* ownerFiles("restart", ingress, Redacted.value(maintenanceKey), restartDirectory);
+
+    const owner = yield* ownerFiles({
+      name: "restart",
+      ingress,
+      credential: Redacted.value(maintenanceKey),
+      root: restartDirectory,
+    });
 
     yield* requireResolution(gateway, "u-cli-restart");
 
-    const prepared = yield* owner.prepare("u-cli-restart", "retry", 1, owner.at("retry.request.json"));
-    const sent = yield* runCli(owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.receipt.json")));
-    const state = yield* settledState(gateway, "u-cli-restart", "ResolutionRequired 2");
+    const prepared = yield* owner.prepare({
+      userId: "u-cli-restart",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("retry.request.json"),
+    });
+
+    const sent = yield* runCli(
+      owner.sendArgs({ request: owner.at("retry.request.json"), receipt: owner.at("retry.receipt.json") }),
+    );
+
+    const state = yield* settledState({ gateway, userId: "u-cli-restart", until: "ResolutionRequired 2" });
     const receipt = yield* fileFacts(owner.at("retry.receipt.json"));
 
     expect({
@@ -609,21 +662,32 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const fs = yield* FileSystem.FileSystem;
-    const owner = yield* ownerFiles("restart", ingress, Redacted.value(maintenanceKey), restartDirectory);
+
+    const owner = yield* ownerFiles({
+      name: "restart",
+      ingress,
+      credential: Redacted.value(maintenanceKey),
+      root: restartDirectory,
+    });
+
     const request = yield* fs.readFileString(owner.at("retry.request.json"));
     const original = yield* fs.readFileString(owner.at("retry.receipt.json"));
-    const stateBefore = yield* stateOf(gateway, "u-cli-restart").pipe(untilReachable);
+    const stateBefore = yield* stateOf({ gateway, userId: "u-cli-restart" }).pipe(untilReachable);
 
     const inspected = yield* owner
       .inspect("u-cli-restart")
-      .pipe(Effect.repeat({ schedule: Schedule.spaced("1 second"), until: ({ code }) => code === 0, times: 30 }));
+      .pipe(Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (run) => run.code === 0, times: 30 }));
 
     const writesBefore = yield* writesOf(gateway, "u-cli-restart");
-    const resent = yield* runCli(owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.resent.receipt.json")));
+
+    const resent = yield* runCli(
+      owner.sendArgs({ request: owner.at("retry.request.json"), receipt: owner.at("retry.resent.receipt.json") }),
+    );
+
     const replayed = yield* fs.readFileString(owner.at("retry.resent.receipt.json"));
     const requestAfter = yield* fs.readFileString(owner.at("retry.request.json"));
     const writesAfter = yield* writesOf(gateway, "u-cli-restart");
-    const observedState = yield* stateOf(gateway, "u-cli-restart");
+    const observedState = yield* stateOf({ gateway, userId: "u-cli-restart" });
 
     expect({
       stateBefore,
@@ -650,17 +714,37 @@ test(
   "an answer lost after the commit is unconfirmed, and the unchanged resend gets the original receipt with no second decision",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
-    const owner = yield* ownerFiles("lost", ingress, Redacted.value(maintenanceKey));
+    const owner = yield* ownerFiles({ name: "lost", ingress, credential: Redacted.value(maintenanceKey) });
 
     yield* Effect.all(
       [requireResolution(gateway, "u-cli-lost-retry"), requireResolution(gateway, "u-cli-lost-abandon")],
       { concurrency: 1 },
     );
-    yield* owner.prepare("u-cli-lost-retry", "retry", 1, owner.at("retry.request.json"));
-    yield* owner.prepare("u-cli-lost-abandon", "abandon", 1, owner.at("abandon.request.json"));
 
-    const retryArgs = owner.sendArgs(owner.at("retry.request.json"), owner.at("retry.receipt.json"));
-    const abandonArgs = owner.sendArgs(owner.at("abandon.request.json"), owner.at("abandon.receipt.json"));
+    yield* owner.prepare({
+      userId: "u-cli-lost-retry",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("retry.request.json"),
+    });
+
+    yield* owner.prepare({
+      userId: "u-cli-lost-abandon",
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("abandon.request.json"),
+    });
+
+    const retryArgs = owner.sendArgs({
+      request: owner.at("retry.request.json"),
+      receipt: owner.at("retry.receipt.json"),
+    });
+
+    const abandonArgs = owner.sendArgs({
+      request: owner.at("abandon.request.json"),
+      receipt: owner.at("abandon.receipt.json"),
+    });
+
     const lostRetry = yield* runCli(retryArgs, dropAnswerAfterCommit);
     const lostAbandon = yield* runCli(abandonArgs, dropAnswerAfterCommit);
 
@@ -669,8 +753,8 @@ test(
       { concurrency: 1 },
     );
 
-    const retryState = yield* settledState(gateway, "u-cli-lost-retry", "ResolutionRequired 2");
-    const abandonState = yield* settledState(gateway, "u-cli-lost-abandon", "Abandoned 1");
+    const retryState = yield* settledState({ gateway, userId: "u-cli-lost-retry", until: "ResolutionRequired 2" });
+    const abandonState = yield* settledState({ gateway, userId: "u-cli-lost-abandon", until: "Abandoned 1" });
     const writesBefore = yield* writesOf(gateway, "u-cli-lost-retry");
     const resentAt = yield* DateTime.now;
     const resentRetry = yield* runCli(retryArgs);
@@ -687,8 +771,8 @@ test(
     );
 
     const writesAfterResend = yield* writesOf(gateway, "u-cli-lost-retry");
-    const finalRetryState = yield* stateOf(gateway, "u-cli-lost-retry");
-    const finalAbandonState = yield* stateOf(gateway, "u-cli-lost-abandon");
+    const finalRetryState = yield* stateOf({ gateway, userId: "u-cli-lost-retry" });
+    const finalAbandonState = yield* stateOf({ gateway, userId: "u-cli-lost-abandon" });
 
     expect({
       lost: [
@@ -731,20 +815,26 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const fs = yield* FileSystem.FileSystem;
-    const owner = yield* ownerFiles("happy", ingress, Redacted.value(maintenanceKey));
+    const owner = yield* ownerFiles({ name: "happy", ingress, credential: Redacted.value(maintenanceKey) });
     const original = yield* fs.readFileString(owner.at("retry.request.json"));
-    const asAbandon = String.replace('"action":"retry"', '"action":"abandon"')(original);
-    const asAttempt2 = String.replace('"expectedAttempt":1', '"expectedAttempt":2')(original);
+    const asAbandon = Function.pipe(original, String.replace('"action":"retry"', '"action":"abandon"'));
+    const asAttempt2 = Function.pipe(original, String.replace('"expectedAttempt":1', '"expectedAttempt":2'));
 
     yield* fs.writeFileString(owner.at("conflict-action.request.json"), asAbandon, { mode: 0o600 });
     yield* fs.writeFileString(owner.at("conflict-attempt.request.json"), asAttempt2, { mode: 0o600 });
 
     const byAction = yield* runCli(
-      owner.sendArgs(owner.at("conflict-action.request.json"), owner.at("conflict-action.receipt.json")),
+      owner.sendArgs({
+        request: owner.at("conflict-action.request.json"),
+        receipt: owner.at("conflict-action.receipt.json"),
+      }),
     );
 
     const byAttempt = yield* runCli(
-      owner.sendArgs(owner.at("conflict-attempt.request.json"), owner.at("conflict-attempt.receipt.json")),
+      owner.sendArgs({
+        request: owner.at("conflict-attempt.request.json"),
+        receipt: owner.at("conflict-attempt.receipt.json"),
+      }),
     );
 
     // beta.88 refuses another input under a sent command id before any decision, so the answer names only the id
@@ -755,7 +845,7 @@ test(
 
     const conflictActionFacts = yield* fileFacts(owner.at("conflict-action.receipt.json"));
     const conflictAttemptFacts = yield* fileFacts(owner.at("conflict-attempt.receipt.json"));
-    const observedRetryState = yield* stateOf(gateway, "u-cli-retry");
+    const observedRetryState = yield* stateOf({ gateway, userId: "u-cli-retry" });
     const observedRetryWrites = yield* writesOf(gateway, "u-cli-retry");
 
     expect({
@@ -785,8 +875,8 @@ test(
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const key = Redacted.value(maintenanceKey);
-    const owner = yield* ownerFiles("unconfirmed", ingress, key);
-    const closed = yield* ownerFiles("closed", "http://localhost:9", key);
+    const owner = yield* ownerFiles({ name: "unconfirmed", ingress, credential: key });
+    const closed = yield* ownerFiles({ name: "closed", ingress: "http://localhost:9", credential: key });
 
     yield* Effect.all(
       [
@@ -797,17 +887,40 @@ test(
       { concurrency: 1 },
     );
 
-    yield* owner.prepare("u-cli-defect-pre", "abandon", 1, owner.at("pre.request.json"));
-    yield* owner.prepare("u-cli-defect-post", "abandon", 1, owner.at("post.request.json"));
-    yield* owner.prepare("u-cli-deadline", "abandon", 1, owner.at("deadline.request.json"));
-    yield* closed.prepare("u-cli-deadline", "abandon", 1, closed.at("closed.request.json"));
+    yield* owner.prepare({
+      userId: "u-cli-defect-pre",
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("pre.request.json"),
+    });
 
-    const preArgs = owner.sendArgs(owner.at("pre.request.json"), owner.at("pre.receipt.json"));
-    const postArgs = owner.sendArgs(owner.at("post.request.json"), owner.at("post.receipt.json"));
+    yield* owner.prepare({
+      userId: "u-cli-defect-post",
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("post.request.json"),
+    });
+
+    yield* owner.prepare({
+      userId: "u-cli-deadline",
+      action: "abandon",
+      attempt: 1,
+      request: owner.at("deadline.request.json"),
+    });
+
+    yield* closed.prepare({
+      userId: "u-cli-deadline",
+      action: "abandon",
+      attempt: 1,
+      request: closed.at("closed.request.json"),
+    });
+
+    const preArgs = owner.sendArgs({ request: owner.at("pre.request.json"), receipt: owner.at("pre.receipt.json") });
+    const postArgs = owner.sendArgs({ request: owner.at("post.request.json"), receipt: owner.at("post.receipt.json") });
     const pre = yield* runCli(preArgs, defectBeforeCommit);
-    const preState = yield* stateOf(gateway, "u-cli-defect-pre");
+    const preState = yield* stateOf({ gateway, userId: "u-cli-defect-pre" });
     const post = yield* runCli(postArgs, defectAfterCommit);
-    const postState = yield* settledState(gateway, "u-cli-defect-post", "Abandoned 1");
+    const postState = yield* settledState({ gateway, userId: "u-cli-defect-post", until: "Abandoned 1" });
     const http = yield* cliTransport;
 
     const deadline = yield* send({
@@ -820,10 +933,10 @@ test(
 
     printed.push(deadline.message);
 
-    const deadlineState = yield* settledState(gateway, "u-cli-deadline", "Abandoned 1");
+    const deadlineState = yield* settledState({ gateway, userId: "u-cli-deadline", until: "Abandoned 1" });
 
     const transport = yield* runCli(
-      closed.sendArgs(closed.at("closed.request.json"), closed.at("closed.receipt.json")),
+      closed.sendArgs({ request: closed.at("closed.request.json"), receipt: closed.at("closed.receipt.json") }),
     );
 
     const receiptsAfterFaults = yield* Effect.all(
@@ -840,13 +953,13 @@ test(
     const resentPost = yield* runCli(postArgs);
 
     const resentDeadline = yield* runCli(
-      owner.sendArgs(owner.at("deadline.request.json"), owner.at("deadline.receipt.json")),
+      owner.sendArgs({ request: owner.at("deadline.request.json"), receipt: owner.at("deadline.receipt.json") }),
     );
 
-    const outputs = Array.flatMap([pre, post, transport], ({ stdout, stderr }) => [stdout, stderr]);
+    const outputs = Array.flatMap([pre, post, transport], (run) => [run.stdout, run.stderr]);
 
     const leaked = Array.filter([canaries.profile, canaries.email, key], (canary) =>
-      Array.some([...outputs, deadline.message], (text) => String.includes(canary)(text)),
+      Array.some([...outputs, deadline.message], (text) => Function.pipe(text, String.includes(canary))),
     );
 
     expect({
@@ -857,7 +970,9 @@ test(
       receiptsAfterFaults,
       faultCarriedCanaries: Array.some(
         faultBodies,
-        (body) => String.includes(canaries.profile)(body) && String.includes(canaries.email)(body),
+        (body) =>
+          Function.pipe(body, String.includes(canaries.profile)) &&
+          Function.pipe(body, String.includes(canaries.email)),
       ),
       leaked,
       resent: [resentPre.code, resentPost.code, resentDeadline.code],
@@ -889,19 +1004,49 @@ test(
   "a stale attempt and a missing target are not applied, a wrong key is refused at the entry, a missing key is refused before sending, and none records anything",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
-    const owner = yield* ownerFiles("refusals", ingress, Redacted.value(maintenanceKey));
-    const wrong = yield* ownerFiles("wrong-key", ingress, canaries.wrongKey);
-    const noKey = yield* ownerFiles("no-key", ingress, "");
+    const owner = yield* ownerFiles({ name: "refusals", ingress, credential: Redacted.value(maintenanceKey) });
+    const wrong = yield* ownerFiles({ name: "wrong-key", ingress, credential: canaries.wrongKey });
+    const noKey = yield* ownerFiles({ name: "no-key", ingress, credential: "" });
 
     yield* requireResolution(gateway, "u-cli-later");
-    yield* owner.prepare("u-cli-retry", "retry", 1, owner.at("stale.request.json"));
-    yield* owner.prepare("u-cli-never", "retry", 1, owner.at("missing.request.json"));
-    yield* owner.prepare("u-cli-later", "retry", 1, owner.at("later.request.json"));
 
-    const stale = yield* runCli(owner.sendArgs(owner.at("stale.request.json"), owner.at("stale.receipt.json")));
-    const missing = yield* runCli(owner.sendArgs(owner.at("missing.request.json"), owner.at("missing.receipt.json")));
-    const wrongKey = yield* runCli(wrong.sendArgs(owner.at("later.request.json"), owner.at("later.receipt.json")));
-    const noKeySent = yield* runCli(noKey.sendArgs(owner.at("later.request.json"), owner.at("later.receipt.json")));
+    yield* owner.prepare({
+      userId: "u-cli-retry",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("stale.request.json"),
+    });
+
+    yield* owner.prepare({
+      userId: "u-cli-never",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("missing.request.json"),
+    });
+
+    yield* owner.prepare({
+      userId: "u-cli-later",
+      action: "retry",
+      attempt: 1,
+      request: owner.at("later.request.json"),
+    });
+
+    const stale = yield* runCli(
+      owner.sendArgs({ request: owner.at("stale.request.json"), receipt: owner.at("stale.receipt.json") }),
+    );
+
+    const missing = yield* runCli(
+      owner.sendArgs({ request: owner.at("missing.request.json"), receipt: owner.at("missing.receipt.json") }),
+    );
+
+    const wrongKey = yield* runCli(
+      wrong.sendArgs({ request: owner.at("later.request.json"), receipt: owner.at("later.receipt.json") }),
+    );
+
+    const noKeySent = yield* runCli(
+      noKey.sendArgs({ request: owner.at("later.request.json"), receipt: owner.at("later.receipt.json") }),
+    );
+
     const never = yield* owner.inspect("u-cli-never");
 
     const observedReceipts = yield* Effect.all(
@@ -913,8 +1058,8 @@ test(
       { concurrency: 1 },
     );
 
-    const retryState = yield* stateOf(gateway, "u-cli-retry");
-    const laterState = yield* stateOf(gateway, "u-cli-later");
+    const retryState = yield* stateOf({ gateway, userId: "u-cli-retry" });
+    const laterState = yield* stateOf({ gateway, userId: "u-cli-later" });
     const retryWrites = yield* writesOf(gateway, "u-cli-retry");
     const laterWrites = yield* writesOf(gateway, "u-cli-later");
 
@@ -969,17 +1114,26 @@ test(
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const fs = yield* FileSystem.FileSystem;
     const oldKey = Redacted.value(maintenanceKey);
-    const owner = yield* ownerFiles("refusals", ingress, oldKey);
-    const happy = yield* ownerFiles("happy", ingress, oldKey);
-    const laterArgs = owner.sendArgs(owner.at("later.request.json"), owner.at("later.receipt.json"));
-    const probeArgs = owner.sendArgs(owner.at("missing.request.json"), owner.at("probe.receipt.json"));
+    const owner = yield* ownerFiles({ name: "refusals", ingress, credential: oldKey });
+    const happy = yield* ownerFiles({ name: "happy", ingress, credential: oldKey });
+
+    const laterArgs = owner.sendArgs({
+      request: owner.at("later.request.json"),
+      receipt: owner.at("later.receipt.json"),
+    });
+
+    const probeArgs = owner.sendArgs({
+      request: owner.at("missing.request.json"),
+      receipt: owner.at("probe.receipt.json"),
+    });
+
     const pidsBefore = yield* workerdPids;
 
     const servedWhen = (args: ReadonlyArray<string>, refusal: string) =>
       runCli(args).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("500 millis"),
-          until: ({ stderr }) => String.includes(refusal)(stderr),
+          until: (run) => Function.pipe(run.stderr, String.includes(refusal)),
           times: 60,
         }),
       );
@@ -1005,13 +1159,13 @@ test(
     const deleting = yield* clientAs(gateway, "u-cli-delete");
     const started = yield* deleting.StartOnboarding({ userId: UserId.make("u-cli-delete") }).pipe(untilReachable);
     const previewedWhileOff = yield* runCli(deleteArgs("u-cli-delete"));
-    const stateAfterPreview = yield* stateOf(gateway, "u-cli-delete", started);
+    const stateAfterPreview = yield* stateOf({ gateway, userId: "u-cli-delete", atLeast: started });
 
     const deletedWhileOff = yield* runCli(
       deleteArgs("u-cli-delete", "--confirm", "u-cli-delete", "--stage", "local_r1t3"),
     );
 
-    const deletedState = yield* settledState(gateway, "u-cli-delete", "Deleted");
+    const deletedState = yield* settledState({ gateway, userId: "u-cli-delete", until: "Deleted" });
 
     const nothingToDelete = yield* runCli(
       deleteArgs("u-cli-nobody", "--confirm", "u-cli-nobody", "--stage", "local_r1t3"),
@@ -1022,32 +1176,35 @@ test(
     const expired = yield* runCli(laterArgs);
 
     const expiredCommitted = yield* runCli(
-      owner.sendArgs(happy.at("retry.request.json"), owner.at("expired-committed.receipt.json")),
+      owner.sendArgs({
+        request: happy.at("retry.request.json"),
+        receipt: owner.at("expired-committed.receipt.json"),
+      }),
     );
 
-    const stateWhileRefused = yield* stateOf(gateway, "u-cli-later");
+    const stateWhileRefused = yield* stateOf({ gateway, userId: "u-cli-later" });
     const rotated = yield* deploy(stackWith({ record: true, capability: "rotated" }));
     const newKey = Redacted.value(rotated.maintenanceKey);
     const pidsAfter = yield* workerdPids;
-    const renewed = yield* ownerFiles("renewed", rotated.ingress, newKey);
+    const renewed = yield* ownerFiles({ name: "renewed", ingress: rotated.ingress, credential: newKey });
 
     const rotatedProbe = yield* servedWhen(
-      renewed.sendArgs(owner.at("missing.request.json"), renewed.at("probe.receipt.json")),
+      renewed.sendArgs({ request: owner.at("missing.request.json"), receipt: renewed.at("probe.receipt.json") }),
       "MaintenanceTargetMissing",
     );
 
     const oldKeyRefused = yield* runCli(laterArgs);
 
     const replayRetry = yield* runCli(
-      renewed.sendArgs(happy.at("retry.request.json"), renewed.at("retry.receipt.json")),
+      renewed.sendArgs({ request: happy.at("retry.request.json"), receipt: renewed.at("retry.receipt.json") }),
     );
 
     const replayAbandon = yield* runCli(
-      renewed.sendArgs(happy.at("abandon.request.json"), renewed.at("abandon.receipt.json")),
+      renewed.sendArgs({ request: happy.at("abandon.request.json"), receipt: renewed.at("abandon.receipt.json") }),
     );
 
     const firstAcceptance = yield* runCli(
-      renewed.sendArgs(owner.at("later.request.json"), renewed.at("later.receipt.json")),
+      renewed.sendArgs({ request: owner.at("later.request.json"), receipt: renewed.at("later.receipt.json") }),
     );
 
     const original = yield* Effect.all(
@@ -1060,9 +1217,9 @@ test(
       { concurrency: 1 },
     );
 
-    const renewedRetryState = yield* stateOf(gateway, "u-cli-retry");
-    const renewedAbandonState = yield* stateOf(gateway, "u-cli-abandon");
-    const settledLaterState = yield* settledState(gateway, "u-cli-later", "ResolutionRequired 2");
+    const renewedRetryState = yield* stateOf({ gateway, userId: "u-cli-retry" });
+    const renewedAbandonState = yield* stateOf({ gateway, userId: "u-cli-abandon" });
+    const settledLaterState = yield* settledState({ gateway, userId: "u-cli-later", until: "ResolutionRequired 2" });
     const renewedRetryWrites = yield* writesOf(gateway, "u-cli-retry");
     const renewedLaterWrites = yield* writesOf(gateway, "u-cli-later");
 
@@ -1138,12 +1295,14 @@ test(
 // may have dropped some, and the scan fails rather than read a narrowed log.
 const CAPTURE_LIMIT = 5_000;
 
-const workerdLogs = Effect.fnUntraced(function* () {
+const workerdLogs = Effect.gen(function* () {
   const captures = yield* workerLogs;
 
-  return yield* Effect.forEach(captures, ({ worker, read }) => Effect.map(read, (text) => ({ worker, text })), {
-    concurrency: 1,
-  });
+  return yield* Effect.forEach(
+    captures,
+    (capture) => Effect.map(capture.read, (text) => ({ worker: capture.worker, text })),
+    { concurrency: 1 },
+  );
 });
 
 test(
@@ -1167,13 +1326,18 @@ test(
     const files = Array.flatten(listings);
 
     const ownerTexts = yield* Effect.forEach(
-      Array.filter(files, (file) => String.endsWith(".request.json")(file) || String.endsWith(".receipt.json")(file)),
+      Array.filter(
+        files,
+        (file) =>
+          Function.pipe(file, String.endsWith(".request.json")) ||
+          Function.pipe(file, String.endsWith(".receipt.json")),
+      ),
       (file) => fs.readFileString(file),
       { concurrency: 1 },
     );
 
     const credentials = yield* Effect.forEach(
-      Array.filter(files, (file) => String.endsWith("credential")(file)),
+      Array.filter(files, (file) => Function.pipe(file, String.endsWith("credential"))),
       (file) => fs.readFileString(file),
       { concurrency: 1 },
     );
@@ -1181,22 +1345,30 @@ test(
     const client = yield* clientAs(gateway, "u-cli-retry");
     const stored = yield* client.ClientProgress.get(UserId.make("u-cli-retry"));
     const storedText = yield* encodeJson(stored);
-    const keys = Array.dedupe(Array.filter([Redacted.value(maintenanceKey), ...keysGiven], (key) => key !== ""));
+
+    const keys = Function.pipe(
+      [Redacted.value(maintenanceKey), ...keysGiven],
+      Array.filter((key) => key !== ""),
+      Array.dedupe,
+    );
 
     const hitsAmong = (canaryList: ReadonlyArray<string>) => (texts: ReadonlyArray<string>) =>
-      Array.filter(canaryList, (canary) => Array.some(texts, (text) => String.includes(canary)(text)));
+      Array.filter(canaryList, (canary) => Array.some(texts, (text) => Function.pipe(text, String.includes(canary))));
 
     const hits = hitsAmong([...keys, canaries.profile, canaries.email]);
 
-    const logs = yield* workerdLogs();
-    const logTexts = Array.map(logs, ({ text }) => text);
-    const logsHolding = (marker: string) => Array.filter(logs, ({ text }) => String.includes(marker)(text)).length;
+    const logs = yield* workerdLogs;
+    const logTexts = Array.map(logs, (entry) => entry.text);
+
+    const logsHolding = (marker: string) =>
+      Array.filter(logs, (entry) => Function.pipe(entry.text, String.includes(marker))).length;
 
     yield* Effect.logInfo("r1t3 workerd logs scanned").pipe(
       Effect.annotateLogs({
-        files: Array.join(
-          Array.map(logs, ({ worker, text }) => `${worker} ${String.split(text, "\n").length} lines`),
-          ", ",
+        files: Function.pipe(
+          logs,
+          Array.map((entry) => `${entry.worker} ${String.split(entry.text, "\n").length} lines`),
+          Array.join(", "),
         ),
       }),
     );
@@ -1208,15 +1380,16 @@ test(
       controls: {
         credentialHoldsKeys: Array.every(keys, (key) => hits(credentials).includes(key)),
         keysScanned: keys.length,
-        stateHoldsProfile: String.includes(canaries.profile)(storedText),
+        stateHoldsProfile: Function.pipe(storedText, String.includes(canaries.profile)),
         faultHeldEmail: hits(faultBodies),
       },
       workerdLogs: {
-        atCaptureLimit: Array.map(
-          Array.filter(logs, ({ text }) => String.split(text, "\n").length >= CAPTURE_LIMIT),
-          ({ worker }) => worker,
+        atCaptureLimit: Function.pipe(
+          logs,
+          Array.filter((entry) => String.split(entry.text, "\n").length >= CAPTURE_LIMIT),
+          Array.map((entry) => entry.worker),
         ),
-        keyOrProfileHits: hitsAmong([...keys, canaries.profile])(logTexts),
+        keyOrProfileHits: Function.pipe(logTexts, hitsAmong([...keys, canaries.profile])),
         bearer: Array.some(logTexts, (text) => /bearer/iu.test(text)),
         ownerAdmitted: logsHolding("credentialId: r1t3-owner\n") > 0,
         rotatedOwnerAdmitted: logsHolding("credentialId: r1t3-owner-2") > 0,

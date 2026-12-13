@@ -18,23 +18,7 @@ import { defaultTimings, heavyRunLockPath } from "./HeavyRunLock.ts";
 import { interruptOnHangup } from "./interruptOnHangup.ts";
 import { localSuites, runLocal } from "./LocalRun.ts";
 import { pushedRefs, verifyCommits } from "./LocalVerify.ts";
-import {
-  covered,
-  dirtyTree,
-  dockerUnavailable,
-  fullScenariosFailed,
-  gitFailed,
-  headUnlogged,
-  planBroken,
-  postgresNotStarted,
-  receiptMissing,
-  runAgain,
-  suiteCannotRun,
-  suiteFailed,
-  tagNotAtHead,
-  tagTreeDirty,
-  treeMoved,
-} from "./messages.ts";
+import * as Messages from "./messages.ts";
 import { checkPlan, writePlanView } from "./PlanReport.ts";
 import { ProofPostgres } from "./ProofPostgres.ts";
 import { runFullScenariosOnTag } from "./TagScenarios.ts";
@@ -53,20 +37,27 @@ const run = Command.make(
       Flag.withDescription("Also write a run record into docs/proof/runs and refresh docs/proof/plan.md, to commit"),
     ),
   },
-  Effect.fnUntraced(function* ({ record }) {
-    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(gitFailed)));
+  Effect.fnUntraced(function* (options) {
+    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(Messages.gitFailed)));
     const lockFile = yield* heavyRunLockPath();
 
-    yield* Effect.scoped(runLocal({ root, suites: localSuites, lockFile, timings: defaultTimings, record })).pipe(
+    yield* runLocal({
+      root,
+      suites: localSuites,
+      lockFile,
+      timings: defaultTimings,
+      record: options.record,
+    }).pipe(
+      Effect.scoped,
       Effect.catchTags({
-        DirtyTree: userError(dirtyTree),
-        DockerUnavailable: userError(dockerUnavailable),
-        GitCommandFailed: userError(gitFailed),
-        HeadUnlogged: userError(headUnlogged),
-        PostgresNotStarted: userError(postgresNotStarted),
-        SuiteCannotRun: userError(suiteCannotRun),
-        SuiteFailed: userError(suiteFailed),
-        TreeMoved: userError(treeMoved),
+        DirtyTree: userError(Messages.dirtyTree),
+        DockerUnavailable: userError(Messages.dockerUnavailable),
+        GitCommandFailed: userError(Messages.gitFailed),
+        HeadUnlogged: userError(Messages.headUnlogged),
+        PostgresNotStarted: userError(Messages.postgresNotStarted),
+        SuiteCannotRun: userError(Messages.suiteCannotRun),
+        SuiteFailed: userError(Messages.suiteFailed),
+        TreeMoved: userError(Messages.treeMoved),
       }),
     );
   }),
@@ -88,37 +79,41 @@ const verify = Command.make(
       ),
     ),
   },
-  Effect.fnUntraced(function* ({ pushed, remote }) {
-    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(gitFailed)));
+  Effect.fnUntraced(function* (options) {
+    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(Messages.gitFailed)));
     const stdio = yield* Stdio.Stdio;
 
-    const input = yield* pushed ? stdio.stdin.pipe(Stream.decodeText(), Stream.mkString) : Effect.succeed("");
-    const { commits, held, refs } = pushed ? pushedRefs(input) : { commits: ["HEAD"], held: [], refs: [] };
+    const input = yield* options.pushed ? stdio.stdin.pipe(Stream.decodeText(), Stream.mkString) : Effect.succeed("");
+    const { commits, held, refs } = options.pushed ? pushedRefs(input) : { commits: ["HEAD"], held: [], refs: [] };
 
-    const coverage = yield* verifyCommits({ root, commits, remote, held, refs }).pipe(
-      Effect.catchTags({ ReceiptMissing: userError(receiptMissing), GitCommandFailed: userError(gitFailed) }),
+    const coverage = yield* verifyCommits({ root, commits, remote: options.remote, held, refs }).pipe(
+      Effect.catchTags({
+        ReceiptMissing: userError(Messages.receiptMissing),
+        GitCommandFailed: userError(Messages.gitFailed),
+      }),
     );
 
-    yield* Console.error(covered(coverage));
+    yield* Console.error(Messages.covered(coverage));
   }),
-).pipe(Command.withDescription(`Refuse a commit with no passing local run. ${runAgain}`));
+).pipe(Command.withDescription(`Refuse a commit with no passing local run. ${Messages.runAgain}`));
 
 const scenariosOnTag = Command.make(
   "scenarios-on-tag",
   {},
   Effect.fnUntraced(function* () {
-    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(gitFailed)));
+    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(Messages.gitFailed)));
     const stdio = yield* Stdio.Stdio;
     const input = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString);
 
     const lockFile = yield* heavyRunLockPath();
 
-    yield* Effect.scoped(runFullScenariosOnTag({ root, input, lockFile, timings: defaultTimings })).pipe(
+    yield* runFullScenariosOnTag({ root, input, lockFile, timings: defaultTimings }).pipe(
+      Effect.scoped,
       Effect.catchTags({
-        FullScenariosFailed: userError(fullScenariosFailed),
-        GitCommandFailed: userError(gitFailed),
-        TagNotAtHead: userError(tagNotAtHead),
-        TagTreeDirty: userError(tagTreeDirty),
+        FullScenariosFailed: userError(Messages.fullScenariosFailed),
+        GitCommandFailed: userError(Messages.gitFailed),
+        TagNotAtHead: userError(Messages.tagNotAtHead),
+        TagTreeDirty: userError(Messages.tagTreeDirty),
       }),
     );
   }),
@@ -132,10 +127,13 @@ const planCheck = Command.make(
   "check",
   {},
   Effect.fnUntraced(function* () {
-    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(gitFailed)));
+    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(Messages.gitFailed)));
 
     yield* checkPlan({ root }).pipe(
-      Effect.catchTags({ PlanBroken: userError(planBroken), GitCommandFailed: userError(gitFailed) }),
+      Effect.catchTags({
+        PlanBroken: userError(Messages.planBroken),
+        GitCommandFailed: userError(Messages.gitFailed),
+      }),
     );
   }),
 ).pipe(
@@ -148,7 +146,7 @@ const planWrite = Command.make(
   "write",
   {},
   Effect.fnUntraced(function* () {
-    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(gitFailed)));
+    const root = yield* worktreeRoot().pipe(Effect.catchTag("GitCommandFailed", userError(Messages.gitFailed)));
 
     yield* writePlanView({ root });
   }),

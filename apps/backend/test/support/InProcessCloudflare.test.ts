@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as LogLevel from "effect/LogLevel";
@@ -31,22 +32,10 @@ import { ReminderOffsets } from "@pourover/onboarding/Client/ReminderOffsets";
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { UserId } from "@pourover/onboarding/UserId";
 
-import { ActorLookup } from "../../src/auth/ActorLookup.ts";
-import { AccountCaseAlertLive } from "../../src/onboarding/AccountCaseAlert.ts";
-import { composeOnboarding } from "../../src/onboarding/composeOnboarding.ts";
-import {
-  HostClock,
-  type HostOptions,
-  HostProcess,
-  HostQueues,
-  type HostQueuesService,
-  type HostedObject,
-  type QueueState,
-  layer as inProcessCloudflare,
-  layerHost,
-  layerPlatform,
-  layerWith,
-} from "./InProcessCloudflare.ts";
+import * as ActorLookupModule from "../../src/auth/ActorLookup.ts";
+import * as AccountCaseAlert from "../../src/onboarding/AccountCaseAlert.ts";
+import * as ComposeOnboarding from "../../src/onboarding/composeOnboarding.ts";
+import * as InProcessCloudflare from "./InProcessCloudflare.ts";
 
 const sam = UserId.make("u-sam");
 
@@ -65,7 +54,7 @@ const reminderDeliveryPolicy = "Onboarding.Domain/Onboarding.ReminderDeliveryPol
 
 /** One account write: what it does to the host as it starts, how long it takes on the virtual clock, and how it ends. */
 interface Write {
-  readonly during?: (queues: HostQueuesService) => Effect.Effect<void>;
+  readonly during?: ((queues: InProcessCloudflare.HostQueuesService) => Effect.Effect<void>) | undefined;
   readonly holdFor: number;
   readonly outcome: "failed" | "unwritable" | "ok";
 }
@@ -82,25 +71,55 @@ interface Delivery {
   readonly at: number;
   readonly deliveryKey: string;
   readonly outcome: "failed" | "ok";
-  readonly drains: QueueState["drains"];
+  readonly drains: InProcessCloudflare.QueueState["drains"];
 }
 
+/** One queue drain row with times counted relative to a test reference epoch. */
+interface TimedDrain {
+  readonly runAt: number;
+  readonly retryAt: number | null;
+  readonly attempts: number;
+}
+
+const timedLease = (from: number, lease: InProcessCloudflare.QueueState["lease"]) => {
+  if (Predicate.isNumber(lease)) {
+    return lease - from;
+  }
+
+  if (lease === null || Predicate.isString(lease)) {
+    return lease;
+  }
+
+  return { owner: lease.owner, expiresAt: lease.expiresAt - from };
+};
+
 /** A queue's state with every time in it counted from `from`, and its drains without their random versions. */
-const timedFrom = (from: number, { lease, alarm, drains, rows, seen }: QueueState) => ({
-  lease: Predicate.isNumber(lease)
-    ? lease - from
-    : lease === null || Predicate.isString(lease)
-      ? lease
-      : { owner: lease.owner, expiresAt: lease.expiresAt - from },
-  alarm: alarm === null ? null : alarm - from,
-  drains: Array.map(drains, ({ runAt, retryAt, attempts }) => ({
-    runAt: runAt - from,
-    retryAt: retryAt === null ? null : retryAt - from,
-    attempts,
+const timedFrom = (from: number, queue: InProcessCloudflare.QueueState) => ({
+  lease: timedLease(from, queue.lease),
+  alarm: queue.alarm === null ? null : queue.alarm - from,
+  drains: Array.map(queue.drains, (drain): TimedDrain => ({
+    runAt: drain.runAt - from,
+    retryAt: drain.retryAt === null ? null : drain.retryAt - from,
+    attempts: drain.attempts,
   })),
-  rows,
-  seen,
+  rows: queue.rows,
+  seen: queue.seen,
 });
+
+const numericLease = (lease: InProcessCloudflare.QueueState["lease"]) =>
+  Effect.succeed(lease).pipe(
+    Effect.filterOrFail(
+      (value): value is number | null => value === null || Predicate.isNumber(value),
+      () => new Error("The stored inbox lease is not a number"),
+    ),
+    Effect.orDie,
+  );
+
+const requireDurableObjectState = Effect.serviceOption(DurableObjectState).pipe(
+  Effect.flatMap(Effect.fromOption),
+  Effect.mapError(() => new Error("The account write ran without its policy's state")),
+  Effect.orDie,
+);
 
 const quickFailure: Write = { holdFor: 0, outcome: "failed" };
 
@@ -111,7 +130,7 @@ const scriptedAccountStatus = (script: ReadonlyArray<Write>, attempts: Ref.Ref<R
   AccountStatus.toLayer(
     Effect.gen(function* () {
       const started = yield* Ref.make(0);
-      const queues = yield* HostQueues;
+      const queues = yield* InProcessCloudflare.HostQueues;
 
       return {
         deleteAuthUser: () => Effect.die("no account is deleted here"),
@@ -131,8 +150,8 @@ const scriptedAccountStatus = (script: ReadonlyArray<Write>, attempts: Ref.Ref<R
           yield* Ref.update(attempts, Array.append({ at, held: endedAt - at, outcome: write.outcome }));
 
           return yield* Match.value(write.outcome).pipe(
-            Match.when("failed", () => Effect.fail(AccountUpdateFailed.make({}))),
-            Match.when("unwritable", () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" }))),
+            Match.when("failed", () => AccountUpdateFailed.make({})),
+            Match.when("unwritable", () => AccountNotWritable.make({ reason: "missing-user" })),
             Match.when("ok", () => Effect.void),
             Match.exhaustive,
           );
@@ -142,14 +161,14 @@ const scriptedAccountStatus = (script: ReadonlyArray<Write>, attempts: Ref.Ref<R
   );
 
 const adapters = Layer.mergeAll(
-  Layer.succeed(ActorLookup, {
-    getActor: ({ cookie }) =>
+  Layer.succeed(ActorLookupModule.ActorLookup, {
+    getActor: (request) =>
       Effect.succeed(
-        cookie === "session=u-sam" ? ({ userId: "u-sam", role: "client", status: "created" } as const) : null,
+        request.cookie === "session=u-sam" ? ({ userId: "u-sam", role: "client", status: "created" } as const) : null,
       ),
   }),
   ReminderOffsets.layer,
-  AccountCaseAlertLive,
+  AccountCaseAlert.AccountCaseAlertLive,
   ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
   CaseStore.toLayer(
     Effect.succeed({
@@ -169,38 +188,37 @@ const inOwnWorld = <A, E, R, ROut = never>(
   world: {
     readonly script: ReadonlyArray<Write>;
     readonly attempts: Ref.Ref<ReadonlyArray<Attempt>>;
-    readonly host: HostOptions;
-    readonly replacing?: Layer.Layer<ROut, never, HostQueues>;
-    readonly accountResolution?: AccountResolution;
+    readonly host: InProcessCloudflare.HostOptions;
+    readonly replacing?: Layer.Layer<ROut, never, InProcessCloudflare.HostQueues> | undefined;
+    readonly accountResolution?: AccountResolution | undefined;
   },
 ) =>
   body.pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each case is its own entry point: it builds its own world around its own scripted account write
     Effect.provide(
-      composeOnboarding(world.accountResolution ?? "retry", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(adapters, scriptedAccountStatus(world.script, world.attempts), world.replacing ?? Layer.empty),
-        ),
-        Layer.provideMerge(layerWith(world.host)),
+      ComposeOnboarding.composeOnboarding(world.accountResolution ?? "retry", accountCaseTimings).pipe(
+        Layer.provide([adapters, scriptedAccountStatus(world.script, world.attempts), world.replacing ?? Layer.empty]),
+        Layer.provideMerge(InProcessCloudflare.layerWith(world.host)),
       ),
     ),
   );
 
 /**
- * Sam saves a profile, accepts the terms and submits once on the in-process Cloudflare host, from `from` when given,
- * then waits `for` of virtual time. Returns Submit's reply, the account write attempts relative to Submit, and the
- * workflow's state at the end.
+ * Submits Sam's onboarding once on the in-process Cloudflare host and advances virtual time.
+ *
+ * Saves a profile, accepts terms, submits from `wait.from` when given, then waits `wait.for` of virtual time. Returns
+ * Submit's reply, the account write attempts relative to Submit, and the workflow's state at the end.
  */
 const submitOnce = Effect.fnUntraced(function* (
   script: ReadonlyArray<Write>,
-  wait: { readonly from?: DateTime.Utc; readonly for: number },
-  host: HostOptions = {},
+  wait: { readonly from?: DateTime.Utc | undefined; readonly for: number },
+  host: InProcessCloudflare.HostOptions = {},
 ) {
   const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
 
   return yield* inOwnWorld(
     Effect.gen(function* () {
-      const clock = yield* HostClock;
+      const clock = yield* InProcessCloudflare.HostClock;
       const api = yield* ClientOnboardingApi.clientInProcess;
       const onboardings = yield* ClientOnboarding;
 
@@ -219,12 +237,13 @@ const submitOnce = Effect.fnUntraced(function* (
 
       return {
         reply: submitted.reply.state,
-        attempts: Array.map(
-          Array.sortWith(recorded, (attempt) => attempt.at, Order.Number),
-          (attempt) => ({
+        attempts: Function.pipe(
+          recorded,
+          Array.sortWith((attempt) => attempt.at, Order.Number),
+          Array.map((attempt) => ({
             ...attempt,
             at: attempt.at - submittedAt,
-          }),
+          })),
         ),
         state: state._tag,
       };
@@ -262,21 +281,22 @@ const endedWith = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 /**
- * Sam saves a profile and the host settles; then `act` runs on Sam's aggregate, and the case ends, after one more
- * settle when `settleAfter` is set.
+ * Runs `act` on Sam's aggregate after saving a profile and settling the host.
+ *
+ * Settles one more time before ending the case when `options.settleAfter` is true.
  */
 const endedAfterSave = Effect.fnUntraced(function* (
-  act: (aggregate: HostedObject) => void,
-  { settleAfter }: { readonly settleAfter: boolean } = { settleAfter: false },
+  act: (aggregate: InProcessCloudflare.HostedObject) => void,
+  options: { readonly settleAfter: boolean } = { settleAfter: false },
 ) {
-  const objects = new Map<string, HostedObject>();
+  const objects = new Map<string, InProcessCloudflare.HostedObject>();
   const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
 
   return yield* endedWith(
     inOwnWorld(
       Effect.gen(function* () {
         const api = yield* ClientOnboardingApi.clientInProcess;
-        const clock = yield* HostClock;
+        const clock = yield* InProcessCloudflare.HostClock;
         yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
         yield* clock.settle;
         const aggregate = objects.get("Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam");
@@ -285,7 +305,7 @@ const endedAfterSave = Effect.fnUntraced(function* (
           act(aggregate);
         }
 
-        if (settleAfter) {
+        if (options.settleAfter) {
           yield* clock.settle;
         }
       }),
@@ -294,223 +314,15 @@ const endedAfterSave = Effect.fnUntraced(function* (
   );
 });
 
-describe("InProcessCloudflare", () => {
-  it.effect(
-    "fast: the drain's callback retries a failed write 2 s, then 4 s, after each failure, and one Submit completes",
-    () =>
-      Effect.gen(function* () {
-        const result = yield* submitOnce([quickFailure, quickFailure], { from: october27, for: 180_000 });
-
-        // Each hop is an alarm 1 ms after the commit that staged it (DurableObjectAlarmStorage.ts:118-119 in alchemy's
-        // src/Workers/Workerd): the outbox drain at 1 ms, the policy's at 2 ms. A failed callback is retried from 2 s,
-        // doubling (defaultRetryPolicy, AlarmCallback.ts:41-51 there).
-        expect(result).toStrictEqual({
-          reply: "finishing",
-          attempts: [
-            { at: 2, held: 0, outcome: "failed" },
-            { at: 2_002, held: 0, outcome: "failed" },
-            { at: 6_002, held: 0, outcome: "ok" },
-          ],
-          state: "Completed",
-        });
-      }),
-  );
-
-  it.effect(
-    "slow: a write that outlives its callback's 2 s recovery wake runs once, and is retried 2 s after it fails, without a resubmit",
-    () =>
-      Effect.gen(function* () {
-        const atStart = yield* Ref.make<ReadonlyArray<ReturnType<typeof timedFrom>["drains"]>>([]);
-
-        const recordingItsDrain: Write = {
-          ...slowFailure,
-          during: Effect.fnUntraced(function* (queues) {
-            const now = yield* Clock.currentTimeMillis;
-            const observed = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
-            yield* Ref.update(atStart, Array.append(timedFrom(now, observed).drains));
-          }),
-        };
-
-        const result = yield* submitOnce([recordingItsDrain], { from: october27, for: 180_000 });
-        const drains = yield* Ref.get(atStart);
-
-        // At the first attempt's start, the drain's callback row is claimed once, with its recovery wake 2 s ahead
-        // (dispatchAlarmCallbacks in alchemy src/Workers/Workerd/AlarmCallback.ts). The wake waits for the running pass,
-        // as workerd runs one alarm of an object at a time, so the write runs once; its failure moves the retry to 2 s
-        // after it ends.
-        expect({ ...result, drainsAtFirstStart: drains }).toStrictEqual({
-          reply: "finishing",
-          attempts: [
-            { at: 2, held: 12_000, outcome: "failed" },
-            { at: 14_002, held: 0, outcome: "ok" },
-          ],
-          state: "Completed",
-          drainsAtFirstStart: [[{ runAt: 2_000, retryAt: 2_000, attempts: 1 }]],
-        });
-      }),
-  );
-
-  it.effect(
-    "overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit",
-    () =>
-      Effect.gen(function* () {
-        const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
-
-        const observed = yield* inOwnWorld(
-          Effect.gen(function* () {
-            const clock = yield* HostClock;
-            const queues = yield* HostQueues;
-            const api = yield* ClientOnboardingApi.clientInProcess;
-            const onboardings = yield* ClientOnboarding;
-            yield* clock.advanceTo({ at: october27 });
-            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms({ userId: sam }, asSam);
-            const submittedAt = yield* Clock.currentTimeMillis;
-            const submitted = yield* api.Submit({ userId: sam }, asSam);
-
-            const queueAt = Effect.fnUntraced(function* (offset: number) {
-              yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
-              const { lease, alarm, drains } = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
-
-              if (lease !== null && !Predicate.isNumber(lease)) {
-                return yield* Effect.die(new Error("The stored inbox lease is not a number"));
-              }
-
-              return {
-                at: offset,
-                lease: lease === null ? null : lease - submittedAt,
-                alarm: alarm === null ? null : alarm - submittedAt,
-                drains: Array.map(drains, (drain) => ({
-                  runAt: drain.runAt - submittedAt,
-                  retryAt: drain.retryAt === null ? null : drain.retryAt - submittedAt,
-                  attempts: drain.attempts,
-                })),
-              };
-            });
-
-            const afterFirst = yield* queueAt(13_000);
-            const afterSecond = yield* queueAt(28_000);
-            yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + 240_000) });
-            const recorded = yield* Ref.get(attempts);
-            const state = yield* onboardings.get(sam);
-
-            return {
-              reply: submitted.reply.state,
-              queue: [afterFirst, afterSecond],
-              attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
-              state: state._tag,
-            };
-          }),
-          { script: [slowFailure, slowFailure], attempts, host: {} },
-        );
-
-        // Each write holds 12 s, past the recovery wake its claim set 2 s ahead (dispatchAlarmCallbacks in alchemy
-        // src/Workers/Workerd/AlarmCallback.ts), which waits for the running pass. A failed drain releases its lease
-        // (queue in @alchemy.run/domain src/DurableObjects.ts, as patched), and the callback's retry is counted from the
-        // failure: 2 s after the first claim's, 4 s after the second's (defaultRetryPolicy there).
-        expect(observed).toStrictEqual({
-          reply: "finishing",
-          queue: [
-            { at: 13_000, lease: null, alarm: 14_002, drains: [{ runAt: 14_002, retryAt: 14_002, attempts: 1 }] },
-            { at: 28_000, lease: null, alarm: 30_002, drains: [{ runAt: 30_002, retryAt: 30_002, attempts: 2 }] },
-          ],
-          attempts: [
-            { at: 2, held: 12_000, outcome: "failed" },
-            { at: 14_002, held: 12_000, outcome: "failed" },
-            { at: 30_002, held: 0, outcome: "ok" },
-          ],
-          state: "Completed",
-        });
-      }),
-  );
-
-  it.effect(
-    "record: the 2-minute recheck fires at 120 s for an attempt that required resolution, and no write follows it",
-    () =>
-      Effect.gen(function* () {
-        const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
-
-        const observed = yield* inOwnWorld(
-          Effect.gen(function* () {
-            const clock = yield* HostClock;
-            const queues = yield* HostQueues;
-            const api = yield* ClientOnboardingApi.clientInProcess;
-            const onboardings = yield* ClientOnboarding;
-            yield* clock.advanceTo({ at: october27 });
-            yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
-            yield* api.AcceptTerms({ userId: sam }, asSam);
-            const submittedAt = yield* Clock.currentTimeMillis;
-            const submitted = yield* api.Submit({ userId: sam }, asSam);
-            const repeated = yield* api.Submit({ userId: sam }, asSam);
-
-            const observedAt = Effect.fnUntraced(function* (offset: number) {
-              yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
-              const aggregate = yield* queues.queueOf({ object: samsAggregate, queue: "outbox" });
-              const policy = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
-              const state = yield* onboardings.get(sam);
-
-              return {
-                at: offset,
-                aggregateAlarm: aggregate.alarm === null ? null : aggregate.alarm - submittedAt,
-                aggregateRows: aggregate.rows,
-                policyRows: policy.rows,
-                accountWrite: Predicate.isTagged(state, "Finishing")
-                  ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
-                  : state._tag,
-              };
-            });
-
-            const beforeTheRecheck = yield* observedAt(119_999);
-            const atTheRecheck = yield* observedAt(120_000);
-            const later = yield* observedAt(600_000);
-            const recorded = yield* Ref.get(attempts);
-
-            return {
-              replies: [submitted.reply.accountWrite, repeated.reply.accountWrite],
-              observed: [beforeTheRecheck, atTheRecheck, later],
-              attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
-            };
-          }),
-          { script: [{ holdFor: 0, outcome: "unwritable" }], attempts, host: {}, accountResolution: "record" },
-        );
-
-        // The recheck is due 2 minutes after the event's commit (recheckAfter in
-        // packages/onboarding/src/Client/AccountWrite.policy.ts). Once it has fired, the aggregate's next callback is the
-        // first reminder, 12 hours after the terms (ReminderOffsets.defaults).
-        expect(observed).toStrictEqual({
-          replies: ["pending", "pending"],
-          observed: [
-            {
-              at: 119_999,
-              aggregateAlarm: 120_000,
-              aggregateRows: [],
-              policyRows: [],
-              accountWrite: "ResolutionRequired 1",
-            },
-            {
-              at: 120_000,
-              aggregateAlarm: 43_200_000,
-              aggregateRows: [],
-              policyRows: [],
-              accountWrite: "ResolutionRequired 1",
-            },
-            {
-              at: 600_000,
-              aggregateAlarm: 43_200_000,
-              aggregateRows: [],
-              policyRows: [],
-              accountWrite: "ResolutionRequired 1",
-            },
-          ],
-          attempts: [{ at: 2, held: 0, outcome: "unwritable" }],
-        });
-      }),
-  );
-
-  it.effect("starts its clock where Alchemy's alarm scheduler accepts it, so a Submit needs no advance first", () =>
+it.effect(
+  "fast: the drain's callback retries a failed write 2 s, then 4 s, after each failure, and one Submit completes",
+  () =>
     Effect.gen(function* () {
-      const result = yield* submitOnce([quickFailure, quickFailure], { for: 180_000 });
+      const result = yield* submitOnce([quickFailure, quickFailure], { from: october27, for: 180_000 });
 
+      // Each hop is an alarm 1 ms after the commit that staged it (DurableObjectAlarmStorage.ts:118-119 in alchemy's
+      // src/Workers/Workerd): the outbox drain at 1 ms, the policy's at 2 ms. A failed callback is retried from 2 s,
+      // doubling (defaultRetryPolicy, AlarmCallback.ts:41-51 there).
       expect(result).toStrictEqual({
         reply: "finishing",
         attempts: [
@@ -521,151 +333,344 @@ describe("InProcessCloudflare", () => {
         state: "Completed",
       });
     }),
-  );
+);
 
-  it.effect("fails a case that ends while its account write is still held, naming the work left", () =>
+it.effect(
+  "slow: a write that outlives its callback's 2 s recovery wake runs once, and is retried 2 s after it fails, without a resubmit",
+  () =>
     Effect.gen(function* () {
-      const ended = yield* endedWith(submitOnce([slowFailure], { from: october27, for: 5_000 }));
+      const atStart = yield* Ref.make<ReadonlyArray<ReadonlyArray<TimedDrain>>>([]);
 
-      expect(ended).toMatch(
-        /^The test ended with work in flight: [1-9]\d* pending sleeps, 0 pending tasks, 0 unreported defects, 0 held gates, 1 running alarm handlers \(Onboarding\.Domain\/Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-sam\)$/u,
-      );
-    }),
-  );
-
-  it.effect("fails a case whose delivery swallows a storage call the fake fails, which no test planted", () =>
-    Effect.gen(function* () {
-      const swallowing: Write = {
-        ...quickFailure,
-        during: () =>
-          Effect.serviceOption(DurableObjectState).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.die(new Error("The account write ran without its policy's state")),
-                onSome: (state) =>
-                  Effect.try({
-                    try: () => state.raw.storage.sql.exec("SELECT ?", []),
-                    catch: () => "swallowed",
-                  }).pipe(Effect.ignore),
-              }),
-            ),
-          ),
+      const recordingItsDrain: Write = {
+        ...slowFailure,
+        during: Effect.fnUntraced(function* (queues) {
+          const now = yield* Clock.currentTimeMillis;
+          const observed = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
+          const nextDrains = timedFrom(now, observed).drains;
+          yield* Ref.update(atStart, Array.append(nextDrains));
+        }),
       };
 
-      const ended = yield* endedWith(submitOnce([swallowing, quickFailure], { from: october27, for: 180_000 }));
+      const result = yield* submitOnce([recordingItsDrain], { from: october27, for: 180_000 });
+      const drains = yield* Ref.get(atStart);
 
-      expect(ended).toMatch(/^The fake's native storage sql\.exec failed:\n/u);
+      // At the first attempt's start, the drain's callback row is claimed once, with its recovery wake 2 s ahead
+      // (dispatchAlarmCallbacks in alchemy src/Workers/Workerd/AlarmCallback.ts). The wake waits for the running pass,
+      // as workerd runs one alarm of an object at a time, so the write runs once; its failure moves the retry to 2 s
+      // after it ends.
+      expect({ ...result, drainsAtFirstStart: drains }).toStrictEqual({
+        reply: "finishing",
+        attempts: [
+          { at: 2, held: 12_000, outcome: "failed" },
+          { at: 14_002, held: 0, outcome: "ok" },
+        ],
+        state: "Completed",
+        drainsAtFirstStart: [[{ runAt: 2_000, retryAt: 2_000, attempts: 1 }]],
+      });
     }),
-  );
+);
 
-  it.effect(
-    "does not report a planted failure of a drain's lease release: the lease stays until it expires, and the next drain completes the workflow",
-    () =>
-      Effect.gen(function* () {
-        const releaseFails: Write = {
-          ...quickFailure,
-          during: (queues) => queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" }),
-        };
+it.effect(
+  "overlap: two writes that each outlive the recovery wake fail in turn, each releases its lease, and the retries 2 s and 4 s after them complete the workflow without another Submit",
+  () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
 
-        const result = yield* submitOnce([releaseFails], { from: october27, for: 180_000 });
+      const observed = yield* inOwnWorld(
+        Effect.gen(function* () {
+          const clock = yield* InProcessCloudflare.HostClock;
+          const queues = yield* InProcessCloudflare.HostQueues;
+          const api = yield* ClientOnboardingApi.clientInProcess;
+          const onboardings = yield* ClientOnboarding;
+          yield* clock.advanceTo({ at: october27 });
+          yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+          yield* api.AcceptTerms({ userId: sam }, asSam);
+          const submittedAt = yield* Clock.currentTimeMillis;
+          const submitted = yield* api.Submit({ userId: sam }, asSam);
 
-        // The lease the first drain took at 2 ms stays to its expiry; the retry at 2 s finds it busy and reschedules there.
-        expect(result).toStrictEqual({
-          reply: "finishing",
-          attempts: [
-            { at: 2, held: 0, outcome: "failed" },
-            { at: 60_002, held: 0, outcome: "ok" },
-          ],
-          state: "Completed",
-        });
+          const queueAt = Effect.fnUntraced(function* (offset: number) {
+            yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
+            const queue = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
+            const lease = yield* numericLease(queue.lease);
+
+            return {
+              at: offset,
+              lease: lease === null ? null : lease - submittedAt,
+              alarm: queue.alarm === null ? null : queue.alarm - submittedAt,
+              drains: Array.map(queue.drains, (drain) => ({
+                runAt: drain.runAt - submittedAt,
+                retryAt: drain.retryAt === null ? null : drain.retryAt - submittedAt,
+                attempts: drain.attempts,
+              })),
+            };
+          });
+
+          const afterFirst = yield* queueAt(13_000);
+          const afterSecond = yield* queueAt(28_000);
+          yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + 240_000) });
+          const recorded = yield* Ref.get(attempts);
+          const state = yield* onboardings.get(sam);
+
+          return {
+            reply: submitted.reply.state,
+            queue: [afterFirst, afterSecond],
+            attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
+            state: state._tag,
+          };
+        }),
+        { script: [slowFailure, slowFailure], attempts, host: {} },
+      );
+
+      // Each write holds 12 s, past the recovery wake its claim set 2 s ahead (dispatchAlarmCallbacks in alchemy
+      // src/Workers/Workerd/AlarmCallback.ts), which waits for the running pass. A failed drain releases its lease
+      // (queue in @alchemy.run/domain src/DurableObjects.ts, as patched), and the callback's retry is counted from the
+      // failure: 2 s after the first claim's, 4 s after the second's (defaultRetryPolicy there).
+      expect(observed).toStrictEqual({
+        reply: "finishing",
+        queue: [
+          { at: 13_000, lease: null, alarm: 14_002, drains: [{ runAt: 14_002, retryAt: 14_002, attempts: 1 }] },
+          { at: 28_000, lease: null, alarm: 30_002, drains: [{ runAt: 30_002, retryAt: 30_002, attempts: 2 }] },
+        ],
+        attempts: [
+          { at: 2, held: 12_000, outcome: "failed" },
+          { at: 14_002, held: 12_000, outcome: "failed" },
+          { at: 30_002, held: 0, outcome: "ok" },
+        ],
+        state: "Completed",
+      });
+    }),
+);
+
+it.effect(
+  "record: the 2-minute recheck fires at 120 s for an attempt that required resolution, and no write follows it",
+  () =>
+    Effect.gen(function* () {
+      const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
+
+      const observed = yield* inOwnWorld(
+        Effect.gen(function* () {
+          const clock = yield* InProcessCloudflare.HostClock;
+          const queues = yield* InProcessCloudflare.HostQueues;
+          const api = yield* ClientOnboardingApi.clientInProcess;
+          const onboardings = yield* ClientOnboarding;
+          yield* clock.advanceTo({ at: october27 });
+          yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
+          yield* api.AcceptTerms({ userId: sam }, asSam);
+          const submittedAt = yield* Clock.currentTimeMillis;
+          const submitted = yield* api.Submit({ userId: sam }, asSam);
+          const repeated = yield* api.Submit({ userId: sam }, asSam);
+
+          const observedAt = Effect.fnUntraced(function* (offset: number) {
+            yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + offset) });
+            const aggregate = yield* queues.queueOf({ object: samsAggregate, queue: "outbox" });
+            const policy = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
+            const state = yield* onboardings.get(sam);
+
+            return {
+              at: offset,
+              aggregateAlarm: aggregate.alarm === null ? null : aggregate.alarm - submittedAt,
+              aggregateRows: aggregate.rows,
+              policyRows: policy.rows,
+              accountWrite: Predicate.isTagged(state, "Finishing")
+                ? `${state.accountWrite._tag} ${state.accountWrite.attempt}`
+                : state._tag,
+            };
+          });
+
+          const beforeTheRecheck = yield* observedAt(119_999);
+          const atTheRecheck = yield* observedAt(120_000);
+          const later = yield* observedAt(600_000);
+          const recorded = yield* Ref.get(attempts);
+
+          return {
+            replies: [submitted.reply.accountWrite, repeated.reply.accountWrite],
+            observed: [beforeTheRecheck, atTheRecheck, later],
+            attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
+          };
+        }),
+        { script: [{ holdFor: 0, outcome: "unwritable" }], attempts, host: {}, accountResolution: "record" },
+      );
+
+      // The recheck is due 2 minutes after the event's commit (recheckAfter in
+      // packages/onboarding/src/Client/AccountWrite.policy.ts). Once it has fired, the aggregate's next callback is the
+      // first reminder, 12 hours after the terms (ReminderOffsets.defaults).
+      expect(observed).toStrictEqual({
+        replies: ["pending", "pending"],
+        observed: [
+          {
+            at: 119_999,
+            aggregateAlarm: 120_000,
+            aggregateRows: [],
+            policyRows: [],
+            accountWrite: "ResolutionRequired 1",
+          },
+          {
+            at: 120_000,
+            aggregateAlarm: 43_200_000,
+            aggregateRows: [],
+            policyRows: [],
+            accountWrite: "ResolutionRequired 1",
+          },
+          {
+            at: 600_000,
+            aggregateAlarm: 43_200_000,
+            aggregateRows: [],
+            policyRows: [],
+            accountWrite: "ResolutionRequired 1",
+          },
+        ],
+        attempts: [{ at: 2, held: 0, outcome: "unwritable" }],
+      });
+    }),
+);
+
+it.effect("starts its clock where Alchemy's alarm scheduler accepts it, so a Submit needs no advance first", () =>
+  Effect.gen(function* () {
+    const result = yield* submitOnce([quickFailure, quickFailure], { for: 180_000 });
+
+    expect(result).toStrictEqual({
+      reply: "finishing",
+      attempts: [
+        { at: 2, held: 0, outcome: "failed" },
+        { at: 2_002, held: 0, outcome: "failed" },
+        { at: 6_002, held: 0, outcome: "ok" },
+      ],
+      state: "Completed",
+    });
+  }),
+);
+
+it.effect("fails a case that ends while its account write is still held, naming the work left", () =>
+  Effect.gen(function* () {
+    const ended = yield* endedWith(submitOnce([slowFailure], { from: october27, for: 5_000 }));
+
+    expect(ended).toMatch(
+      /^The test ended with work in flight: [1-9]\d* pending sleeps, 0 pending tasks, 0 unreported defects, 0 held gates, 1 running alarm handlers \(Onboarding\.Domain\/Onboarding\.AccountWritePolicy\/ClientOnboarding\/u-sam\)$/u,
+    );
+  }),
+);
+
+it.effect("fails a case whose delivery swallows a storage call the fake fails, which no test planted", () =>
+  Effect.gen(function* () {
+    const swallowing: Write = {
+      ...quickFailure,
+      during: Effect.fnUntraced(function* () {
+        const state = yield* requireDurableObjectState;
+
+        yield* Effect.try({
+          try: () => state.raw.storage.sql.exec("SELECT ?", []),
+          catch: () => "swallowed",
+        }).pipe(Effect.ignore);
       }),
-  );
+    };
 
-  it.effect("fails a case whose planted fault never fires, naming the object, the queue and the step", () =>
+    const ended = yield* endedWith(submitOnce([swallowing, quickFailure], { from: october27, for: 180_000 }));
+
+    expect(ended).toMatch(/^The fake's native storage sql\.exec failed:\n/u);
+  }),
+);
+
+it.effect(
+  "does not report a planted failure of a drain's lease release: the lease stays until it expires, and the next drain completes the workflow",
+  () =>
     Effect.gen(function* () {
-      const misnamed: Write = {
+      const releaseFails: Write = {
         ...quickFailure,
-        during: (queues) =>
-          queues.failOnce({
-            object: "Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
-            queue: "inbox",
-            step: "releaseLease",
-          }),
+        during: (queues) => queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" }),
       };
 
-      const ended = yield* endedWith(submitOnce([misnamed], { from: october27, for: 180_000 }));
+      const result = yield* submitOnce([releaseFails], { from: october27, for: 180_000 });
 
-      expect(ended).toBe(
-        "Planted faults that never fired: Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody inbox releaseLease",
-      );
+      // The lease the first drain took at 2 ms stays to its expiry; the retry at 2 s finds it busy and reschedules there.
+      expect(result).toStrictEqual({
+        reply: "finishing",
+        attempts: [
+          { at: 2, held: 0, outcome: "failed" },
+          { at: 60_002, held: 0, outcome: "ok" },
+        ],
+        state: "Completed",
+      });
     }),
-  );
+);
 
-  it.effect("fails a case that ends while a blockConcurrencyWhile section is still held, naming the object", () =>
-    Effect.gen(function* () {
-      const ended = yield* endedAfterSave(
-        (aggregate) =>
-          void aggregate.blockConcurrencyWhile(() =>
-            Promise.resolve().then(() => aggregate.blockConcurrencyWhile(() => Promise.resolve())),
-          ),
-      );
+it.effect("fails a case whose planted fault never fires, naming the object, the queue and the step", () =>
+  Effect.gen(function* () {
+    const misnamed: Write = {
+      ...quickFailure,
+      during: (queues) =>
+        queues.failOnce({
+          object: "Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody",
+          queue: "inbox",
+          step: "releaseLease",
+        }),
+    };
 
-      expect(ended).toBe(
-        "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam)",
-      );
-    }),
-  );
+    const ended = yield* endedWith(submitOnce([misnamed], { from: october27, for: 180_000 }));
 
-  it.effect("fails a case whose waitUntil work rejects after the last settle, naming the rejection", () =>
-    Effect.gen(function* () {
-      const ended = yield* endedAfterSave((aggregate) =>
-        aggregate.waitUntil(Promise.reject(new Error("the late work broke"))),
-      );
+    expect(ended).toBe(
+      "Planted faults that never fired: Onboarding.Domain/Onboarding.AccountWritePolicy/ClientOnboarding/u-nobody inbox releaseLease",
+    );
+  }),
+);
 
-      expect(ended).toMatch(
-        /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates\n\nWork handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n {4}at /u,
-      );
-    }),
-  );
+it.effect("fails a case that ends while a blockConcurrencyWhile section is still held, naming the object", () =>
+  Effect.gen(function* () {
+    const ended = yield* endedAfterSave(
+      (aggregate) =>
+        void aggregate.blockConcurrencyWhile(() =>
+          Promise.resolve().then(() => aggregate.blockConcurrencyWhile(() => Promise.resolve())),
+        ),
+    );
 
-  it.effect("fails a case whose waitUntil work never settles, naming the object, without waiting on real time", () =>
-    Effect.gen(function* () {
-      const ended = yield* endedAfterSave((aggregate) => aggregate.waitUntil(Promise.race<void>([])));
+    expect(ended).toBe(
+      "The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 0 unreported defects, 1 held gates (Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam)",
+    );
+  }),
+);
 
-      expect(ended).toBe(
-        "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam",
-      );
-    }),
-  );
-});
+it.effect("fails a case whose waitUntil work rejects after the last settle, naming the rejection", () =>
+  Effect.gen(function* () {
+    const ended = yield* endedAfterSave((aggregate) =>
+      aggregate.waitUntil(Promise.reject(new Error("the late work broke"))),
+    );
+
+    expect(ended).toMatch(
+      /^The test ended with work in flight: 0 pending sleeps, 0 pending tasks, 1 unreported defects, 0 held gates\n\nWork handed to waitUntil by Onboarding\.Domain\/Onboarding\.ClientOnboardingAggregate\/u-sam failed:\nError: the late work broke\n {4}at /u,
+    );
+  }),
+);
+
+it.effect("fails a case whose waitUntil work never settles, naming the object, without waiting on real time", () =>
+  Effect.gen(function* () {
+    const ended = yield* endedAfterSave((aggregate) => aggregate.waitUntil(Promise.race<void>([])));
+
+    expect(ended).toBe(
+      "Work handed to waitUntil did not settle in 10000 macrotasks: Onboarding.Domain/Onboarding.ClientOnboardingAggregate/u-sam",
+    );
+  }),
+);
 
 /** AccountWrite's delivery deadline raised past the drain's 60 s lease, which its 50 s default stays under. */
 const deliveriesOutlastingTheLease = Layer.succeed(DeliveryDeadline, Duration.minutes(2));
 
 /** The queue of Sam's AccountWrite policy at `at`, a time after Submit: its lease and its rows, timed from Submit. */
 const accountWriteQueueAt = Effect.fnUntraced(function* (submittedAt: number, at: number) {
-  const clock = yield* HostClock;
-  const queues = yield* HostQueues;
+  const clock = yield* InProcessCloudflare.HostClock;
+  const queues = yield* InProcessCloudflare.HostQueues;
   yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + at) });
-  const { lease, rows } = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
+  const queue = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
+  const lease = yield* numericLease(queue.lease);
 
-  if (lease !== null && !Predicate.isNumber(lease)) {
-    return yield* Effect.die(new Error("The stored inbox lease is not a number"));
-  }
-
-  return { at, lease: lease === null ? null : lease - submittedAt, rows };
+  return { at, lease: lease === null ? null : lease - submittedAt, rows: queue.rows };
 });
 
 /**
- * Sam submits, and again at once when `resubmit` is set, with `script` as the account write. Returns the replies, the
- * versions they reached, Sam's AccountWrite inbox at each time of `observeAt` after the first Submit, timed from it,
- * with the seqs of the deliveries it accepted from Sam's stream, the attempts, and the state at 240 s.
+ * Runs Sam's submission and observes AccountWrite's inbox queue at given offsets.
+ *
+ * Submits once (and immediately repeats when `input.resubmit` is true) with `input.script` as the account write, then
+ * records the replies, reached versions, inbox state at each offset in `input.observeAt`, attempts, and state at 240 s.
  */
-const submitsObserved = Effect.fnUntraced(function* ({
-  script,
-  resubmit,
-  observeAt,
-}: {
+const submitsObserved = Effect.fnUntraced(function* (input: {
   readonly script: ReadonlyArray<Write>;
   readonly resubmit: boolean;
   readonly observeAt: ReadonlyArray<number>;
@@ -674,8 +679,8 @@ const submitsObserved = Effect.fnUntraced(function* ({
 
   return yield* inOwnWorld(
     Effect.gen(function* () {
-      const clock = yield* HostClock;
-      const queues = yield* HostQueues;
+      const clock = yield* InProcessCloudflare.HostClock;
+      const queues = yield* InProcessCloudflare.HostQueues;
       const api = yield* ClientOnboardingApi.clientInProcess;
       const onboardings = yield* ClientOnboarding;
       yield* clock.advanceTo({ at: october27 });
@@ -683,11 +688,15 @@ const submitsObserved = Effect.fnUntraced(function* ({
       yield* api.AcceptTerms({ userId: sam }, asSam);
       const submittedAt = yield* Clock.currentTimeMillis;
       const submit = yield* api.Submit({ userId: sam }, asSam);
-      const repeats = yield* resubmit ? Effect.map(api.Submit({ userId: sam }, asSam), Array.of) : Effect.succeed([]);
-      const receipts = Array.prepend(repeats, submit);
+      const receipts: globalThis.Array<typeof submit> = [submit];
+
+      if (input.resubmit) {
+        const repeat = yield* api.Submit({ userId: sam }, asSam);
+        receipts.push(repeat);
+      }
 
       const queue = yield* Effect.forEach(
-        observeAt,
+        input.observeAt,
         Effect.fnUntraced(function* (at) {
           yield* clock.advanceTo({ at: DateTime.makeUnsafe(submittedAt + at) });
           const observed = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
@@ -696,8 +705,8 @@ const submitsObserved = Effect.fnUntraced(function* ({
           return {
             at,
             ...timed,
-            seen: Array.filterMap(seen, ({ source, seq }) =>
-              source === "ClientOnboarding/u-sam" ? Result.succeed(seq) : Result.failVoid,
+            seen: Array.filterMap(seen, (entry) =>
+              entry.source === "ClientOnboarding/u-sam" ? Result.succeed(entry.seq) : Result.failVoid,
             ),
           };
         }),
@@ -709,18 +718,32 @@ const submitsObserved = Effect.fnUntraced(function* ({
       const state = yield* onboardings.get(sam);
 
       return {
-        replies: Array.map(receipts, ({ reply }) => reply.state),
-        versions: Array.map(receipts, ({ version }) => version),
+        replies: Array.map(receipts, (receipt) => receipt.reply.state),
+        versions: Array.map(receipts, (receipt) => receipt.version),
         queue,
         attempts: Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - submittedAt })),
         state: state._tag,
       };
     }),
-    { script, attempts, host: {} },
+    { script: input.script, attempts, host: {} },
   );
 });
 
-describe("InProcessCloudflare redelivery", () => {
+type ObservedSubmission = Effect.Success<ReturnType<typeof submitsObserved>>;
+
+interface LoggedLine {
+  readonly at: number;
+  readonly level: string;
+  readonly message: unknown;
+  readonly failures: ReadonlyArray<string>;
+}
+
+interface MailedReminder {
+  readonly at: number;
+  readonly deliveryKey: string;
+}
+
+describe("redelivery", () => {
   it.effect(
     "takeover: a write that outlives its 60 s lease is not started again while it runs, and acknowledges its own row or releases its own lease, on success or failure",
     () =>
@@ -732,7 +755,7 @@ describe("InProcessCloudflare redelivery", () => {
 
             return yield* inOwnWorld(
               Effect.gen(function* () {
-                const clock = yield* HostClock;
+                const clock = yield* InProcessCloudflare.HostClock;
                 const api = yield* ClientOnboardingApi.clientInProcess;
                 const onboardings = yield* ClientOnboarding;
                 yield* clock.advanceTo({ at: october27 });
@@ -810,26 +833,39 @@ describe("InProcessCloudflare redelivery", () => {
     "stale owner: a drain whose lease was taken acknowledges no further row, before its first row or after an acknowledgement",
     () =>
       Effect.gen(function* () {
-        const successorAt =
-          (step: "listRows" | "acknowledgeRow", when: "before" | "after") => (queues: HostQueuesService) =>
-            Effect.gen(function* () {
-              const now = yield* Clock.currentTimeMillis;
-              yield* queues.writeLeaseOnce({
-                object: accountWritePolicy,
-                queue: "inbox",
-                step,
-                when,
-                lease: now + 30_000,
-              });
-            });
+        const writeSuccessorLease = Effect.fnUntraced(function* (input: {
+          readonly queues: InProcessCloudflare.HostQueuesService;
+          readonly step: "listRows" | "acknowledgeRow";
+          readonly when: "before" | "after";
+        }) {
+          const now = yield* Clock.currentTimeMillis;
 
-        const leaseAndRows = ({ queue, ...run }: Effect.Success<ReturnType<typeof submitsObserved>>) => ({
+          yield* input.queues.writeLeaseOnce({
+            object: accountWritePolicy,
+            queue: "inbox",
+            step: input.step,
+            when: input.when,
+            lease: now + 30_000,
+          });
+        });
+
+        const leaseAndRows = (run: ObservedSubmission) => ({
           ...run,
-          queue: Array.map(queue, ({ at, lease, rows, seen }) => ({ at, lease, rows, seen })),
+          queue: Array.map(run.queue, (entry) => ({
+            at: entry.at,
+            lease: entry.lease,
+            rows: entry.rows,
+            seen: entry.seen,
+          })),
         });
 
         const first = yield* submitsObserved({
-          script: [{ ...quickFailure, during: successorAt("listRows", "before") }],
+          script: [
+            {
+              ...quickFailure,
+              during: (queues) => writeSuccessorLease({ queues, step: "listRows", when: "before" }),
+            },
+          ],
           resubmit: false,
           observeAt: [10_000],
         });
@@ -837,7 +873,11 @@ describe("InProcessCloudflare redelivery", () => {
         const next = yield* submitsObserved({
           script: [
             { holdFor: 3_000, outcome: "failed" },
-            { holdFor: 0, outcome: "ok", during: successorAt("acknowledgeRow", "after") },
+            {
+              holdFor: 0,
+              outcome: "ok",
+              during: (queues) => writeSuccessorLease({ queues, step: "acknowledgeRow", when: "after" }),
+            },
           ],
           resubmit: true,
           observeAt: [11_000, 55_000],
@@ -881,42 +921,81 @@ describe("InProcessCloudflare redelivery", () => {
     "stored leases and storage faults: a foreign lease waits out its expiry, a corrupt one stops the queue with its wake, a refused reschedule keeps its next retry, and a failed release keeps the lease until it expires",
     () =>
       Effect.gen(function* () {
-        const storing =
-          (lease: (now: number) => number | { readonly owner: string; readonly expiresAt: number } | string) =>
-          (queues: HostQueuesService) =>
-            Effect.flatMap(Clock.currentTimeMillis, (now) =>
-              queues.writeLease({ object: accountWritePolicy, queue: "inbox", lease: lease(now) }),
-            );
+        const writeInboxLease = Effect.fnUntraced(function* (input: {
+          readonly queues: InProcessCloudflare.HostQueuesService;
+          readonly lease: (now: number) => number | { readonly owner: string; readonly expiresAt: number } | string;
+        }) {
+          const now = yield* Clock.currentTimeMillis;
 
-        const failing = (step: "releaseLease" | "rescheduleDrain") => (queues: HostQueuesService) =>
-          queues.failOnce({ object: accountWritePolicy, queue: "inbox", step });
+          yield* input.queues.writeLease({ object: accountWritePolicy, queue: "inbox", lease: input.lease(now) });
+        });
+
+        const failInboxStep = (input: {
+          readonly queues: InProcessCloudflare.HostQueuesService;
+          readonly step: "releaseLease" | "rescheduleDrain";
+        }) => input.queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: input.step });
+
+        const scenarios: ReadonlyArray<{
+          readonly script: ReadonlyArray<Write>;
+          readonly observeAt: ReadonlyArray<number>;
+        }> = [
+          {
+            script: [
+              {
+                ...quickFailure,
+                during: (queues) => writeInboxLease({ queues, lease: (now) => now + 30_000 }),
+              },
+            ],
+            observeAt: [1_000],
+          },
+          {
+            script: [
+              {
+                ...quickFailure,
+                during: (queues) =>
+                  writeInboxLease({
+                    queues,
+                    lease: (now) => ({ owner: "fixture-successor", expiresAt: now + 30_000 }),
+                  }),
+              },
+            ],
+            observeAt: [1_000],
+          },
+          {
+            script: [
+              {
+                ...quickFailure,
+                during: (queues) => failInboxStep({ queues, step: "releaseLease" }),
+              },
+            ],
+            observeAt: [1_000],
+          },
+          {
+            script: [
+              {
+                ...quickFailure,
+                during: (queues) => writeInboxLease({ queues, lease: () => "fixture-corrupt-lease" }),
+              },
+            ],
+            observeAt: [55_000],
+          },
+          {
+            script: [
+              {
+                ...quickFailure,
+                during: Effect.fnUntraced(function* (queues) {
+                  yield* writeInboxLease({ queues, lease: (now) => now + 30_000 });
+                  yield* failInboxStep({ queues, step: "rescheduleDrain" });
+                }),
+              },
+            ],
+            observeAt: [3_000, 7_000],
+          },
+        ];
 
         const runs = yield* Effect.forEach(
-          [
-            { script: [{ ...quickFailure, during: storing((now) => now + 30_000) }], observeAt: [1_000] },
-            {
-              script: [
-                {
-                  ...quickFailure,
-                  during: storing((now) => ({ owner: "fixture-successor", expiresAt: now + 30_000 })),
-                },
-              ],
-              observeAt: [1_000],
-            },
-            { script: [{ ...quickFailure, during: failing("releaseLease") }], observeAt: [1_000] },
-            { script: [{ ...quickFailure, during: storing(() => "fixture-corrupt-lease") }], observeAt: [55_000] },
-            {
-              script: [
-                {
-                  ...quickFailure,
-                  during: (queues: HostQueuesService) =>
-                    Effect.andThen(storing((now) => now + 30_000)(queues), failing("rescheduleDrain")(queues)),
-                },
-              ],
-              observeAt: [3_000, 7_000],
-            },
-          ],
-          ({ script, observeAt }) => submitsObserved({ script, resubmit: false, observeAt }),
+          scenarios,
+          (scenario) => submitsObserved({ script: scenario.script, resubmit: false, observeAt: scenario.observeAt }),
           { concurrency: 1 },
         );
 
@@ -1021,22 +1100,16 @@ describe("InProcessCloudflare redelivery", () => {
     "cleanup Cause: a retried drain whose row and lease release both fail logs both failures, keeps its row, lease, retry and wake, and completes after the lease expires",
     () =>
       Effect.gen(function* () {
-        const atStart = yield* Ref.make<ReadonlyArray<ReturnType<typeof timedFrom>["drains"]>>([]);
+        const atStart = yield* Ref.make<ReadonlyArray<ReadonlyArray<TimedDrain>>>([]);
+        const logged: globalThis.Array<LoggedLine> = [];
 
-        const logged: globalThis.Array<{
-          readonly at: number;
-          readonly level: string;
-          readonly message: unknown;
-          readonly failures: ReadonlyArray<string>;
-        }> = [];
-
-        const capture = Logger.make(({ message, logLevel, cause, date }) => {
-          if (LogLevel.isGreaterThanOrEqualTo(logLevel, "Warn")) {
+        const capture = Logger.make((entry) => {
+          if (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, "Warn")) {
             logged.push({
-              at: date.getTime(),
-              level: logLevel,
-              message,
-              failures: Array.map(cause.reasons, (reason) =>
+              at: entry.date.getTime(),
+              level: entry.logLevel,
+              message: entry.message,
+              failures: Array.map(entry.cause.reasons, (reason) =>
                 Cause.isDieReason(reason) && Predicate.isError(reason.defect)
                   ? `${reason.defect.name}: ${reason.defect.message}`
                   : globalThis.String(reason),
@@ -1045,10 +1118,11 @@ describe("InProcessCloudflare redelivery", () => {
           }
         });
 
-        const recordingItsDrain = Effect.fnUntraced(function* (queues: HostQueuesService) {
+        const recordingItsDrain = Effect.fnUntraced(function* (queues: InProcessCloudflare.HostQueuesService) {
           const now = yield* Clock.currentTimeMillis;
           const observed = yield* queues.queueOf({ object: accountWritePolicy, queue: "inbox" });
-          yield* Ref.update(atStart, Array.append(timedFrom(now, observed).drains));
+          const nextDrains = timedFrom(now, observed).drains;
+          yield* Ref.update(atStart, Array.append(nextDrains));
         });
 
         const run = yield* submitsObserved({
@@ -1056,11 +1130,10 @@ describe("InProcessCloudflare redelivery", () => {
             { ...quickFailure, during: recordingItsDrain },
             {
               ...quickFailure,
-              during: (queues) =>
-                Effect.andThen(
-                  recordingItsDrain(queues),
-                  queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" }),
-                ),
+              during: Effect.fnUntraced(function* (queues) {
+                yield* recordingItsDrain(queues);
+                yield* queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" });
+              }),
             },
           ],
           resubmit: false,
@@ -1080,7 +1153,7 @@ describe("InProcessCloudflare redelivery", () => {
         expect({
           ...run,
           drainsAtEachStart: drains,
-          logged: Array.map(logged, ({ at, ...line }) => ({ ...line, at: at - submittedAt })),
+          logged: Array.map(logged, (line) => ({ ...line, at: line.at - submittedAt })),
         }).toStrictEqual({
           replies: ["finishing"],
           versions: [3],
@@ -1129,17 +1202,17 @@ describe("InProcessCloudflare redelivery", () => {
 
       const scriptedMail = ReminderMail.toLayer(
         Effect.gen(function* () {
-          const queues = yield* HostQueues;
+          const queues = yield* InProcessCloudflare.HostQueues;
 
           return {
-            send: Effect.fnUntraced(function* ({ deliveryKey }) {
+            send: Effect.fnUntraced(function* (input) {
               const at = yield* Clock.currentTimeMillis;
               const sent = yield* Ref.get(deliveries);
               const { drains } = yield* queues.queueOf({ object: reminderDeliveryPolicy, queue: "inbox" });
               const outcome: Delivery["outcome"] = sent.length === 0 ? "failed" : "ok";
-              yield* Ref.update(deliveries, Array.append({ at, deliveryKey, outcome, drains }));
+              yield* Ref.update(deliveries, Array.append({ at, deliveryKey: input.deliveryKey, outcome, drains }));
 
-              return yield* outcome === "failed" ? Effect.fail(ReminderMailUnavailable.make({})) : Effect.void;
+              return yield* outcome === "failed" ? ReminderMailUnavailable.make({}) : Effect.void;
             }),
           };
         }),
@@ -1147,7 +1220,7 @@ describe("InProcessCloudflare redelivery", () => {
 
       const observed = yield* inOwnWorld(
         Effect.gen(function* () {
-          const clock = yield* HostClock;
+          const clock = yield* InProcessCloudflare.HostClock;
           const api = yield* ClientOnboardingApi.clientInProcess;
           const onboardings = yield* ClientOnboarding;
           yield* clock.advanceTo({ at: october27 });
@@ -1159,13 +1232,13 @@ describe("InProcessCloudflare redelivery", () => {
 
           return {
             state: state._tag,
-            deliveries: Array.map(sent, ({ at, drains, ...delivery }) => ({
+            deliveries: Array.map(sent, (delivery) => ({
               ...delivery,
-              at: at - startedAt,
-              drains: Array.map(drains, ({ runAt, retryAt, attempts: claims }) => ({
-                runAt: runAt - startedAt,
-                retryAt: retryAt === null ? null : retryAt - startedAt,
-                attempts: claims,
+              at: delivery.at - startedAt,
+              drains: Array.map(delivery.drains, (drain) => ({
+                runAt: drain.runAt - startedAt,
+                retryAt: drain.retryAt === null ? null : drain.retryAt - startedAt,
+                attempts: drain.attempts,
               })),
             })),
           };
@@ -1214,27 +1287,27 @@ describe("InProcessCloudflare redelivery", () => {
     () =>
       Effect.gen(function* () {
         const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
-        const mailed = yield* Ref.make<ReadonlyArray<{ readonly at: number; readonly deliveryKey: string }>>([]);
+        const mailed = yield* Ref.make<ReadonlyArray<MailedReminder>>([]);
 
         const recordingMail = ReminderMail.toLayer(
           Effect.succeed({
-            send: Effect.fnUntraced(function* ({ deliveryKey }) {
+            send: Effect.fnUntraced(function* (input) {
               const at = yield* Clock.currentTimeMillis;
-              yield* Ref.update(mailed, Array.append({ at, deliveryKey }));
+              yield* Ref.update(mailed, Array.append({ at, deliveryKey: input.deliveryKey }));
             }),
           }),
         );
 
         const observed = yield* inOwnWorld(
           Effect.gen(function* () {
-            const clock = yield* HostClock;
-            const queues = yield* HostQueues;
+            const clock = yield* InProcessCloudflare.HostClock;
+            const queues = yield* InProcessCloudflare.HostQueues;
             const api = yield* ClientOnboardingApi.clientInProcess;
             const startedAt = yield* Clock.currentTimeMillis;
 
-            const outbox = Effect.map(queues.queueOf({ object: samsAggregate, queue: "outbox" }), (queue) =>
-              timedFrom(startedAt, queue),
-            );
+            const outbox = queues
+              .queueOf({ object: samsAggregate, queue: "outbox" })
+              .pipe(Effect.map((queue) => timedFrom(startedAt, queue)));
 
             yield* api.StartOnboarding({ userId: sam }, asSam);
             yield* clock.settle;
@@ -1260,7 +1333,7 @@ describe("InProcessCloudflare redelivery", () => {
               afterThePass: { ...afterThePass, rows: afterThePass.rows.length },
               afterTheDrain: { ...afterTheDrain, rows: afterTheDrain.rows.length },
               delivered: delivered.rows,
-              mailed: Array.map(sent, ({ at, deliveryKey }) => ({ at: at - startedAt, deliveryKey })),
+              mailed: Array.map(sent, (entry) => ({ at: entry.at - startedAt, deliveryKey: entry.deliveryKey })),
             };
           }),
           {
@@ -1306,14 +1379,14 @@ describe("InProcessCloudflare redelivery", () => {
 
 /** One process's composition on a host built once: the onboarding model with `script` as its account write. */
 const processOn = (
-  host: Context.Context<Layer.Success<typeof layerHost>>,
+  host: Context.Context<Layer.Success<typeof InProcessCloudflare.layerHost>>,
   script: ReadonlyArray<Write>,
   attempts: Ref.Ref<ReadonlyArray<Attempt>>,
 ) =>
   Layer.build(
-    composeOnboarding("retry", accountCaseTimings).pipe(
-      Layer.provide(Layer.mergeAll(adapters, scriptedAccountStatus(script, attempts))),
-      Layer.provide(layerPlatform),
+    ComposeOnboarding.composeOnboarding("retry", accountCaseTimings).pipe(
+      Layer.provide([adapters, scriptedAccountStatus(script, attempts)]),
+      Layer.provide(InProcessCloudflare.layerPlatform),
       Layer.provideMerge(Layer.succeedContext(host)),
     ),
   );
@@ -1326,17 +1399,17 @@ const samsState = Effect.gen(function* () {
 
 /** The attempts recorded, each counted from `from`. */
 const attemptsFrom = (from: number, attempts: Ref.Ref<ReadonlyArray<Attempt>>) =>
-  Effect.map(Ref.get(attempts), (recorded) =>
-    Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - from })),
+  Ref.get(attempts).pipe(
+    Effect.map((recorded) => Array.map(recorded, (attempt) => ({ ...attempt, at: attempt.at - from }))),
   );
 
-describe("InProcessCloudflare restart", () => {
+describe("restart", () => {
   it.effect(
     "keeps each object's storage and alarm across a restart, and the next alarm runs on the composition built since",
     () =>
       Effect.gen(function* () {
-        const host = yield* Layer.build(layerHost);
-        const clock = Context.get(host, HostClock);
+        const host = yield* Layer.build(InProcessCloudflare.layerHost);
+        const clock = Context.get(host, InProcessCloudflare.HostClock);
         const first = yield* Ref.make<ReadonlyArray<Attempt>>([]);
         const second = yield* Ref.make<ReadonlyArray<Attempt>>([]);
         const before = yield* processOn(host, [quickFailure, quickFailure, quickFailure], first);
@@ -1353,7 +1426,7 @@ describe("InProcessCloudflare restart", () => {
         }).pipe(Effect.provideContext(before));
 
         const after = yield* processOn(host, [], second);
-        yield* Context.get(host, HostProcess).restart;
+        yield* Context.get(host, InProcessCloudflare.HostProcess).restart;
         yield* clock.advanceBy({ duration: "55 seconds" });
         const state = yield* samsState.pipe(Effect.provideContext(after));
         const attemptsBefore = yield* attemptsFrom(submittedAt, first);
@@ -1373,8 +1446,8 @@ describe("InProcessCloudflare restart", () => {
 
   it.effect("refuses to restart while a delivery is still running, naming the sleeps and the work it leaves", () =>
     Effect.gen(function* () {
-      const host = yield* Layer.build(layerHost);
-      const clock = Context.get(host, HostClock);
+      const host = yield* Layer.build(InProcessCloudflare.layerHost);
+      const clock = Context.get(host, InProcessCloudflare.HostClock);
       const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
       const running = yield* processOn(host, [slowFailure], attempts);
 
@@ -1386,7 +1459,7 @@ describe("InProcessCloudflare restart", () => {
         yield* clock.advanceBy({ duration: "1 second" });
       }).pipe(Effect.provideContext(running));
 
-      const refused = yield* endedWith(Context.get(host, HostProcess).restart);
+      const refused = yield* endedWith(Context.get(host, InProcessCloudflare.HostProcess).restart);
       yield* clock.advanceBy({ duration: "3 minutes" });
       const state = yield* samsState.pipe(Effect.provideContext(running));
 
@@ -1401,14 +1474,14 @@ describe("InProcessCloudflare restart", () => {
 
   it.effect("refuses to restart while a blockConcurrencyWhile section is held, naming the object, then restarts", () =>
     Effect.gen(function* () {
-      const objects = new Map<string, HostedObject>();
+      const objects = new Map<string, InProcessCloudflare.HostedObject>();
       const attempts = yield* Ref.make<ReadonlyArray<Attempt>>([]);
 
       const restarts = yield* inOwnWorld(
         Effect.gen(function* () {
           const api = yield* ClientOnboardingApi.clientInProcess;
-          const clock = yield* HostClock;
-          const hostProcess = yield* HostProcess;
+          const clock = yield* InProcessCloudflare.HostClock;
+          const hostProcess = yield* InProcessCloudflare.HostProcess;
           yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
           yield* clock.settle;
           const gate = heldSection();
@@ -1438,9 +1511,9 @@ describe("InProcessCloudflare restart", () => {
         inOwnWorld(
           Effect.gen(function* () {
             const api = yield* ClientOnboardingApi.clientInProcess;
-            const clock = yield* HostClock;
-            const hostProcess = yield* HostProcess;
-            const queues = yield* HostQueues;
+            const clock = yield* InProcessCloudflare.HostClock;
+            const hostProcess = yield* InProcessCloudflare.HostProcess;
+            const queues = yield* InProcessCloudflare.HostQueues;
             yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
             yield* clock.settle;
             yield* queues.failOnce({ object: accountWritePolicy, queue: "inbox", step: "releaseLease" });
@@ -1457,7 +1530,7 @@ describe("InProcessCloudflare restart", () => {
   );
 });
 
-describe("InProcessCloudflare's reports", () => {
+describe("reports", () => {
   it.effect("fails a settle that meets two defects, naming both", () =>
     Effect.gen(function* () {
       const ended = yield* endedAfterSave(
@@ -1531,30 +1604,21 @@ describe("InProcessCloudflare's reports", () => {
       const leavingWork: Write = {
         holdFor: 0,
         outcome: "ok",
-        during: (queues) =>
-          Effect.andThen(
-            queues.failOnce({ object: accountWritePolicy, queue: "outbox", step: "listRows" }),
-            Effect.serviceOption(DurableObjectState).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => Effect.die(new Error("The account write ran without its policy's state")),
-                  onSome: (state) =>
-                    Effect.sync(() =>
-                      state.raw.waitUntil(
-                        nextMacrotask().then(() => state.raw.storage.list({ prefix: "outbox:", limit: 128 })),
-                      ),
-                    ),
-                }),
-              ),
-            ),
-          ),
+        during: Effect.fnUntraced(function* (queues) {
+          yield* queues.failOnce({ object: accountWritePolicy, queue: "outbox", step: "listRows" });
+          const state = yield* requireDurableObjectState;
+
+          yield* Effect.sync(() =>
+            state.raw.waitUntil(nextMacrotask().then(() => state.raw.storage.list({ prefix: "outbox:", limit: 128 }))),
+          );
+        }),
       };
 
       const ended = yield* endedWith(
         inOwnWorld(
           Effect.gen(function* () {
             const api = yield* ClientOnboardingApi.clientInProcess;
-            const clock = yield* HostClock;
+            const clock = yield* InProcessCloudflare.HostClock;
             yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
             yield* api.AcceptTerms({ userId: sam }, asSam);
             yield* api.Submit({ userId: sam }, asSam);
@@ -1575,23 +1639,17 @@ describe("InProcessCloudflare's reports", () => {
       const strayMarker: Write = {
         holdFor: 0,
         outcome: "ok",
-        during: () =>
-          Effect.serviceOption(DurableObjectState).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.die(new Error("The account write ran without its policy's state")),
-                onSome: (state) =>
-                  Effect.promise(() => state.raw.storage.put("seen:ClientOnboarding/u-sam:not-a-seq", true)),
-              }),
-            ),
-          ),
+        during: Effect.fnUntraced(function* () {
+          const state = yield* requireDurableObjectState;
+          yield* Effect.promise(() => state.raw.storage.put("seen:ClientOnboarding/u-sam:not-a-seq", true));
+        }),
       };
 
       const ended = yield* endedWith(
         inOwnWorld(
           Effect.gen(function* () {
-            const clock = yield* HostClock;
-            const queues = yield* HostQueues;
+            const clock = yield* InProcessCloudflare.HostClock;
+            const queues = yield* InProcessCloudflare.HostQueues;
             const api = yield* ClientOnboardingApi.clientInProcess;
             yield* api.SaveProfile({ userId: sam, profile: { displayName: "Sam", countryCode: "MT" } }, asSam);
             yield* api.AcceptTerms({ userId: sam }, asSam);
@@ -1613,7 +1671,7 @@ describe("InProcessCloudflare's reports", () => {
       // where a finalizer cannot be interrupted and so cannot stop it.
       const renewing = { left: 20_000 };
 
-      const renew = (aggregate: HostedObject) => {
+      const renew = (aggregate: InProcessCloudflare.HostedObject) => {
         if (renewing.left > 0) {
           renewing.left -= 1;
           aggregate.waitUntil(nextMacrotask().then(() => renew(aggregate)));
@@ -1638,17 +1696,14 @@ describe("InProcessCloudflare's reports", () => {
   );
 });
 
-describe("InProcessCloudflare on its own", () => {
-  it.layer(inProcessCloudflare)((withHost) => {
-    withHost.effect("refuses TestClock.adjust, which would move time without stepping through the host's sleeps", () =>
-      Effect.gen(function* () {
-        const adjusted = yield* TestClock.adjust("1 minute").pipe(
-          Effect.as("adjusted"),
-          Effect.catchDefect(() => Effect.succeed("died")),
-        );
-
+it.layer(InProcessCloudflare.layer)((withHost) => {
+  withHost.effect("refuses TestClock.adjust, which would move time without stepping through the host's sleeps", () =>
+    TestClock.adjust("1 minute").pipe(
+      Effect.as("adjusted"),
+      Effect.catchDefect(() => Effect.succeed("died")),
+      Effect.map((adjusted) => {
         expect(adjusted).toBe("died");
       }),
-    );
-  });
+    ),
+  );
 });

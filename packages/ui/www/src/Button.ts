@@ -1,16 +1,15 @@
 import type * as Html from "effect/ui/html/Html";
 
 /**
- * A `button` for the caller to style and fill: `type` (`button` by default) and
- * `tabindex="0"`; when disabled, `aria-disabled="true"` and `data-disabled`, and no click handler, so it stays
- * focusable and announced but does nothing.
+ * Renders a focusable `button` (`type="button"` by default) that stays focusable via `aria-disabled="true"` and
+ * `data-disabled` instead of native `disabled` while dropping its click handler when `isDisabled` is true.
  */
 export const Button = <M>(
   h: Html.H<M>,
   options: {
-    readonly type?: "button" | "submit" | "reset";
-    readonly isDisabled?: boolean;
-    readonly onClick?: M;
+    readonly type?: "button" | "submit" | "reset" | undefined;
+    readonly isDisabled?: boolean | undefined;
+    readonly onClick?: M | undefined;
   } = {},
 ) => {
   const { type = "button", isDisabled = false, onClick } = options;

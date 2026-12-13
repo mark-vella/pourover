@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -10,26 +11,25 @@ import * as Schema from "effect/Schema";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it, vi } from "@effect/vitest";
 
-import { TrackedFilesUnavailable, check, describe as describeFinding, listTracked } from "../src/Citations.ts";
+import * as Citations from "../src/Citations.ts";
 
 const lines = (count: number) =>
-  Array.join(
+  Function.pipe(
     Array.makeBy(count, (index) => `line ${index + 1}`),
-    "\n",
+    Array.join("\n"),
   );
 
+type Files = Readonly<globalThis.Record<string, string>>;
+
 type Fixture = {
-  readonly untracked?: ReadonlyArray<string>;
-  readonly locked?: ReadonlyArray<string>;
+  readonly untracked?: ReadonlyArray<string> | undefined;
+  readonly locked?: ReadonlyArray<string> | undefined;
   // Tracked in the index but absent from the working tree, as after `rm` without `git rm`.
-  readonly deleted?: ReadonlyArray<string>;
+  readonly deleted?: ReadonlyArray<string> | undefined;
 };
 
 // Writes the files into a temporary checkout, makes the `locked` ones unreadable, and checks `doc.md` against it.
-const reportIn = Effect.fn("reportIn")(function* (
-  files: Readonly<globalThis.Record<string, string>>,
-  options: Fixture = {},
-) {
+const reportIn = Effect.fn("reportIn")(function* (files: Files, options: Fixture = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped();
@@ -37,9 +37,10 @@ const reportIn = Effect.fn("reportIn")(function* (
   yield* Effect.forEach(
     Record.toEntries(files),
     ([relative, content]) =>
-      Effect.andThen(fs.makeDirectory(path.join(root, path.dirname(relative)), { recursive: true }), () =>
-        fs.writeFileString(path.join(root, relative), content),
-      ),
+      Effect.gen(function* () {
+        yield* fs.makeDirectory(path.join(root, path.dirname(relative)), { recursive: true });
+        yield* fs.writeFileString(path.join(root, relative), content);
+      }),
     { concurrency: 1 },
   );
 
@@ -49,19 +50,20 @@ const reportIn = Effect.fn("reportIn")(function* (
 
   const untracked = options.untracked ?? [];
 
-  const tracked = Array.appendAll(
-    Array.filter(Record.keys(files), (relative) => !Array.contains(untracked, relative)),
-    options.deleted ?? [],
+  const tracked = Function.pipe(
+    Record.keys(files),
+    Array.filter((relative) => !Array.contains(untracked, relative)),
+    Array.appendAll(options.deleted ?? []),
   );
 
-  const { findings, skipped } = yield* check({ root, tracked }, ["doc.md"]);
+  const { findings, skipped } = yield* Citations.check({ root, tracked }, ["doc.md"]);
 
-  return { findings: Array.map(findings, describeFinding), skipped };
+  return { findings: Array.map(findings, Citations.describe), skipped };
 });
 
 // The same, answering each finding as a line.
-const findingsIn = (files: Readonly<globalThis.Record<string, string>>, options: Fixture = {}) =>
-  Effect.map(reportIn(files, options), ({ findings }) => findings);
+const findingsIn = (files: Files, options: Fixture = {}) =>
+  reportIn(files, options).pipe(Effect.map((report) => report.findings));
 
 describe("check", () => {
   it.layer(NodeServices.layer)((files) => {
@@ -305,9 +307,10 @@ describe("check", () => {
     // Root reads a file whatever its mode, so the case cannot fail there.
     files.effect.skipIf(process.getuid?.() === 0)("fails with the read error when a cited file cannot be read", () =>
       Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          reportIn({ "doc.md": "See `src/Locked.ts:1`.\n", "src/Locked.ts": lines(3) }, { locked: ["src/Locked.ts"] }),
-        );
+        const error = yield* reportIn(
+          { "doc.md": "See `src/Locked.ts:1`.\n", "src/Locked.ts": lines(3) },
+          { locked: ["src/Locked.ts"] },
+        ).pipe(Effect.flip);
 
         expect(error.reason._tag).toBe("PermissionDenied");
         expect(error.message).toContain("FileSystem.readFile");
@@ -391,8 +394,9 @@ const withoutRepositoryVariables = withEnvironment(
 const git = Effect.fn("git")(function* (root: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-  const exitCode = yield* Effect.scoped(
-    Effect.flatMap(spawner.spawn(ChildProcess.make("git", args, { cwd: root })), (handle) => handle.exitCode),
+  const exitCode = yield* spawner.spawn(ChildProcess.make("git", args, { cwd: root })).pipe(
+    Effect.flatMap((handle) => handle.exitCode),
+    Effect.scoped,
   );
 
   expect(exitCode).toBe(0);
@@ -413,7 +417,7 @@ describe("listTracked", () => {
         yield* git(root, ["init", "-q"]);
         yield* git(root, ["add", "."]);
 
-        const entries = yield* listTracked(root);
+        const entries = yield* Citations.listTracked(root);
 
         expect(entries).toEqual([
           { link: true, file: "LINK.md" },
@@ -429,9 +433,9 @@ describe("listTracked", () => {
 
         yield* withoutRepositoryVariables;
 
-        const error = yield* Effect.flip(listTracked(root));
+        const error = yield* Citations.listTracked(root).pipe(Effect.flip);
 
-        assert(Schema.is(TrackedFilesUnavailable)(error));
+        assert(Schema.is(Citations.TrackedFilesUnavailable)(error));
         expect(error.exitCode).toBe(128);
         expect(error.message).toContain("not a git repository");
       }),
@@ -445,9 +449,9 @@ describe("listTracked", () => {
 
         yield* withEnvironment({ GIT_DIR: path.join(root, "nonexistent") });
 
-        const error = yield* Effect.flip(listTracked(root));
+        const error = yield* Citations.listTracked(root).pipe(Effect.flip);
 
-        assert(Schema.is(TrackedFilesUnavailable)(error));
+        assert(Schema.is(Citations.TrackedFilesUnavailable)(error));
         expect(error.exitCode).toBe(128);
         expect(error.message).toContain("not a git repository");
       }),

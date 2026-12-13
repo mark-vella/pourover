@@ -13,12 +13,13 @@ import { MaintenanceRequestId } from "./MaintenanceRequestId.ts";
 import { MaintenanceTargetMissing } from "./MaintenanceTargetMissing.rejection.ts";
 import { AccountWriteRetried } from "./RetryAccountResolution.command.ts";
 
-/** What the request's one recorded transition decided. A resend under its `commandId` receives it again. */
+/** Schema for the single retry or abandonment transition recorded by ResolveAccountResolution; resending its commandId returns the same reply. */
 export const MaintenanceDecision = Schema.TaggedUnion({
   Retried: { requestId: AccountResolutionRequestId, decidedAt: Schema.DateTimeUtc, nextAttempt: AccountWriteAttempt },
   Abandoned: { requestId: AccountResolutionRequestId, decidedAt: Schema.DateTimeUtc, attempt: AccountWriteAttempt },
 });
 
+/** Command that lets the owner's maintenance surface retry or abandon an account write awaiting resolution. */
 export class ResolveAccountResolution extends Domain.Command(
   "ResolveAccountResolution",
   {

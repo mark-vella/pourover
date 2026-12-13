@@ -12,17 +12,10 @@ import { assert, describe, expect, it } from "@effect/vitest";
 
 import { type GrantSession, GrantSqlFailed, withConnected } from "@pourover/backend/auth/GrantSql";
 
-import { passGate, requireGate } from "../../auth-hyperdrive-rotation/Lifecycle.ts";
-import {
-  type AfterDelete,
-  type FreshLogin,
-  expectDeletedLogin,
-  freshLogin,
-  holdBoth,
-  settleRetirement,
-} from "../../auth-hyperdrive-rotation/Retirement.ts";
-import { pooledSession } from "../../auth-hyperdrive-rotation/Sql.ts";
-import { type Close, scriptedPg } from "./ScriptedPg.ts";
+import * as Lifecycle from "../../auth-hyperdrive-rotation/Lifecycle.ts";
+import * as Retirement from "../../auth-hyperdrive-rotation/Retirement.ts";
+import * as Sql from "../../auth-hyperdrive-rotation/Sql.ts";
+import * as ScriptedPg from "./ScriptedPg.ts";
 
 class RetireFailed extends Schema.TaggedError<RetireFailed, { readonly brand: unique symbol }>()(
   "Synthetic.RetireFailed",
@@ -30,37 +23,37 @@ class RetireFailed extends Schema.TaggedError<RetireFailed, { readonly brand: un
 ) {}
 
 const held =
-  (step: string, close: Close) =>
+  (step: string, close: ScriptedPg.Close) =>
   <A, E, R>(use: (session: GrantSession) => Effect.Effect<A, E, R>) =>
     withConnected(
       step,
-      () => scriptedPg(() => ({ rows: [] }), close).client,
-      (client) => use(pooledSession(client)),
+      () => ScriptedPg.scriptedPg(() => ({ rows: [] }), close).client,
+      (client) => use(Sql.pooledSession(client)),
     );
 
 const observation = { retired: true };
 
-const gate6 = Effect.fnUntraced(function* (
-  direct: Close,
-  pooled: Close,
-  retire: Effect.Effect<typeof observation, RetireFailed>,
-) {
+const gate6 = Effect.fnUntraced(function* (input: {
+  readonly direct: ScriptedPg.Close;
+  readonly pooled: ScriptedPg.Close;
+  readonly retire: Effect.Effect<typeof observation, RetireFailed>;
+}) {
   const gates = yield* Ref.make(5);
 
   const gate = yield* Effect.exit(
     Effect.gen(function* () {
-      const { held: settled, observed } = yield* holdBoth(
-        held("held direct A", direct),
-        held("held pooled A", pooled),
-        () => retire,
+      const { held: settled, observed } = yield* Retirement.holdBoth(
+        held("held direct A", input.direct),
+        held("held pooled A", input.pooled),
+        () => input.retire,
       );
 
-      yield* settleRetirement(settled, observed, (seen) => expect(seen).toStrictEqual(observation));
-      yield* passGate(gates, 6);
+      yield* Retirement.settleRetirement(settled, observed, (seen) => expect(seen).toStrictEqual(observation));
+      yield* Lifecycle.passGate(gates, 6);
     }),
   );
 
-  const gate7 = yield* Effect.exit(requireGate(gates, 6));
+  const gate7 = yield* Effect.exit(Lifecycle.requireGate(gates, 6));
 
   const passed = yield* Ref.get(gates);
 
@@ -75,14 +68,14 @@ const failures = (exit: Exit.Exit<unknown, unknown>) =>
     ? Function.pipe(
         exit.cause.reasons,
         Array.filter(Cause.isFailReason),
-        Array.map(({ error }) => error),
+        Array.map((reason) => reason.error),
       )
     : [];
 
 describe("rotation fixture gate 6 retirement", () => {
   it.effect("passes when retirement is observed and both held sessions close", () =>
     Effect.gen(function* () {
-      const outcome = yield* gate6("succeeds", "succeeds", Effect.succeed(observation));
+      const outcome = yield* gate6({ direct: "succeeds", pooled: "succeeds", retire: Effect.succeed(observation) });
 
       expect(outcome.gate).toStrictEqual(Exit.void);
       expect(outcome.gate7).toStrictEqual(Exit.void);
@@ -97,7 +90,7 @@ describe("rotation fixture gate 6 retirement", () => {
   ] as const) {
     it.effect(`fails and keeps gate 7 closed when ${name} fails after the observation`, () =>
       Effect.gen(function* () {
-        const outcome = yield* gate6(direct, pooled, Effect.succeed(observation));
+        const outcome = yield* gate6({ direct, pooled, retire: Effect.succeed(observation) });
 
         expect(failures(outcome.gate)).toStrictEqual(expected);
         expect(Exit.isFailure(outcome.gate7)).toBe(true);
@@ -108,7 +101,9 @@ describe("rotation fixture gate 6 retirement", () => {
 
   it.effect("fails and keeps gate 7 closed when a close passes its deadline", () =>
     Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(gate6("hangs", "succeeds", Effect.succeed(observation)));
+      const fiber = yield* Effect.forkChild(
+        gate6({ direct: "hangs", pooled: "succeeds", retire: Effect.succeed(observation) }),
+      );
 
       yield* TestClock.adjust("30 seconds");
 
@@ -122,7 +117,11 @@ describe("rotation fixture gate 6 retirement", () => {
 
   it.effect("keeps both the retirement failure and the close failure", () =>
     Effect.gen(function* () {
-      const outcome = yield* gate6("succeeds", "fails", Effect.fail(RetireFailed.make({ step: "revoke" })));
+      const outcome = yield* gate6({
+        direct: "succeeds",
+        pooled: "fails",
+        retire: Effect.fail(RetireFailed.make({ step: "revoke" })),
+      });
 
       expect(failures(outcome.gate)).toStrictEqual([
         RetireFailed.make({ step: "revoke" }),
@@ -133,7 +132,7 @@ describe("rotation fixture gate 6 retirement", () => {
         Function.pipe(
           outcome.gate.cause.reasons,
           Array.filter(Cause.isDieReason),
-          Array.map(({ defect }) => defect),
+          Array.map((reason) => reason.defect),
         ),
       ).toStrictEqual(["No retirement was observed."]);
       expect(outcome.passed).toBe(5);
@@ -141,7 +140,7 @@ describe("rotation fixture gate 6 retirement", () => {
   );
 });
 
-const deleted = (fresh: FreshLogin): AfterDelete => ({
+const deleted = (fresh: Retirement.FreshLogin): Retirement.AfterDelete => ({
   apiAbsence: "NotFound",
   catalogCount: 0,
   heldDirect: { select1: "ran", protectedRead: "42501" },
@@ -153,7 +152,9 @@ const deleted = (fresh: FreshLogin): AfterDelete => ({
 
 describe("rotation fixture deleted-login refusal", () => {
   it("accepts the recorded authentication refusal with B healthy", () => {
-    expect(() => expectDeletedLogin(deleted({ connected: false, phase: "connect", sqlstate: "28P01" }))).not.toThrow();
+    expect(() =>
+      Retirement.expectDeletedLogin(deleted({ connected: false, phase: "connect", sqlstate: "28P01" })),
+    ).not.toThrow();
   });
 
   for (const [name, fresh] of [
@@ -163,35 +164,35 @@ describe("rotation fixture deleted-login refusal", () => {
     ["a successful connection", { connected: true, select1: "ran", protectedRead: "42501" }],
   ] as const) {
     it(`rejects ${name} although B stays healthy`, () => {
-      expect(() => expectDeletedLogin(deleted(fresh))).toThrow();
+      expect(() => Retirement.expectDeletedLogin(deleted(fresh))).toThrow();
     });
   }
 });
 
 const freshStep = "fresh A after delete";
 
-const freshSession = (close: Close, sqlstate: string | null = "28P01") =>
+const freshSession = (close: ScriptedPg.Close, sqlstate: string | null = "28P01") =>
   withConnected(
     freshStep,
-    () => scriptedPg(() => ({ rows: [] }), close, { sqlstate }).client,
+    () => ScriptedPg.scriptedPg(() => ({ rows: [] }), close, { sqlstate }).client,
     () => Effect.succeed({ select1: "ran", protectedRead: "ran" }),
   );
 
-const freshGate = Effect.fnUntraced(function* (close: Close, sqlstate: string | null = "28P01") {
+const freshGate = Effect.fnUntraced(function* (close: ScriptedPg.Close, sqlstate: string | null = "28P01") {
   const gates = yield* Ref.make(5);
 
   const gate = yield* Effect.exit(
     Effect.gen(function* () {
-      const result = yield* freshLogin(freshSession(close, sqlstate));
+      const result = yield* Retirement.freshLogin(freshSession(close, sqlstate));
 
-      expectDeletedLogin(deleted(result));
-      yield* passGate(gates, 6);
+      Retirement.expectDeletedLogin(deleted(result));
+      yield* Lifecycle.passGate(gates, 6);
 
       return result;
     }),
   );
 
-  const next = yield* Effect.exit(requireGate(gates, 6));
+  const next = yield* Effect.exit(Lifecycle.requireGate(gates, 6));
   const passed = yield* Ref.get(gates);
 
   return { gate, next, passed };
@@ -242,7 +243,7 @@ describe("fresh login checked cleanup", () => {
       `preserves a connect failure with SQLSTATE ${sqlstate} rather than recording authentication refusal`,
       () =>
         Effect.gen(function* () {
-          const result = yield* freshSession("succeeds", sqlstate).pipe(freshLogin, Effect.exit);
+          const result = yield* freshSession("succeeds", sqlstate).pipe(Retirement.freshLogin, Effect.exit);
 
           expect(failures(result)).toStrictEqual([freshConnectFailure(sqlstate)]);
         }),
@@ -256,7 +257,7 @@ describe("fresh login checked cleanup", () => {
     it.effect(`preserves ${name} alongside an otherwise valid authentication refusal`, () =>
       Effect.gen(function* () {
         const cause = Cause.combine(Cause.fail(freshConnectFailure()), extra);
-        const result = yield* cause.pipe(Effect.failCause, freshLogin, Effect.exit);
+        const result = yield* cause.pipe(Effect.failCause, Retirement.freshLogin, Effect.exit);
 
         assert(Exit.isFailure(result));
         expect(result.cause).toStrictEqual(cause);
@@ -266,10 +267,10 @@ describe("fresh login checked cleanup", () => {
 
   it.effect("preserves a connected session's successful observations", () =>
     Effect.gen(function* () {
-      const result = yield* freshLogin(
+      const result = yield* Retirement.freshLogin(
         withConnected(
           freshStep,
-          () => scriptedPg(() => ({ rows: [] })).client,
+          () => ScriptedPg.scriptedPg(() => ({ rows: [] })).client,
           () => Effect.succeed({ select1: "ran", protectedRead: "42501" }),
         ),
       );

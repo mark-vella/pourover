@@ -2,10 +2,12 @@ import * as Alchemy from "alchemy";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
@@ -50,6 +52,8 @@ afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
 const Version = Schema.Struct({ version: Schema.Int });
 
+type Call = typeof Call.Type;
+
 const Call = Schema.Struct({ namespace: Schema.String, name: Schema.String });
 
 const Counts = Schema.Struct({ events: Schema.Int, receipts: Schema.Int, outbox: Schema.Int, scheduled: Schema.Int });
@@ -77,11 +81,16 @@ const Stored = Schema.Struct({
   scheduled: Schema.Array(Schema.String),
 });
 
-const Lease = Schema.Struct({ planted: Schema.NullOr(Schema.Finite), starts: Schema.Array(Schema.Finite) });
+const Lease = Schema.Struct({
+  planted: Schema.Finite.pipe(Schema.NullOr),
+  starts: Schema.Array(Schema.Finite),
+});
 
-const Runs = Schema.Array(
-  Schema.Struct({ seq: Schema.Int, inbox: Schema.Array(Schema.Int), seen: Schema.Array(Schema.String) }),
-);
+type Run = typeof Run.Type;
+
+const Run = Schema.Struct({ seq: Schema.Int, inbox: Schema.Array(Schema.Int), seen: Schema.Array(Schema.String) });
+
+const Runs = Schema.Array(Run);
 
 const getJson = <S extends Schema.Top>(url: string, schema: S) =>
   HttpClient.get(url).pipe(
@@ -92,7 +101,7 @@ const getJson = <S extends Schema.Top>(url: string, schema: S) =>
   );
 
 /** Waits until the runs satisfy `found`, or answers the runs as they stand after 30 seconds, for the assertion. */
-const untilRun = (url: string, found: (runs: typeof Runs.Type) => boolean) =>
+const untilRun = (url: string, found: (runs: ReadonlyArray<Run>) => boolean) =>
   getJson(url, Runs).pipe(
     Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: found }),
     Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => getJson(url, Runs) }),
@@ -106,22 +115,22 @@ const Released = Schema.Struct({ released: Schema.Boolean });
 
 const untilListingHeld = (url: string) =>
   getJson(url, Hold).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: ({ state }) => state === "waiting" }),
+    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (hold) => hold.state === "waiting" }),
     Effect.timeout("30 seconds"),
   );
 
 /** Commits an instance's first command, `Close`, and erases it with `unlist` while that commit's listing is held. */
-const eraseDuringListing = Effect.fnUntraced(function* (
-  url: string,
-  id: string,
-  outcome: "list" | "fail" | "stored-fail",
-) {
-  yield* getJson(`${url}/hold/${id}`, Hold);
-  const closing = yield* Effect.forkChild(getJson(`${url}/close/${id}`, Version));
-  yield* untilListingHeld(`${url}/holding/${id}`);
+const eraseDuringListing = Effect.fnUntraced(function* (input: {
+  readonly url: string;
+  readonly id: string;
+  readonly outcome: "list" | "fail" | "stored-fail";
+}) {
+  yield* getJson(`${input.url}/hold/${input.id}`, Hold);
+  const closing = yield* Effect.forkChild(getJson(`${input.url}/close/${input.id}`, Version));
+  yield* untilListingHeld(`${input.url}/holding/${input.id}`);
 
-  const erased = yield* getJson(`${url}/erase/${id}/1?unlist`, Erasure);
-  const released = yield* getJson(`${url}/release/${id}/${outcome}`, Released);
+  const erased = yield* getJson(`${input.url}/erase/${input.id}/1?unlist`, Erasure);
+  const released = yield* getJson(`${input.url}/release/${input.id}/${input.outcome}`, Released);
   const closed = yield* Fiber.join(closing);
 
   return { erased: erased.result, released, closed };
@@ -129,56 +138,71 @@ const eraseDuringListing = Effect.fnUntraced(function* (
 
 const Named = Schema.Array(Schema.Struct({ route: Schema.String, file: Schema.String }));
 
-/** The objects of the Worker whose stored rows hold `text`, named by route, among those the fixture names for `id`. */
-const heldBy = Effect.fnUntraced(function* (url: string, worker: string, id: string, text: string = id) {
-  const named = yield* getJson(`${url}/objects/${id}`, Named);
+type WorkerTarget = { readonly url: string; readonly worker: string; readonly id: string };
 
-  return yield* objectsHolding(worker, text, named);
+/** Lists the routes of the Worker's objects whose stored rows hold `text`, among those the fixture names for `id`. */
+const heldBy = Effect.fnUntraced(function* (input: WorkerTarget & { readonly text?: string | undefined }) {
+  const named = yield* getJson(`${input.url}/objects/${input.id}`, Named);
+
+  return yield* objectsHolding({ worker: input.worker, text: input.text ?? input.id, named });
 });
 
 const Unlists = Schema.Struct({ unlists: Schema.Int });
 
 /**
- * Waits until directory nodes were asked `count` times to take back the row an object of `source` lists `id` under,
- * through `query` (`?policy` names the source's stream), or answers the count after 30 seconds, for the assertion.
- * Since beta.88 a listing runs in a job after its commit's reply.
+ * Waits until directory nodes were asked `count` times to take back an object's listing row.
+ *
+ * Queries `source` through `query` (`?policy` names the source's stream), or returns the count after 30 seconds for
+ * the assertion. Since beta.88 a listing runs in a job after its commit's reply.
  */
-const untilTakenBack = (url: string, id: string, source: string, count: number, query = "") => {
-  const asked = getJson(`${url}/unlists/${id}?source=${source}${query === "" ? "" : `&${query}`}`, Unlists);
+const untilTakenBack = (input: {
+  readonly url: string;
+  readonly id: string;
+  readonly source: string;
+  readonly count: number;
+  readonly query?: string | undefined;
+}) => {
+  const query = input.query ?? "";
+
+  const asked = getJson(
+    `${input.url}/unlists/${input.id}?source=${input.source}${query === "" ? "" : `&${query}`}`,
+    Unlists,
+  );
 
   return asked.pipe(
-    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: ({ unlists }) => unlists >= count }),
+    Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: (answer) => answer.unlists >= input.count }),
     Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => asked }),
   );
 };
 
 /** Holds until the directory has listed the instance and each object its delivery reached. */
-const untilListed = (url: string, worker: string, id: string, holders: ReadonlyArray<string>) =>
-  heldBy(url, worker, id).pipe(
+const untilListed = (input: WorkerTarget & { readonly holders: ReadonlyArray<string> }) =>
+  heldBy(input).pipe(
     Effect.repeat({
       schedule: Schedule.spaced("100 millis"),
-      until: (held) => Array.every(holders, (holder) => Array.contains(held, holder)),
+      until: (held) => Array.every(input.holders, (holder) => Array.contains(held, holder)),
     }),
     Effect.timeout("30 seconds"),
   );
 
 /** Waits until exactly `holders` hold `id`, or answers the holders as they stand after 30 seconds, for the assertion. */
-const untilHeld = (url: string, worker: string, id: string, holders: ReadonlyArray<string>) =>
-  heldBy(url, worker, id).pipe(
+const untilHeld = (input: WorkerTarget & { readonly holders: ReadonlyArray<string> }) =>
+  heldBy(input).pipe(
     Effect.repeat({
       schedule: Schedule.spaced("200 millis"),
-      until: (held) => Array.makeEquivalence(String.Equivalence)(held, holders),
+      until: (held) => Array.makeEquivalence(String.Equivalence)(held, input.holders),
     }),
-    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => heldBy(url, worker, id) }),
+    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => heldBy(input) }),
   );
 
-const callsFor = (id: string, calls: ReadonlyArray<typeof Call.Type>) =>
-  Array.filter(calls, ({ name }) => name === id || name === `Ledger/${id}`);
+const callsFor = (id: string, calls: ReadonlyArray<Call>) =>
+  Array.filter(calls, (call) => call.name === id || call.name === `Ledger/${id}`);
 
-const directoryCalls = (calls: ReadonlyArray<typeof Call.Type>) =>
-  Array.filter(
-    Array.map(calls, ({ namespace }) => namespace),
-    (namespace) => String.startsWith("Erasures.DomainDirectory")(namespace),
+const directoryCalls = (calls: ReadonlyArray<Call>) =>
+  Function.pipe(
+    calls,
+    Array.map((call) => call.namespace),
+    Array.filter((namespace) => Function.pipe(namespace, String.startsWith("Erasures.DomainDirectory"))),
   );
 
 test(
@@ -272,11 +296,17 @@ test(
     const refused = yield* getJson(`${eu}/refuse/rejected-1?commandId=refused-by-rejected-1`, Schema.Unknown);
     // Upstream notes the listing in the commit's own transaction (`listAfterCommit`), so a listed rejection would
     // already hold the id in the instance's `bf:id` here.
-    const held = yield* heldBy(eu, euWorker, "rejected-1");
-    const receiptHeld = yield* heldBy(eu, euWorker, "rejected-1", "refused-by-rejected-1");
+    const held = yield* heldBy({ url: eu, worker: euWorker, id: "rejected-1" });
+    const receiptHeld = yield* heldBy({ url: eu, worker: euWorker, id: "rejected-1", text: "refused-by-rejected-1" });
 
     yield* getJson(`${eu}/fill/rejected-1/1`, Version);
-    const committedHeld = yield* untilListed(eu, euWorker, "rejected-1", ["Erasures.DomainDirectory[Ledger]"]);
+
+    const committedHeld = yield* untilListed({
+      url: eu,
+      worker: euWorker,
+      id: "rejected-1",
+      holders: ["Erasures.DomainDirectory[Ledger]"],
+    });
 
     expect({ refused, held, receiptHeld, committedHeld }).toStrictEqual({
       refused: { refused: "Refused" },
@@ -294,15 +324,21 @@ test(
     const { eu, euWorker } = yield* stack;
     yield* getJson(`${eu}/fill/listed-open/1`, Version);
     const open = yield* getJson(`${eu}/erase/listed-open/1?unlist`, Erasure);
-    const openHeld = yield* untilListed(eu, euWorker, "listed-open", ["Erasures.DomainDirectory[Ledger]"]);
+
+    const openHeld = yield* untilListed({
+      url: eu,
+      worker: euWorker,
+      id: "listed-open",
+      holders: ["Erasures.DomainDirectory[Ledger]"],
+    });
 
     yield* getJson(`${eu}/fill/listed-closed/1`, Version);
     yield* getJson(`${eu}/close/listed-closed`, Version);
     const closed = yield* getJson(`${eu}/erase/listed-closed/2?unlist`, Erasure);
-    const closedHeld = yield* heldBy(eu, euWorker, "listed-closed");
+    const closedHeld = yield* heldBy({ url: eu, worker: euWorker, id: "listed-closed" });
     const repeated = yield* getJson(`${eu}/erase/listed-closed/2?unlist`, Erasure);
     const later = yield* getJson(`${eu}/fill/listed-closed/1`, Version);
-    const laterHeld = yield* heldBy(eu, euWorker, "listed-closed");
+    const laterHeld = yield* heldBy({ url: eu, worker: euWorker, id: "listed-closed" });
 
     expect({
       open: open.result,
@@ -336,12 +372,12 @@ test(
   "an erase that unlists an instance wins over that instance's listing still in flight",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
-    const raced = yield* eraseDuringListing(eu, "overlapped-listing", "list");
+    const raced = yield* eraseDuringListing({ url: eu, id: "overlapped-listing", outcome: "list" });
     // The erase's own walk asks once; the listing it overlapped takes its row back with a second.
-    const takenBack = yield* untilTakenBack(eu, "overlapped-listing", "Ledger", 2);
-    const listedHeld = yield* heldBy(eu, euWorker, "overlapped-listing");
+    const takenBack = yield* untilTakenBack({ url: eu, id: "overlapped-listing", source: "Ledger", count: 2 });
+    const listedHeld = yield* heldBy({ url: eu, worker: euWorker, id: "overlapped-listing" });
     const later = yield* getJson(`${eu}/fill/overlapped-listing/1`, Version);
-    const laterHeld = yield* heldBy(eu, euWorker, "overlapped-listing");
+    const laterHeld = yield* heldBy({ url: eu, worker: euWorker, id: "overlapped-listing" });
 
     expect({ ...raced, takenBack, listedHeld, later, laterHeld }).toStrictEqual({
       erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
@@ -360,10 +396,10 @@ test(
   "a later accepted command does not list an unlisted instance whose own listing failed",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
-    const raced = yield* eraseDuringListing(eu, "failed-listing", "fail");
-    const failedHeld = yield* heldBy(eu, euWorker, "failed-listing");
+    const raced = yield* eraseDuringListing({ url: eu, id: "failed-listing", outcome: "fail" });
+    const failedHeld = yield* heldBy({ url: eu, worker: euWorker, id: "failed-listing" });
     const later = yield* getJson(`${eu}/fill/failed-listing/1`, Version);
-    const laterHeld = yield* heldBy(eu, euWorker, "failed-listing");
+    const laterHeld = yield* heldBy({ url: eu, worker: euWorker, id: "failed-listing" });
 
     expect({ ...raced, failedHeld, later, laterHeld }).toStrictEqual({
       erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
@@ -384,17 +420,19 @@ test(
     yield* getJson(`${eu}/note/policy-listed/plain`, Version);
     yield* untilRun(
       `${eu}/runs/policy-listed`,
-      Array.some(({ seq }) => seq === 1),
+      Array.some((run) => run.seq === 1),
     );
     yield* getJson(`${eu}/close/policy-listed`, Version);
 
-    const before = yield* untilListed(eu, euWorker, "policy-listed", [
-      "Erasures.DomainDirectory[Ledger]",
-      "Erasures.DomainDirectory[ProbePolicy]",
-    ]);
+    const before = yield* untilListed({
+      url: eu,
+      worker: euWorker,
+      id: "policy-listed",
+      holders: ["Erasures.DomainDirectory[Ledger]", "Erasures.DomainDirectory[ProbePolicy]"],
+    });
 
     const erased = yield* getJson(`${eu}/erase/policy-listed/2?unlist`, Erasure);
-    const after = yield* heldBy(eu, euWorker, "policy-listed");
+    const after = yield* heldBy({ url: eu, worker: euWorker, id: "policy-listed" });
 
     expect({ before, erased: erased.result, after }).toStrictEqual({
       before: [
@@ -422,16 +460,24 @@ test(
 
     const erased = yield* getJson(`${eu}/erase/late-policy/2?unlist`, Erasure);
     const released = yield* getJson(`${eu}/release/late-policy/list?policy`, Released);
+
     // The erase's own walk asks once; the listing it overlapped takes its row back with a second.
-    const takenBack = yield* untilTakenBack(eu, "late-policy", "ProbePolicy", 2, "policy");
-    const listedHeld = yield* heldBy(eu, euWorker, "late-policy");
+    const takenBack = yield* untilTakenBack({
+      url: eu,
+      id: "late-policy",
+      source: "ProbePolicy",
+      count: 2,
+      query: "policy",
+    });
+
+    const listedHeld = yield* heldBy({ url: eu, worker: euWorker, id: "late-policy" });
 
     yield* getJson(`${eu}/note/late-policy/plain`, Version);
     yield* untilRun(
       `${eu}/runs/late-policy`,
-      Array.some(({ seq }) => seq === 3),
+      Array.some((run) => run.seq === 3),
     );
-    const laterHeld = yield* heldBy(eu, euWorker, "late-policy");
+    const laterHeld = yield* heldBy({ url: eu, worker: euWorker, id: "late-policy" });
 
     expect({ erased: erased.result, released, takenBack, listedHeld, laterHeld }).toStrictEqual({
       // The held delivery's outbox row is still undelivered.
@@ -449,10 +495,10 @@ test(
   "a listing whose directory stored the row and then failed takes the row back once an erase unlisted the instance",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
-    const raced = yield* eraseDuringListing(eu, "stored-then-failed", "stored-fail");
+    const raced = yield* eraseDuringListing({ url: eu, id: "stored-then-failed", outcome: "stored-fail" });
     // The erase's own walk, then the take-back the failed listing scheduled.
-    const takenBack = yield* untilTakenBack(eu, "stored-then-failed", "Ledger", 2);
-    const held = yield* untilHeld(eu, euWorker, "stored-then-failed", []);
+    const takenBack = yield* untilTakenBack({ url: eu, id: "stored-then-failed", source: "Ledger", count: 2 });
+    const held = yield* untilHeld({ url: eu, worker: euWorker, id: "stored-then-failed", holders: [] });
 
     expect({ ...raced, takenBack, held }).toStrictEqual({
       erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
@@ -479,8 +525,8 @@ test(
     const closed = yield* Fiber.join(closing);
 
     // The erase's walk, the failed take-back, then its retry.
-    const takenBack = yield* untilTakenBack(eu, "retaken-listing", "Ledger", 3);
-    const held = yield* untilHeld(eu, euWorker, "retaken-listing", []);
+    const takenBack = yield* untilTakenBack({ url: eu, id: "retaken-listing", source: "Ledger", count: 3 });
+    const held = yield* untilHeld({ url: eu, worker: euWorker, id: "retaken-listing", holders: [] });
 
     expect({ erased: erased.result, released, closed, takenBack, held }).toStrictEqual({
       erased: Erased.make({ counts: { events: 1, receipts: 1, outbox: 0, scheduled: 0 } }),
@@ -508,9 +554,21 @@ test(
     const released = yield* getJson(`${eu}/release/retaken-policy/list?policy`, Released);
 
     // The erase's walk, the failed take-back, then its retry.
-    const takenBack = yield* untilTakenBack(eu, "retaken-policy", "ProbePolicy", 3, "policy");
+    const takenBack = yield* untilTakenBack({
+      url: eu,
+      id: "retaken-policy",
+      source: "ProbePolicy",
+      count: 3,
+      query: "policy",
+    });
+
     // The policy keeps its seen markers, which name the instance's stream.
-    const held = yield* untilHeld(eu, euWorker, "retaken-policy", ["Erasures.ProbePolicy"]);
+    const held = yield* untilHeld({
+      url: eu,
+      worker: euWorker,
+      id: "retaken-policy",
+      holders: ["Erasures.ProbePolicy"],
+    });
 
     expect({ erased: erased.result, released, takenBack, held }).toStrictEqual({
       erased: Erased.make({ counts: { events: 2, receipts: 2, outbox: 1, scheduled: 0 } }),
@@ -527,13 +585,20 @@ test(
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
     yield* getJson(`${eu}/close/walk-fails`, Version);
-    yield* untilListed(eu, euWorker, "walk-fails", ["Erasures.DomainDirectory[Ledger]"]);
+
+    yield* untilListed({
+      url: eu,
+      worker: euWorker,
+      id: "walk-fails",
+      holders: ["Erasures.DomainDirectory[Ledger]"],
+    });
+
     yield* getJson(`${eu}/fail-unlist/walk-fails?source=Ledger`, Hold);
 
     const first = yield* getJson(`${eu}/erase/walk-fails/1?unlist`, Schema.Union([Erasure, Died]));
-    const firstHeld = yield* heldBy(eu, euWorker, "walk-fails");
+    const firstHeld = yield* heldBy({ url: eu, worker: euWorker, id: "walk-fails" });
     const repeated = yield* getJson(`${eu}/erase/walk-fails/1?unlist`, Erasure);
-    const repeatedHeld = yield* heldBy(eu, euWorker, "walk-fails");
+    const repeatedHeld = yield* heldBy({ url: eu, worker: euWorker, id: "walk-fails" });
 
     expect({ died: "died" in first, firstHeld, repeated: repeated.result, repeatedHeld }).toStrictEqual({
       died: true,
@@ -546,15 +611,13 @@ test(
   { timeout: 120_000 },
 );
 
-const ErasedBy = Schema.Array(Schema.String);
-
 test(
   "an unlisting erase run from inside a policy's own delivery takes that policy's row and the instance's out",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
     yield* getJson(`${eu}/remove/self-erased`, Version);
 
-    const answered = yield* getJson(`${eu}/erased-by/self-erased`, ErasedBy).pipe(
+    const answered = yield* getJson(`${eu}/erased-by/self-erased`, Schema.Array(Schema.String)).pipe(
       Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: Array.isReadonlyArrayNonEmpty }),
       Effect.timeout("30 seconds"),
     );
@@ -563,7 +626,12 @@ test(
     const policyWalked = yield* getJson(`${eu}/unlists/self-erased?source=EraserPolicy&policy=Account`, Unlists);
 
     // The policy keeps its seen marker, which names the instance's stream.
-    const held = yield* untilHeld(eu, euWorker, "self-erased", ["Erasures.EraserPolicy"]);
+    const held = yield* untilHeld({
+      url: eu,
+      worker: euWorker,
+      id: "self-erased",
+      holders: ["Erasures.EraserPolicy"],
+    });
 
     expect({ answered, policyWalked, held }).toStrictEqual({
       answered: ["Erased"],
@@ -579,9 +647,9 @@ test(
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
     yield* getJson(`${eu}/close/aged-1?commandId=aged-receipt-of-aged-1`, Version);
-    const before = yield* heldBy(eu, euWorker, "aged-1", "aged-receipt-of-aged-1");
+    const before = yield* heldBy({ url: eu, worker: euWorker, id: "aged-1", text: "aged-receipt-of-aged-1" });
     const erased = yield* getJson(`${eu}/erase/aged-1/1`, Erasure);
-    const after = yield* heldBy(eu, euWorker, "aged-1", "aged-receipt-of-aged-1");
+    const after = yield* heldBy({ url: eu, worker: euWorker, id: "aged-1", text: "aged-receipt-of-aged-1" });
 
     expect({ before, erased: erased.result, after }).toStrictEqual({
       before: ["Erasures.LedgerAggregate"],
@@ -620,7 +688,7 @@ test(
     yield* getJson(`${eu}/note/i-1/stuck`, Version);
     yield* untilRun(
       `${eu}/runs/i-1`,
-      Array.some(({ seen }) => seen.length === 3),
+      Array.some((run) => run.seen.length === 3),
     );
 
     const first = yield* getJson(`${eu}/purge/i-1/3`, Purged);
@@ -629,7 +697,7 @@ test(
 
     const runs = yield* untilRun(
       `${eu}/runs/i-1`,
-      Array.some(({ seq }) => seq === 4),
+      Array.some((run) => run.seq === 4),
     );
 
     expect({
@@ -637,7 +705,7 @@ test(
       addressed: callsFor("i-1", first.calls),
       second: second.result,
       next,
-      ran: Array.filter(runs, ({ seq }) => seq === 4),
+      ran: Array.filter(runs, (run) => run.seq === 4),
     }).toStrictEqual({
       first: { purged: 3 },
       addressed: [{ namespace: "Erasures.ProbePolicy@eu", name: "Ledger/i-1" }],
@@ -662,24 +730,24 @@ test(
     yield* getJson(`${eu}/note/lease-1/steal`, Version);
     yield* untilRun(
       `${eu}/runs/lease-1`,
-      Array.some(({ seq }) => seq === 1),
+      Array.some((run) => run.seq === 1),
     );
     yield* getJson(`${eu}/note/lease-1/plain`, Version);
 
     const runs = yield* untilRun(
       `${eu}/runs/lease-1`,
-      Array.some(({ seq }) => seq === 2),
+      Array.some((run) => run.seq === 2),
     );
 
     const lease = yield* getJson(`${eu}/lease/lease-1`, Lease);
-    const rerunAt = Array.get(lease.starts, 1);
+    const maybeRerunAt = Array.get(lease.starts, 1);
 
     expect({
       runs,
       starts: lease.starts.length,
       // The stale drain left the planted lease in place, so the next drain waited until it expired.
       rerunAfterPlantedExpiry: Option.exists(
-        Option.all([Option.fromNullishOr(lease.planted), rerunAt]),
+        Option.all([Option.fromNullishOr(lease.planted), maybeRerunAt]),
         ([planted, at]) => at >= planted,
       ),
     }).toStrictEqual({
@@ -799,7 +867,7 @@ test(
     yield* getJson(`${unrestricted}/note/a-1/stuck`, Version);
     yield* untilRun(
       `${unrestricted}/runs/a-1`,
-      Array.some(({ seen }) => seen.length === 1),
+      Array.some((run) => run.seen.length === 1),
     );
 
     const erased = yield* getJson(`${unrestricted}/erase/a-1/1`, Erasure);
@@ -836,7 +904,7 @@ test(
     yield* getJson(`${eu}/schedule/v-1/remind:v-1`, Schema.Unknown);
     yield* untilRun(
       `${eu}/runs/v-1`,
-      Array.some(({ seen }) => seen.length === 2),
+      Array.some((run) => run.seen.length === 2),
     );
 
     const seenBefore = yield* getJson(`${eu}/seen/v-1`, Seen);
@@ -849,16 +917,17 @@ test(
 
     const runs = yield* untilRun(
       `${eu}/runs/v-1`,
-      Array.some(({ seq }) => seq === 11),
+      Array.some((run) => run.seq === 11),
     );
 
     const seenAfter = yield* getJson(`${eu}/seen/v-1`, Seen);
 
     expect({
       seenBefore: seenBefore.result,
-      seenAt: Array.sort(
-        Array.map(callsFor("v-1", seenBefore.calls), ({ namespace }) => namespace),
-        Order.String,
+      seenAt: Function.pipe(
+        callsFor("v-1", seenBefore.calls),
+        Array.map((call) => call.namespace),
+        Array.sort(Order.String),
       ),
       first: first.result,
       advancedAt: callsFor("v-1", first.calls),
@@ -867,7 +936,7 @@ test(
       resent,
       next,
       found,
-      ran: Array.filter(runs, ({ seq }) => seq === 11),
+      ran: Array.filter(runs, (run) => run.seq === 11),
       seenAfter: seenAfter.result,
     }).toStrictEqual({
       seenBefore: 2,
@@ -896,7 +965,7 @@ test(
     yield* getJson(`${eu}/note/s-1/plain`, Version);
     yield* untilRun(
       `${eu}/runs/s-1`,
-      Array.some(({ seq }) => seq === 4),
+      Array.some((run) => run.seq === 4),
     );
     const seen = yield* getJson(`${eu}/seen/s-1`, Seen);
 
@@ -934,16 +1003,17 @@ test(
     yield* getJson(`${eu}/tally/ta-1`, Version);
 
     const seen = yield* getJson(`${eu}/seen/ta-1`, Seen).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: ({ result }) => result === 3 }),
+      Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: (answer) => answer.result === 3 }),
       Effect.timeout("30 seconds"),
       Effect.orElseSucceed(() => ({ result: -1, calls: [] })),
     );
 
     expect({
       seen: seen.result,
-      seenAt: Array.sort(
-        Array.map(callsFor("ta-1", seen.calls), ({ namespace }) => namespace),
-        Order.String,
+      seenAt: Function.pipe(
+        callsFor("ta-1", seen.calls),
+        Array.map((call) => call.namespace),
+        Array.sort(Order.String),
       ),
     }).toStrictEqual({
       seen: 3,
@@ -1019,21 +1089,23 @@ const ViewErasure = Schema.Struct({ result: ViewResult, calls: Schema.Array(Call
 
 const TrackerShown = Schema.TaggedUnion({ Open: { latest: Schema.String }, Shut: {} });
 
-const Progress = Schema.Struct({ state: Schema.NullOr(TrackerShown) });
+type Progress = typeof Progress.Type;
+
+const Progress = Schema.Struct({ state: TrackerShown.pipe(Schema.NullOr) });
 
 const Seeded = Schema.Struct({
   result: Schema.Struct({ before: Schema.Int, after: Schema.Int }),
   calls: Schema.Array(Call),
 });
 
-const untilProgress = (url: string, shown: (state: typeof Progress.Type) => boolean) =>
+const untilProgress = (url: string, shown: (state: Progress) => boolean) =>
   getJson(url, Progress).pipe(
     Effect.repeat({ schedule: Schedule.spaced("100 millis"), until: shown }),
     Effect.timeout("30 seconds"),
   );
 
-const showsLatest = (latest: string) => (progress: typeof Progress.Type) =>
-  progress.state?._tag === "Open" && progress.state.latest === latest;
+const showsLatest = (latest: string) => (progress: Progress) =>
+  Predicate.isTagged(progress.state, "Open") && progress.state.latest === latest;
 
 test(
   "erases a view key's input log through the seq with the history, keeps its state, and a repeat erases nothing",
@@ -1044,11 +1116,11 @@ test(
     yield* getJson(`${eu}/write/tr-1/gamma-tr1`, Version);
     yield* untilProgress(`${eu}/progress/tr-1`, showsLatest("gamma-tr1"));
 
-    const heldBefore = yield* heldBy(eu, euWorker, "tr-1", "alpha-tr1");
+    const heldBefore = yield* heldBy({ url: eu, worker: euWorker, id: "tr-1", text: "alpha-tr1" });
     const erased = yield* getJson(`${eu}/tracker-erase/tr-1/2`, TrackerErasure);
-    const heldAfter = yield* heldBy(eu, euWorker, "tr-1", "alpha-tr1");
-    const betaHeld = yield* heldBy(eu, euWorker, "tr-1", "beta-tr1");
-    const gammaHeld = yield* heldBy(eu, euWorker, "tr-1", "gamma-tr1");
+    const heldAfter = yield* heldBy({ url: eu, worker: euWorker, id: "tr-1", text: "alpha-tr1" });
+    const betaHeld = yield* heldBy({ url: eu, worker: euWorker, id: "tr-1", text: "beta-tr1" });
+    const gammaHeld = yield* heldBy({ url: eu, worker: euWorker, id: "tr-1", text: "gamma-tr1" });
     const shown = yield* getJson(`${eu}/progress/tr-1`, Progress);
     const repeated = yield* getJson(`${eu}/tracker-erase/tr-1/2`, TrackerErasure);
 
@@ -1090,7 +1162,7 @@ test(
     yield* untilProgress(`${eu}/progress/tb-1`, showsLatest("beta-tb1"));
 
     const ahead = yield* getJson(`${eu}/view-erase/tb-1/5`, ViewErasure);
-    const held = yield* heldBy(eu, euWorker, "tb-1", "alpha-tb1");
+    const held = yield* heldBy({ url: eu, worker: euWorker, id: "tb-1", text: "alpha-tb1" });
     const untouched = yield* getJson(`${eu}/view-erase/tb-none/1`, ViewErasure);
     const emitting = yield* getJson(`${eu}/view-erase/tb-1/1?emitting`, Died);
 
@@ -1114,16 +1186,18 @@ test(
 
     yield* getJson(`${eu}/write/tu-1/text-tu-1`, Version);
     yield* getJson(`${eu}/shut/tu-1`, Version);
-    yield* untilProgress(`${eu}/progress/tu-1`, (progress) => progress.state?._tag === "Shut");
+    yield* untilProgress(`${eu}/progress/tu-1`, (progress) => Predicate.isTagged(progress.state, "Shut"));
 
-    const heldBefore = yield* untilListed(eu, euWorker, "tu-1", [
-      "Erasures.DomainDirectory[TrackerProgress]",
-      "Erasures.DomainDirectory[Tracker]",
-    ]);
+    const heldBefore = yield* untilListed({
+      url: eu,
+      worker: euWorker,
+      id: "tu-1",
+      holders: ["Erasures.DomainDirectory[TrackerProgress]", "Erasures.DomainDirectory[Tracker]"],
+    });
 
     const shut = yield* getJson(`${eu}/tracker-erase/tu-1/2?unlist`, TrackerErasure);
-    const heldAfter = yield* heldBy(eu, euWorker, "tu-1");
-    const textHeld = yield* heldBy(eu, euWorker, "tu-1", "text-tu-1");
+    const heldAfter = yield* heldBy({ url: eu, worker: euWorker, id: "tu-1" });
+    const textHeld = yield* heldBy({ url: eu, worker: euWorker, id: "tu-1", text: "text-tu-1" });
     const shown = yield* getJson(`${eu}/progress/tu-1`, Progress);
 
     expect({
@@ -1154,40 +1228,41 @@ test(
   { timeout: 120_000 },
 );
 
-/** Whether the View key `id` of TrackerProgress stores its backfill id, read from its object's SQLite file. */
-const viewKeyStoresId = Effect.fnUntraced(function* (url: string, worker: string, id: string) {
-  const named = yield* getJson(`${url}/objects/${id}`, Named);
+/** Reports whether the TrackerProgress view key `id` stores its backfill id in its object's SQLite file. */
+const viewKeyStoresId = Effect.fnUntraced(function* (target: WorkerTarget) {
+  const named = yield* getJson(`${target.url}/objects/${target.id}`, Named);
 
   const view = yield* Effect.fromOption(
-    Array.findFirst(named, ({ route }) => route === "Erasures.TrackerProgressView"),
+    Array.findFirst(named, (object) => object.route === "Erasures.TrackerProgressView"),
   );
 
-  return yield* storesKey(worker, view.file, "bf:id");
+  return yield* storesKey({ worker: target.worker, file: view.file, key: "bf:id" });
 });
 
 test(
   "a view key an unlisting erase took out of the directory stores no backfill id when a later event reaches it",
   Effect.gen(function* () {
     const { eu, euWorker } = yield* stack;
+    const target = { url: eu, worker: euWorker, id: "vk-1" };
     yield* getJson(`${eu}/write/vk-1/text-vk-1`, Version);
     yield* getJson(`${eu}/shut/vk-1`, Version);
-    yield* untilProgress(`${eu}/progress/vk-1`, (progress) => progress.state?._tag === "Shut");
-    yield* untilListed(eu, euWorker, "vk-1", ["Erasures.DomainDirectory[TrackerProgress]"]);
-    const listed = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+    yield* untilProgress(`${eu}/progress/vk-1`, (progress) => Predicate.isTagged(progress.state, "Shut"));
+    yield* untilListed({ ...target, holders: ["Erasures.DomainDirectory[TrackerProgress]"] });
+    const listed = yield* viewKeyStoresId(target);
 
     yield* getJson(`${eu}/tracker-erase/vk-1/2?unlist`, TrackerErasure);
-    const erased = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+    const erased = yield* viewKeyStoresId(target);
 
     // Upstream's view stores the id on any delivery that finds none.
     yield* getJson(`${eu}/write/vk-1/later-vk-1`, Version);
-    yield* heldBy(eu, euWorker, "vk-1", "later-vk-1").pipe(
+    yield* heldBy({ ...target, text: "later-vk-1" }).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("100 millis"),
         until: (held) => Array.contains(held, "Erasures.TrackerProgressView"),
       }),
       Effect.timeout("30 seconds"),
     );
-    const later = yield* viewKeyStoresId(eu, euWorker, "vk-1");
+    const later = yield* viewKeyStoresId(target);
 
     expect({ listed, erased, later }).toStrictEqual({ listed: true, erased: false, later: false });
   }),
@@ -1215,15 +1290,17 @@ test(
     expect({
       none: none.result,
       seen: seen.result,
-      seenAt: Array.sort(
-        Array.map(callsFor("ts-1", seen.calls), ({ namespace }) => namespace),
-        Order.String,
+      seenAt: Function.pipe(
+        callsFor("ts-1", seen.calls),
+        Array.map((call) => call.namespace),
+        Array.sort(Order.String),
       ),
       advanced: advanced.result,
       seeded: seeded.result,
-      seededAt: Array.sort(
-        Array.map(callsFor("ts-1", seeded.calls), ({ namespace }) => namespace),
-        Order.String,
+      seededAt: Function.pipe(
+        callsFor("ts-1", seeded.calls),
+        Array.map((call) => call.namespace),
+        Array.sort(Order.String),
       ),
       seenSeeded: seenSeeded.result,
       next,

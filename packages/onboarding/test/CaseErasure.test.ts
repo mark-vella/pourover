@@ -14,13 +14,13 @@ import * as TestClock from "effect/testing/TestClock";
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@effect/vitest";
 
-import { AccountNotDeletable, AccountStatus, AccountUpdateFailed } from "../src/AccountStatus.external.ts";
+import * as AccountStatus from "../src/AccountStatus.external.ts";
 import { AcceptTerms } from "../src/Client/AcceptTerms.command.ts";
 import { AccountCaseSeq, accountCaseTimings } from "../src/Client/AccountCase.ts";
 import { AccountCaseAlert } from "../src/Client/AccountCaseAlert.external.ts";
 import { AccountResolutionAuthority } from "../src/Client/AccountResolutionAuthority.context.ts";
 import { firstAttempt } from "../src/Client/AccountWriteOutcome.ts";
-import { CaseErasureResult, CaseStore, CaseStoreUnavailable } from "../src/Client/CaseStore.external.ts";
+import * as CaseStore from "../src/Client/CaseStore.external.ts";
 import { ChurnClient } from "../src/Client/ChurnClient.command.ts";
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { ClientOnboardingState } from "../src/Client/ClientOnboardingState.ts";
@@ -50,7 +50,7 @@ const asSamSignedIn = Effect.provideService(CurrentActor, {
 
 const recording = Effect.provideService(AccountResolutionAuthority, "record");
 
-type Erase = CaseStore["Service"]["erase"];
+type Erase = CaseStore.CaseStore["Service"]["erase"];
 
 type Onboardings = ClientOnboarding["Service"];
 
@@ -74,10 +74,13 @@ const opened = Effect.fnUntraced(function* (onboardings: Onboardings) {
 
 const runLogging = Effect.fnUntraced(function* <EGiven, EWhen>(
   erase: Erase,
-  lines: globalThis.Array<string>,
-  given: Step<EGiven>,
-  when: Step<EWhen>,
+  params: {
+    readonly lines: globalThis.Array<string>;
+    readonly given: Step<EGiven>;
+    readonly when: Step<EWhen>;
+  },
 ) {
+  const { lines, given, when } = params;
   const raised = yield* Ref.make(0);
   const erasures = yield* Ref.make(0);
   const platform = InMemory.make({ manual: true, now: () => Date.parse("2026-10-27T10:00:05Z") });
@@ -87,26 +90,24 @@ const runLogging = Effect.fnUntraced(function* <EGiven, EWhen>(
   const hosted = yield* Layer.build(
     Onboarding.layer(
       onboardingHandlers("record", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-            AccountStatus.toLayer(
-              Effect.succeed({
-                markOnboarded: () => Effect.void,
-                deleteAuthUser: () => Effect.die("no account is deleted"),
-              }),
-            ),
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Ref.update(raised, (count) => count + 1) })),
-            CaseStore.toLayer(
-              Effect.succeed({
-                erase: counted,
-                eraseDeletion: () => Effect.die("no account is deleted"),
-                eraseChurn: () => Effect.die("no workflow expires"),
-              }),
-            ),
+        Layer.provide([
+          ReminderOffsets.layer,
+          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+          AccountStatus.AccountStatus.toLayer(
+            Effect.succeed({
+              markOnboarded: () => Effect.void,
+              deleteAuthUser: () => Effect.die("no account is deleted"),
+            }),
           ),
-        ),
+          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Ref.update(raised, (count) => count + 1) })),
+          CaseStore.CaseStore.toLayer(
+            Effect.succeed({
+              erase: counted,
+              eraseDeletion: () => Effect.die("no account is deleted"),
+              eraseChurn: () => Effect.die("no workflow expires"),
+            }),
+          ),
+        ]),
       ),
     ).pipe(Layer.provide(platform.layer)),
   );
@@ -127,7 +128,7 @@ const runLogging = Effect.fnUntraced(function* <EGiven, EWhen>(
   return { failures, state: state._tag, alerts, erased, logged: [...lines] };
 }, Effect.scoped);
 
-const run = <EGiven, EWhen>(erase: Erase, given: Step<EGiven>, when: Step<EWhen>) => {
+const run = <EGiven, EWhen>(erase: Erase, params: { readonly given: Step<EGiven>; readonly when: Step<EWhen> }) => {
   const lines: globalThis.Array<string> = [];
 
   const capture = Logger.map(Logger.formatLogFmt, (line) => {
@@ -141,17 +142,21 @@ const run = <EGiven, EWhen>(erase: Erase, given: Step<EGiven>, when: Step<EWhen>
     );
   });
 
-  return runLogging(erase, lines, given, when).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([capture])));
+  return runLogging(erase, { lines, given: params.given, when: params.when }).pipe(
+    Effect.provideService(Logger.CurrentLoggers, new Set([capture])),
+  );
 };
 
 const expireCase = (onboardings: Onboardings) =>
   onboardings.send(ExpireAccountCase.make({ userId: target, openedSeq: AccountCaseSeq.make(4) }));
 
-const expiredWith = (erase: Erase) => run(erase, opened, expireCase);
+const expiredWith = (erase: Erase) => run(erase, { given: opened, when: expireCase });
 
 const erased = () =>
   Effect.succeed(
-    CaseErasureResult.cases.Erased.make({ counts: { events: 5, receipts: 5, outbox: 0, scheduled: 3, inbox: 0 } }),
+    CaseStore.CaseErasureResult.cases.Erased.make({
+      counts: { events: 5, receipts: 5, outbox: 0, scheduled: 3, inbox: 0 },
+    }),
   );
 
 const dies = (failures: ReadonlyArray<unknown>) =>
@@ -170,7 +175,7 @@ describe("CaseErasure on an expired case", () => {
 describe("CaseErasure, when the store cannot erase", () => {
   it.effect("dies on an unavailable store, so the delivery is redelivered, and confirms nothing", () =>
     Effect.gen(function* () {
-      const outcome = yield* expiredWith(() => Effect.fail(CaseStoreUnavailable.make({})));
+      const outcome = yield* expiredWith(() => CaseStore.CaseStoreUnavailable.make({}));
 
       expect({ ...outcome, failures: dies(outcome.failures) }).toStrictEqual({
         failures: [true],
@@ -184,7 +189,9 @@ describe("CaseErasure, when the store cannot erase", () => {
 
   it.effect("acknowledges a store behind the expiry with one warning that carries no profile", () =>
     Effect.gen(function* () {
-      const outcome = yield* expiredWith(() => Effect.succeed(CaseErasureResult.cases.Behind.make({ version: 0 })));
+      const outcome = yield* expiredWith(() =>
+        Effect.succeed(CaseStore.CaseErasureResult.cases.Behind.make({ version: 0 })),
+      );
 
       expect(outcome).toStrictEqual({
         failures: [],
@@ -202,13 +209,13 @@ describe("CaseErasure, when the store cannot erase", () => {
 });
 
 type Deletion = {
-  readonly eraseDeletion: CaseStore["Service"]["eraseDeletion"];
-  readonly deleteAuthUser: AccountStatus["Service"]["deleteAuthUser"];
+  readonly eraseDeletion: CaseStore.CaseStore["Service"]["eraseDeletion"];
+  readonly deleteAuthUser: AccountStatus.AccountStatus["Service"]["deleteAuthUser"];
 };
 
 const counts = { events: 4, receipts: 4, outbox: 1, scheduled: 1, inbox: 1 };
 
-const erasesDeletion = () => Effect.succeed(CaseErasureResult.cases.Erased.make({ counts }));
+const erasesDeletion = () => Effect.succeed(CaseStore.CaseErasureResult.cases.Erased.make({ counts }));
 
 const deletesAuthUser = () => Effect.void;
 
@@ -219,36 +226,34 @@ const deletedLogging = Effect.fnUntraced(function* (deletion: Deletion, lines: g
   const hosted = yield* Layer.build(
     Onboarding.layer(
       onboardingHandlers("record", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-            AccountStatus.toLayer(
-              Effect.succeed({
-                markOnboarded: ({ userId }) => Effect.sync(() => void calls.push(`markOnboarded ${userId}`)),
-                deleteAuthUser: (args) =>
-                  Effect.suspend(() => {
-                    calls.push(`deleteAuthUser ${args.userId}`);
+        Layer.provide([
+          ReminderOffsets.layer,
+          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+          AccountStatus.AccountStatus.toLayer(
+            Effect.succeed({
+              markOnboarded: (args) => Effect.sync(() => void calls.push(`markOnboarded ${args.userId}`)),
+              deleteAuthUser: (args) =>
+                Effect.suspend(() => {
+                  calls.push(`deleteAuthUser ${args.userId}`);
 
-                    return deletion.deleteAuthUser(args);
-                  }),
-              }),
-            ),
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-            CaseStore.toLayer(
-              Effect.succeed({
-                erase: () => Effect.die("no account case expires here"),
-                eraseDeletion: (args) =>
-                  Effect.suspend(() => {
-                    calls.push(`eraseDeletion ${args.userId} through ${args.through}`);
-
-                    return deletion.eraseDeletion(args);
-                  }),
-                eraseChurn: () => Effect.die("no workflow expires here"),
-              }),
-            ),
+                  return deletion.deleteAuthUser(args);
+                }),
+            }),
           ),
-        ),
+          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+          CaseStore.CaseStore.toLayer(
+            Effect.succeed({
+              erase: () => Effect.die("no account case expires here"),
+              eraseDeletion: (args) =>
+                Effect.suspend(() => {
+                  calls.push(`eraseDeletion ${args.userId} through ${args.through}`);
+
+                  return deletion.eraseDeletion(args);
+                }),
+              eraseChurn: () => Effect.die("no workflow expires here"),
+            }),
+          ),
+        ]),
       ),
     ).pipe(Layer.provide(platform.layer)),
   );
@@ -316,7 +321,7 @@ describe("CaseErasure on a deleted account", () => {
   it.effect("acknowledges a store behind the request with one warning, and deletes no auth user", () =>
     Effect.gen(function* () {
       const outcome = yield* deletedWith({
-        eraseDeletion: () => Effect.succeed(CaseErasureResult.cases.Behind.make({ version: 3 })),
+        eraseDeletion: () => Effect.succeed(CaseStore.CaseErasureResult.cases.Behind.make({ version: 3 })),
       });
 
       expect(outcome).toStrictEqual({
@@ -330,7 +335,7 @@ describe("CaseErasure on a deleted account", () => {
 
   it.effect("dies on an unavailable store, so the delivery is redelivered, and deletes no auth user", () =>
     Effect.gen(function* () {
-      const outcome = yield* deletedWith({ eraseDeletion: () => Effect.fail(CaseStoreUnavailable.make({})) });
+      const outcome = yield* deletedWith({ eraseDeletion: () => CaseStore.CaseStoreUnavailable.make({}) });
 
       expect(outcome).toStrictEqual({
         failures: [true],
@@ -343,7 +348,7 @@ describe("CaseErasure on a deleted account", () => {
 
   it.effect("dies on a failed auth delete, so the erase and the delete are redelivered", () =>
     Effect.gen(function* () {
-      const outcome = yield* deletedWith({ deleteAuthUser: () => Effect.fail(AccountUpdateFailed.make({})) });
+      const outcome = yield* deletedWith({ deleteAuthUser: () => AccountStatus.AccountUpdateFailed.make({}) });
 
       expect(outcome).toStrictEqual({
         failures: [true],
@@ -356,7 +361,7 @@ describe("CaseErasure on a deleted account", () => {
 
   it.effect("acknowledges an account that is not a client's with one error, as its onboarding is already erased", () =>
     Effect.gen(function* () {
-      const outcome = yield* deletedWith({ deleteAuthUser: () => Effect.fail(AccountNotDeletable.make({})) });
+      const outcome = yield* deletedWith({ deleteAuthUser: () => AccountStatus.AccountNotDeletable.make({}) });
 
       expect(outcome).toStrictEqual({
         failures: [],
@@ -368,7 +373,7 @@ describe("CaseErasure on a deleted account", () => {
   );
 });
 
-type EraseChurn = CaseStore["Service"]["eraseChurn"];
+type EraseChurn = CaseStore.CaseStore["Service"]["eraseChurn"];
 
 const expiredWorkflowLogging = Effect.fnUntraced(function* (eraseChurn: EraseChurn, lines: globalThis.Array<string>) {
   const calls: globalThis.Array<string> = [];
@@ -377,31 +382,29 @@ const expiredWorkflowLogging = Effect.fnUntraced(function* (eraseChurn: EraseChu
   const hosted = yield* Layer.build(
     Onboarding.layer(
       onboardingHandlers("record", accountCaseTimings).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ReminderOffsets.layer,
-            ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-            AccountStatus.toLayer(
-              Effect.succeed({
-                markOnboarded: ({ userId }) => Effect.sync(() => void calls.push(`markOnboarded ${userId}`)),
-                deleteAuthUser: ({ userId }) => Effect.sync(() => void calls.push(`deleteAuthUser ${userId}`)),
-              }),
-            ),
-            AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-            CaseStore.toLayer(
-              Effect.succeed({
-                erase: () => Effect.die("no account case expires here"),
-                eraseDeletion: () => Effect.die("no account is deleted here"),
-                eraseChurn: (args) =>
-                  Effect.suspend(() => {
-                    calls.push(`eraseChurn ${args.userId} through ${args.through} generation ${args.generation}`);
-
-                    return eraseChurn(args);
-                  }),
-              }),
-            ),
+        Layer.provide([
+          ReminderOffsets.layer,
+          ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+          AccountStatus.AccountStatus.toLayer(
+            Effect.succeed({
+              markOnboarded: (args) => Effect.sync(() => void calls.push(`markOnboarded ${args.userId}`)),
+              deleteAuthUser: (args) => Effect.sync(() => void calls.push(`deleteAuthUser ${args.userId}`)),
+            }),
           ),
-        ),
+          AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+          CaseStore.CaseStore.toLayer(
+            Effect.succeed({
+              erase: () => Effect.die("no account case expires here"),
+              eraseDeletion: () => Effect.die("no account is deleted here"),
+              eraseChurn: (args) =>
+                Effect.suspend(() => {
+                  calls.push(`eraseChurn ${args.userId} through ${args.through} generation ${args.generation}`);
+
+                  return eraseChurn(args);
+                }),
+            }),
+          ),
+        ]),
       ),
     ).pipe(Layer.provide(platform.layer)),
   );
@@ -452,7 +455,9 @@ const expiredWorkflow = ClientOnboardingState.cases.NotStarted.make({ reminders:
 describe("CaseErasure on an expired workflow", () => {
   it.effect("erases the history through the expiry, and leaves the auth account alone", () =>
     Effect.gen(function* () {
-      const outcome = yield* expiredWorkflowWith(() => Effect.succeed(CaseErasureResult.cases.Erased.make({ counts })));
+      const outcome = yield* expiredWorkflowWith(() =>
+        Effect.succeed(CaseStore.CaseErasureResult.cases.Erased.make({ counts })),
+      );
 
       expect(outcome).toStrictEqual({
         failures: [],
@@ -466,7 +471,7 @@ describe("CaseErasure on an expired workflow", () => {
   it.effect("acknowledges a store behind the expiry with one warning that carries no profile", () =>
     Effect.gen(function* () {
       const outcome = yield* expiredWorkflowWith(() =>
-        Effect.succeed(CaseErasureResult.cases.Behind.make({ version: 2 })),
+        Effect.succeed(CaseStore.CaseErasureResult.cases.Behind.make({ version: 2 })),
       );
 
       expect(outcome).toStrictEqual({
@@ -484,7 +489,7 @@ describe("CaseErasure on an expired workflow", () => {
 
   it.effect("dies on an unavailable store, so the delivery is redelivered", () =>
     Effect.gen(function* () {
-      const outcome = yield* expiredWorkflowWith(() => Effect.fail(CaseStoreUnavailable.make({})));
+      const outcome = yield* expiredWorkflowWith(() => CaseStore.CaseStoreUnavailable.make({}));
 
       expect(outcome).toStrictEqual({
         failures: [true],
@@ -506,23 +511,21 @@ describe("CaseErasure deadline", () => {
       const hosted = yield* Layer.build(
         Onboarding.layer(
           onboardingHandlers("record", accountCaseTimings).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ReminderOffsets.layer,
-                ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-                AccountStatus.toLayer(
-                  Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void }),
-                ),
-                AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-                CaseStore.toLayer(
-                  Effect.succeed({
-                    erase: () => Effect.die("no account case expires here"),
-                    eraseDeletion: () => platform.control.suspended(Effect.never),
-                    eraseChurn: () => Effect.die("no workflow expires here"),
-                  }),
-                ),
+            Layer.provide([
+              ReminderOffsets.layer,
+              ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+              AccountStatus.AccountStatus.toLayer(
+                Effect.succeed({ markOnboarded: () => Effect.void, deleteAuthUser: () => Effect.void }),
               ),
-            ),
+              AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+              CaseStore.CaseStore.toLayer(
+                Effect.succeed({
+                  erase: () => Effect.die("no account case expires here"),
+                  eraseDeletion: () => platform.control.suspended(Effect.never),
+                  eraseChurn: () => Effect.die("no workflow expires here"),
+                }),
+              ),
+            ]),
           ),
         ).pipe(Layer.provide(platform.layer)),
       );

@@ -51,13 +51,13 @@ describe("AccountCaseRetention redelivered", () => {
                 ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
                 AccountStatus.toLayer(
                   Effect.succeed({
-                    markOnboarded: () => Effect.fail(AccountNotWritable.make({ reason: "missing-user" })),
+                    markOnboarded: () => AccountNotWritable.make({ reason: "missing-user" }),
                     deleteAuthUser: () => Effect.die("no account is deleted"),
                   }),
                 ),
                 erasesEveryCase,
                 AccountCaseAlert.toLayer(
-                  Effect.succeed({ raise: ({ stage }) => Effect.sync(() => void alerts.push(stage)) }),
+                  Effect.succeed({ raise: (args) => Effect.sync(() => void alerts.push(args.stage)) }),
                 ),
               ),
             ),

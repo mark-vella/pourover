@@ -14,34 +14,14 @@ import { StepNotAllowed } from "../StepNotAllowed.rejection.ts";
 import { UserId } from "../UserId.ts";
 import { AbandonAccountResolution, AccountWriteAbandoned } from "./AbandonAccountResolution.command.ts";
 import { AcceptTerms, TermsAccepted } from "./AcceptTerms.command.ts";
-import {
-  type AccountCase,
-  type AccountCaseSeq,
-  type ErasedThrough,
-  accountCaseTimings,
-  erasedThroughOf,
-  openAccountCase,
-} from "./AccountCase.ts";
+import * as AccountCase from "./AccountCase.ts";
 import { AccountResolutionAuthority } from "./AccountResolutionAuthority.context.ts";
 import { AccountResolutionDisabled } from "./AccountResolutionDisabled.rejection.ts";
-import {
-  type AccountWriteAttempt,
-  AccountWriteOutcome,
-  nextAttempt,
-  pendingFirstAttempt,
-} from "./AccountWriteOutcome.ts";
+import * as AccountWriteOutcome from "./AccountWriteOutcome.ts";
 import { CaseReapplyAuthority } from "./CaseReapplyAuthority.context.ts";
 import { CaseReapplyRefused } from "./CaseReapplyRefused.rejection.ts";
 import { ChurnClient, Churned } from "./ChurnClient.command.ts";
-import {
-  ClientOnboardingState,
-  type ReminderPreference,
-  accountWriteOf,
-  isPastExpiry,
-  isPendingAttempt,
-  pendingAttempt,
-  toProgress,
-} from "./ClientOnboardingState.ts";
+import * as ClientOnboardingState from "./ClientOnboardingState.ts";
 import { CompleteOnboarding, OnboardingCompleted } from "./CompleteOnboarding.command.ts";
 import { CaseErased, ConfirmCaseErased } from "./ConfirmCaseErased.command.ts";
 import { AccountDeletionRequested, DeleteAccount } from "./DeleteAccount.command.ts";
@@ -68,37 +48,27 @@ import { AccountCaseReviewDue, ReviewAccountCase } from "./ReviewAccountCase.com
 import { ProfileSaved, SaveProfile } from "./SaveProfile.command.ts";
 import { OnboardingStarted, StartOnboarding } from "./StartOnboarding.command.ts";
 import { RemindersStopped, StopReminders } from "./StopReminders.command.ts";
-import { OnboardingSubmitted, SubmissionRepeated, Submit } from "./Submit.command.ts";
+import * as Submit from "./Submit.command.ts";
 
-const {
-  Churned: ChurnedState,
-  Completed,
-  Deleted,
-  Expired,
-  Finishing,
-  NeedsProfile,
-  NeedsTerms,
-  NotStarted,
-  ReadyToSubmit,
-} = ClientOnboardingState.cases;
+type OnboardingState = ClientOnboardingState.ClientOnboardingState;
 
-type Resumable = Exclude<ClientOnboardingState, typeof ChurnedState.Type>;
+type Resumable = Exclude<OnboardingState, typeof ClientOnboardingState.ClientOnboardingState.cases.Churned.Type>;
 
-type Incomplete = (typeof ChurnedState.Type)["resume"];
+type Incomplete = typeof ClientOnboardingState.ClientOnboardingState.cases.Churned.fields.resume.Type;
 
 const sameProfile = Schema.toEquivalence(Profile);
 
-const refuse = (step: Step, state: ClientOnboardingState) =>
-  Effect.fail(StepNotAllowed.make({ step, progress: toProgress(state) }));
+const refuse = (step: Step, state: OnboardingState) =>
+  StepNotAllowed.make({ step, progress: ClientOnboardingState.toProgress(state) });
 
 const saveProfile = (saved: Profile, profile: Profile) =>
   Effect.succeed(sameProfile(saved, profile) ? [] : [ProfileSaved.make({ profile })]);
 
-const resuming = <Events extends ReadonlyArray<unknown>, Rejection>(
-  state: ClientOnboardingState,
+const resuming = <Event, Rejection>(
+  state: OnboardingState,
   now: DateTime.Utc,
-  decide: (state: Resumable) => Effect.Effect<Events, Rejection>,
-): Effect.Effect<ReadonlyArray<Events[number] | OnboardingResumed>, Rejection> =>
+  decide: (state: Resumable) => Effect.Effect<ReadonlyArray<Event>, Rejection>,
+): Effect.Effect<ReadonlyArray<Event | OnboardingResumed>, Rejection> =>
   Predicate.isTagged(state, "Churned")
     ? Effect.map(decide(state.resume), (events) => [OnboardingResumed.make({ at: now }), ...events])
     : decide(state);
@@ -106,7 +76,7 @@ const resuming = <Events extends ReadonlyArray<unknown>, Rejection>(
 const ofGeneration = (incomplete: Incomplete, generation: Generation) =>
   incomplete.generation === generation ? Option.some(incomplete) : Option.none();
 
-const currentIncomplete = (state: ClientOnboardingState, generation: Generation): Option.Option<Incomplete> =>
+const currentIncomplete = (state: OnboardingState, generation: Generation): Option.Option<Incomplete> =>
   Match.valueTags(state, {
     NotStarted: () => Option.none(),
     NeedsProfile: (incomplete) => ofGeneration(incomplete, generation),
@@ -119,45 +89,47 @@ const currentIncomplete = (state: ClientOnboardingState, generation: Generation)
     Deleted: () => Option.none(),
   });
 
-const wantsReminders = (state: ClientOnboardingState) =>
+const wantsReminders = (state: OnboardingState) =>
   Match.valueTags(state, {
-    NotStarted: ({ reminders }) => reminders === "active",
-    NeedsProfile: ({ reminders }) => reminders === "active",
-    NeedsTerms: ({ reminders }) => reminders === "active",
-    ReadyToSubmit: ({ reminders }) => reminders === "active",
-    Finishing: ({ reminders }) => reminders === "active",
+    NotStarted: (notStarted) => notStarted.reminders === "active",
+    NeedsProfile: (needsProfile) => needsProfile.reminders === "active",
+    NeedsTerms: (needsTerms) => needsTerms.reminders === "active",
+    ReadyToSubmit: (ready) => ready.reminders === "active",
+    Finishing: (finishing) => finishing.reminders === "active",
     Completed: () => false,
-    Churned: ({ resume }) => resume.reminders === "active",
-    Expired: ({ reminders }) => reminders === "active",
+    Churned: (churned) => churned.resume.reminders === "active",
+    Expired: (expired) => expired.reminders === "active",
     Deleted: () => false,
   });
 
-const workflowGeneration = (state: ClientOnboardingState): Option.Option<Generation> =>
+const workflowGeneration = (state: OnboardingState): Option.Option<Generation> =>
   Match.valueTags(state, {
     NotStarted: () => Option.none(),
-    NeedsProfile: ({ generation }) => Option.some(generation),
-    NeedsTerms: ({ generation }) => Option.some(generation),
-    ReadyToSubmit: ({ generation }) => Option.some(generation),
+    NeedsProfile: (needsProfile) => Option.some(needsProfile.generation),
+    NeedsTerms: (needsTerms) => Option.some(needsTerms.generation),
+    ReadyToSubmit: (ready) => Option.some(ready.generation),
     Finishing: () => Option.none(),
     Completed: () => Option.none(),
-    Churned: ({ resume }) => Option.some(resume.generation),
+    Churned: (churned) => Option.some(churned.resume.generation),
     Expired: () => Option.none(),
     Deleted: () => Option.none(),
   });
 
-const restoredGeneration = (state: ClientOnboardingState, through: ErasedThrough) =>
+const restoredGeneration = (state: OnboardingState, through: AccountCase.ErasedThrough) =>
   Option.filter(workflowGeneration(state), (generation) => generation <= through);
 
-export const startedAfter = (state: ClientOnboardingState, through: ErasedThrough) =>
+/** Returns whether the workflow started a new incomplete generation strictly after the erased sequence `through`. */
+export const startedAfter = (state: OnboardingState, through: AccountCase.ErasedThrough) =>
   Option.isSome(workflowGeneration(state)) && Option.isNone(restoredGeneration(state, through));
 
-const isExpirable = (state: ClientOnboardingState, generation: Generation) =>
+const isExpirable = (state: OnboardingState, generation: Generation) =>
   Option.contains(workflowGeneration(state), generation);
 
-export const isRemindable = (state: ClientOnboardingState, generation: Generation) =>
+/** Returns whether the workflow is still incomplete in `generation` with reminders active. */
+export const isRemindable = (state: OnboardingState, generation: Generation) =>
   Option.exists(currentIncomplete(state, generation), wantsReminders);
 
-const holdsWorkflow = (state: ClientOnboardingState) =>
+const holdsWorkflow = (state: OnboardingState) =>
   Match.valueTags(state, {
     NotStarted: () => false,
     NeedsProfile: () => true,
@@ -171,22 +143,28 @@ const holdsWorkflow = (state: ClientOnboardingState) =>
   });
 
 const unresolvedReason = (
-  state: ClientOnboardingState,
-  attempt: AccountWriteAttempt,
+  state: OnboardingState,
+  attempt: AccountWriteOutcome.AccountWriteAttempt,
 ): Option.Option<AccountUnwritableReason> =>
-  Option.flatMap(accountWriteOf(state), (outcome) =>
+  Option.flatMap(ClientOnboardingState.accountWriteOf(state), (outcome) =>
     Predicate.isTagged(outcome, "ResolutionRequired") && outcome.attempt === attempt
       ? Option.some(outcome.reason)
       : Option.none(),
   );
 
-const maintainableReason = (state: ClientOnboardingState, attempt: AccountWriteAttempt, now: DateTime.Utc) =>
-  isPastExpiry(state, now, accountCaseTimings) ? Option.none() : unresolvedReason(state, attempt);
+const maintainableReason = (
+  state: OnboardingState,
+  attempt: AccountWriteOutcome.AccountWriteAttempt,
+  now: DateTime.Utc,
+) =>
+  ClientOnboardingState.isPastExpiry(state, now, AccountCase.accountCaseTimings)
+    ? Option.none()
+    : unresolvedReason(state, attempt);
 
-const ofCase = (accountCase: AccountCase | undefined, openedSeq: AccountCaseSeq) =>
+const ofCase = (accountCase: AccountCase.AccountCase | undefined, openedSeq: AccountCase.AccountCaseSeq) =>
   accountCase !== undefined && accountCase.openedSeq === openedSeq ? Option.some(accountCase) : Option.none();
 
-const namedCase = (state: ClientOnboardingState, openedSeq: AccountCaseSeq) =>
+const namedCase = (state: OnboardingState, openedSeq: AccountCase.AccountCaseSeq) =>
   Match.valueTags(state, {
     NotStarted: () => Option.none(),
     NeedsProfile: () => Option.none(),
@@ -201,10 +179,11 @@ const namedCase = (state: ClientOnboardingState, openedSeq: AccountCaseSeq) =>
     Deleted: () => Option.none(),
   });
 
-export const isReviewable = (state: ClientOnboardingState, openedSeq: AccountCaseSeq) =>
-  Option.exists(namedCase(state, openedSeq), ({ outcome }) => outcome === "unresolved");
+/** Returns whether the account case opened at `openedSeq` is still open and unresolved. */
+export const isReviewable = (state: OnboardingState, openedSeq: AccountCase.AccountCaseSeq) =>
+  Option.exists(namedCase(state, openedSeq), (matched) => matched.outcome === "unresolved");
 
-const predatesCase = (state: ClientOnboardingState, openedSeq: AccountCaseSeq) =>
+const predatesCase = (state: OnboardingState, openedSeq: AccountCase.AccountCaseSeq) =>
   Match.valueTags(state, {
     NotStarted: () => false,
     NeedsProfile: () => true,
@@ -217,47 +196,59 @@ const predatesCase = (state: ClientOnboardingState, openedSeq: AccountCaseSeq) =
     Deleted: () => false,
   });
 
-export const expiredThrough = (state: ClientOnboardingState, through: ErasedThrough) =>
+/** Returns the expired workflow state when it is awaiting erasure confirmation through `through`. */
+export const expiredThrough = (state: OnboardingState, through: AccountCase.ErasedThrough) =>
   Predicate.isTagged(state, "Expired") && state.erasedThrough === through ? Option.some(state) : Option.none();
 
-const writesResolutions = Effect.flatMap(Effect.serviceOption(AccountResolutionAuthority), (authority) =>
-  Option.contains(authority, "record") ? Effect.void : Effect.fail(AccountResolutionDisabled.make({})),
+const writesResolutions = Effect.serviceOption(AccountResolutionAuthority).pipe(
+  Effect.flatMap((maybeAuthority) =>
+    Option.contains(maybeAuthority, "record") ? Effect.void : AccountResolutionDisabled.make({}),
+  ),
 );
 
-const reapplying = Effect.flatMap(Effect.serviceOption(CaseReapplyAuthority), (authority) =>
-  Option.isSome(authority) ? Effect.void : Effect.fail(CaseReapplyRefused.make({})),
+const reapplying = Effect.serviceOption(CaseReapplyAuthority).pipe(
+  Effect.flatMap((maybeAuthority) => (Option.isSome(maybeAuthority) ? Effect.void : CaseReapplyRefused.make({}))),
 );
 
-const maintainsDeletion = Effect.flatMap(Effect.serviceOption(MaintenanceDeletionAuthority), (authority) =>
-  Option.isSome(authority) ? Effect.void : Effect.fail(MaintenanceDeletionRefused.make({})),
+const maintainsDeletion = Effect.serviceOption(MaintenanceDeletionAuthority).pipe(
+  Effect.flatMap((maybeAuthority) =>
+    Option.isSome(maybeAuthority) ? Effect.void : MaintenanceDeletionRefused.make({}),
+  ),
 );
 
-const requestDeletion = (state: ClientOnboardingState, now: DateTime.Utc) =>
+const requestDeletion = (state: OnboardingState, now: DateTime.Utc) =>
   Predicate.isTagged(state, "Deleted") ? [] : [AccountDeletionRequested.make({ at: now })];
 
-const cannotApply = (event: string, state: ClientOnboardingState): never => {
-  throw new Error(`ClientOnboarding cannot apply ${event} in state ${state._tag}`);
+const cannotApply = (event: string, state: OnboardingState): never => {
+  throw new Error(
+    `ClientOnboarding cannot apply ${event} in state ${state._tag}; inspect the event log and aggregate decide/evolve handlers before replaying.`,
+  );
 };
 
-const notDeleted = (state: ClientOnboardingState): never => {
-  throw new Error(`DeleteClientAccount must leave ClientOnboarding Deleted, not ${state._tag}`);
+const notDeleted = (state: OnboardingState): never => {
+  throw new Error(
+    `DeleteClientAccount must leave ClientOnboarding Deleted, not ${state._tag}; inspect the aggregate evolve handler for AccountDeletionRequested.`,
+  );
 };
 
 const notOneTransition = (): never => {
-  throw new Error("ResolveAccountResolution must decide exactly one retry or abandonment");
+  throw new Error(
+    "ResolveAccountResolution must decide exactly one retry or abandonment; inspect the aggregate decide handler for ResolveAccountResolution.",
+  );
 };
 
+/** Aggregate that owns a single client's onboarding workflow, keyed by user ID. */
 export class ClientOnboarding extends Domain.Aggregate(
   "ClientOnboarding",
   {
     id: UserId,
-    state: ClientOnboardingState,
-    initial: NotStarted.make({ reminders: "active" }),
+    state: ClientOnboardingState.ClientOnboardingState,
+    initial: ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: "active" }),
     commands: [
       StartOnboarding,
       SaveProfile,
       AcceptTerms,
-      Submit,
+      Submit.Submit,
       StopReminders,
       DeleteAccount,
       DeleteClientAccount,
@@ -279,13 +270,13 @@ export class ClientOnboarding extends Domain.Aggregate(
     ],
     keyOf: (command) => command.userId,
     decide: {
-      StartOnboarding: Effect.fn(function* (state, _command, { id, now }) {
-        yield* ownWorkflow(id);
+      StartOnboarding: Effect.fn(function* (state, _command, context) {
+        yield* ownWorkflow(context.id);
 
-        return yield* resuming(state, now, (current) =>
+        return yield* resuming(state, context.now, (current) =>
           Effect.succeed(
             Match.valueTags(current, {
-              NotStarted: () => [OnboardingStarted.make({ at: now })],
+              NotStarted: () => [OnboardingStarted.make({ at: context.now })],
               NeedsProfile: () => [],
               NeedsTerms: () => [],
               ReadyToSubmit: () => [],
@@ -297,15 +288,15 @@ export class ClientOnboarding extends Domain.Aggregate(
           ),
         );
       }),
-      SaveProfile: Effect.fn(function* (state, command, { id, now }) {
-        yield* ownWorkflow(id);
+      SaveProfile: Effect.fn(function* (state, command, context) {
+        yield* ownWorkflow(context.id);
 
-        return yield* resuming(state, now, (current) =>
+        return yield* resuming(state, context.now, (current) =>
           Match.valueTags(current, {
             NotStarted: () => Effect.succeed([ProfileSaved.make({ profile: command.profile })]),
             NeedsProfile: () => Effect.succeed([ProfileSaved.make({ profile: command.profile })]),
-            NeedsTerms: ({ profile }) => saveProfile(profile, command.profile),
-            ReadyToSubmit: ({ profile }) => saveProfile(profile, command.profile),
+            NeedsTerms: (needsTerms) => saveProfile(needsTerms.profile, command.profile),
+            ReadyToSubmit: (ready) => saveProfile(ready.profile, command.profile),
             Finishing: () => refuse("profile", state),
             Completed: () => refuse("profile", state),
             Expired: () => refuse("profile", state),
@@ -313,14 +304,14 @@ export class ClientOnboarding extends Domain.Aggregate(
           }),
         );
       }),
-      AcceptTerms: Effect.fn(function* (state, _command, { id, now }) {
-        yield* ownWorkflow(id);
+      AcceptTerms: Effect.fn(function* (state, _command, context) {
+        yield* ownWorkflow(context.id);
 
-        return yield* resuming(state, now, (current) =>
+        return yield* resuming(state, context.now, (current) =>
           Match.valueTags(current, {
             NotStarted: () => refuse("terms", state),
             NeedsProfile: () => refuse("terms", state),
-            NeedsTerms: () => Effect.succeed([TermsAccepted.make({ at: now })]),
+            NeedsTerms: () => Effect.succeed([TermsAccepted.make({ at: context.now })]),
             ReadyToSubmit: () => Effect.succeed([]),
             Finishing: () => refuse("terms", state),
             Completed: () => refuse("terms", state),
@@ -329,140 +320,199 @@ export class ClientOnboarding extends Domain.Aggregate(
           }),
         );
       }),
-      Submit: Effect.fn(function* (state, _command, { id, now }) {
-        yield* ownWorkflow(id);
+      Submit: Effect.fn(function* (state, _command, context) {
+        yield* ownWorkflow(context.id);
 
-        return yield* resuming(state, now, (current) =>
-          Match.valueTags(current, {
-            NotStarted: () => refuse("submit", state),
-            NeedsProfile: () => refuse("submit", state),
-            NeedsTerms: () => refuse("submit", state),
-            ReadyToSubmit: () => Effect.succeed([OnboardingSubmitted.make({ at: now })]),
-            Finishing: ({ accountWrite }) =>
-              Effect.succeed(
-                Predicate.isTagged(accountWrite, "Pending")
-                  ? [SubmissionRepeated.make({ at: now, attempt: accountWrite.attempt })]
-                  : [],
-              ),
-            Completed: () => Effect.succeed([]),
-            Expired: () => refuse("submit", state),
-            Deleted: () => refuse("submit", state),
-          }),
+        return yield* resuming<Submit.OnboardingSubmitted | Submit.SubmissionRepeated, StepNotAllowed>(
+          state,
+          context.now,
+          (current) =>
+            Match.valueTags(current, {
+              NotStarted: () => refuse("submit", state),
+              NeedsProfile: () => refuse("submit", state),
+              NeedsTerms: () => refuse("submit", state),
+              ReadyToSubmit: () => Effect.succeed([Submit.OnboardingSubmitted.make({ at: context.now })]),
+              Finishing: (finishing) =>
+                Effect.succeed(
+                  Predicate.isTagged(finishing.accountWrite, "Pending")
+                    ? [Submit.SubmissionRepeated.make({ at: context.now, attempt: finishing.accountWrite.attempt })]
+                    : [],
+                ),
+              Completed: () => Effect.succeed([]),
+              Expired: () => refuse("submit", state),
+              Deleted: () => refuse("submit", state),
+            }),
         );
       }),
-      StopReminders: Effect.fn(function* (state, _command, { id, now }) {
-        yield* ownWorkflow(id);
+      StopReminders: Effect.fn(function* (state, _command, context) {
+        yield* ownWorkflow(context.id);
 
-        return wantsReminders(state) ? [RemindersStopped.make({ at: now })] : [];
+        return wantsReminders(state) ? [RemindersStopped.make({ at: context.now })] : [];
       }),
-      DeleteAccount: Effect.fn(function* (state, _command, { id, now }) {
-        yield* ownWorkflow(id);
+      DeleteAccount: Effect.fn(function* (state, _command, context) {
+        yield* ownWorkflow(context.id);
 
         if (Predicate.isTagged(state, "Deleted")) {
           return [];
         }
 
-        yield* recentSignIn(now);
+        yield* recentSignIn(context.now);
 
-        return requestDeletion(state, now);
+        return requestDeletion(state, context.now);
       }),
-      DeleteClientAccount: Effect.fn(function* (state, _command, { now }) {
+      DeleteClientAccount: Effect.fn(function* (state, _command, context) {
         yield* maintainsDeletion;
 
-        return requestDeletion(state, now);
+        return requestDeletion(state, context.now);
       }),
-      CompleteOnboarding: (state, { attempt }, { now }) =>
-        isPendingAttempt(state, attempt) ? [OnboardingCompleted.make({ at: now })] : [],
-      RecheckAccountWrite: (state, _command, { now }) =>
-        Option.match(pendingAttempt(state), {
+      CompleteOnboarding: (state, command, context) =>
+        ClientOnboardingState.isPendingAttempt(state, command.attempt)
+          ? [OnboardingCompleted.make({ at: context.now })]
+          : [],
+      RecheckAccountWrite: (state, _command, context) =>
+        Option.match(ClientOnboardingState.pendingAttempt(state), {
           onNone: () => [],
-          onSome: (attempt) => [AccountWriteRechecked.make({ at: now, attempt })],
+          onSome: (attempt) => [AccountWriteRechecked.make({ at: context.now, attempt })],
         }),
-      RequireAccountResolution: Effect.fn(function* (state, { attempt, reason }, { now }) {
+      RequireAccountResolution: Effect.fn(function* (state, command, context) {
         yield* writesResolutions;
 
-        return isPendingAttempt(state, attempt) ? [AccountResolutionRequired.make({ at: now, attempt, reason })] : [];
-      }),
-      RetryAccountResolution: Effect.fn(function* (state, { attempt, requestId }, { now }) {
-        yield* writesResolutions;
-
-        return Option.isSome(maintainableReason(state, attempt, now))
-          ? [AccountWriteRetried.make({ at: now, attempt: nextAttempt(attempt), requestId })]
+        return ClientOnboardingState.isPendingAttempt(state, command.attempt)
+          ? [AccountResolutionRequired.make({ at: context.now, attempt: command.attempt, reason: command.reason })]
           : [];
       }),
-      AbandonAccountResolution: Effect.fn(function* (state, { attempt, requestId }, { now }) {
+      RetryAccountResolution: Effect.fn(function* (state, command, context) {
         yield* writesResolutions;
 
-        return Option.isSome(maintainableReason(state, attempt, now))
-          ? [AccountWriteAbandoned.make({ at: now, attempt, requestId })]
+        return Option.isSome(maintainableReason(state, command.attempt, context.now))
+          ? [
+              AccountWriteRetried.make({
+                at: context.now,
+                attempt: AccountWriteOutcome.nextAttempt(command.attempt),
+                requestId: command.requestId,
+              }),
+            ]
           : [];
       }),
-      ResolveAccountResolution: Effect.fn(function* (state, { action, attempt, requestId }, { now }) {
+      AbandonAccountResolution: Effect.fn(function* (state, command, context) {
+        yield* writesResolutions;
+
+        return Option.isSome(maintainableReason(state, command.attempt, context.now))
+          ? [
+              AccountWriteAbandoned.make({
+                at: context.now,
+                attempt: command.attempt,
+                requestId: command.requestId,
+              }),
+            ]
+          : [];
+      }),
+      ResolveAccountResolution: Effect.fn(function* (state, command, context) {
         yield* writesResolutions;
 
         if (!holdsWorkflow(state)) {
           return yield* MaintenanceTargetMissing.make({});
         }
 
-        if (Option.isNone(maintainableReason(state, attempt, now))) {
+        if (Option.isNone(maintainableReason(state, command.attempt, context.now))) {
           return yield* MaintenanceNotApplicable.make({});
         }
 
-        return Match.value(action).pipe(
-          Match.when("retry", () => [AccountWriteRetried.make({ at: now, attempt: nextAttempt(attempt), requestId })]),
-          Match.when("abandon", () => [AccountWriteAbandoned.make({ at: now, attempt, requestId })]),
+        return Match.value(command.action).pipe(
+          Match.when("retry", () => [
+            AccountWriteRetried.make({
+              at: context.now,
+              attempt: AccountWriteOutcome.nextAttempt(command.attempt),
+              requestId: command.requestId,
+            }),
+          ]),
+          Match.when("abandon", () => [
+            AccountWriteAbandoned.make({
+              at: context.now,
+              attempt: command.attempt,
+              requestId: command.requestId,
+            }),
+          ]),
           Match.exhaustive,
         );
       }),
-      RemindClient: (state, { stage, generation }) =>
-        isRemindable(state, generation) ? [ReminderDue.make({ stage, generation })] : [],
-      ChurnClient: (state, { generation }, { now }) =>
-        Option.isSome(currentIncomplete(state, generation)) ? [Churned.make({ at: now })] : [],
-      ExpireWorkflow: (state, { generation }, { now }) =>
-        isExpirable(state, generation) ? [WorkflowExpired.make({ generation, at: now })] : [],
-      ReviewAccountCase: (state, { stage, openedSeq }) =>
-        Option.match(namedCase(state, openedSeq), {
+      RemindClient: (state, command) =>
+        isRemindable(state, command.generation)
+          ? [ReminderDue.make({ stage: command.stage, generation: command.generation })]
+          : [],
+      ChurnClient: (state, command, context) =>
+        Option.isSome(currentIncomplete(state, command.generation)) ? [Churned.make({ at: context.now })] : [],
+      ExpireWorkflow: (state, command, context) =>
+        isExpirable(state, command.generation)
+          ? [WorkflowExpired.make({ generation: command.generation, at: context.now })]
+          : [],
+      ReviewAccountCase: (state, command) =>
+        Option.match(namedCase(state, command.openedSeq), {
           onNone: () => [],
-          onSome: ({ accountCase, outcome }) =>
-            outcome === "unresolved"
-              ? [AccountCaseReviewDue.make({ stage, openedSeq, openedAt: accountCase.openedAt })]
+          onSome: (matched) =>
+            matched.outcome === "unresolved"
+              ? [
+                  AccountCaseReviewDue.make({
+                    stage: command.stage,
+                    openedSeq: command.openedSeq,
+                    openedAt: matched.accountCase.openedAt,
+                  }),
+                ]
               : [],
         }),
-      ExpireAccountCase: (state, { openedSeq }, { now }) =>
-        Option.match(namedCase(state, openedSeq), {
+      ExpireAccountCase: (state, command, context) =>
+        Option.match(namedCase(state, command.openedSeq), {
           onNone: () => [],
-          onSome: ({ accountCase, outcome }) => [
-            AccountCaseExpired.make({ at: now, openedSeq, openedAt: accountCase.openedAt, outcome }),
+          onSome: (matched) => [
+            AccountCaseExpired.make({
+              at: context.now,
+              openedSeq: command.openedSeq,
+              openedAt: matched.accountCase.openedAt,
+              outcome: matched.outcome,
+            }),
           ],
         }),
-      ExpireRestoredCase: Effect.fn(function* (state, { openedSeq, openedAt }, { now }) {
+      ExpireRestoredCase: Effect.fn(function* (state, command, context) {
         yield* reapplying;
 
-        return predatesCase(state, openedSeq)
-          ? [AccountCaseExpired.make({ at: now, openedSeq, openedAt, outcome: "unresolved" })]
+        return predatesCase(state, command.openedSeq)
+          ? [
+              AccountCaseExpired.make({
+                at: context.now,
+                openedSeq: command.openedSeq,
+                openedAt: command.openedAt,
+                outcome: "unresolved",
+              }),
+            ]
           : [];
       }),
-      ExpireRestoredWorkflow: Effect.fn(function* (state, { through }, { now }) {
+      ExpireRestoredWorkflow: Effect.fn(function* (state, command, context) {
         yield* reapplying;
 
-        return Option.match(restoredGeneration(state, through), {
+        return Option.match(restoredGeneration(state, command.through), {
           onNone: () => [],
-          onSome: (generation) => [WorkflowExpired.make({ generation, at: now })],
+          onSome: (generation) => [WorkflowExpired.make({ generation, at: context.now })],
         });
       }),
-      DeleteRestoredAccount: Effect.fn(function* (state, { requestedAt }) {
+      DeleteRestoredAccount: Effect.fn(function* (state, command) {
         yield* reapplying;
 
-        return requestDeletion(state, requestedAt);
+        return requestDeletion(state, command.requestedAt);
       }),
-      ConfirmCaseErased: (state, { through }, { now }) =>
-        Option.isSome(expiredThrough(state, through)) ? [CaseErased.make({ at: now, through })] : [],
+      ConfirmCaseErased: (state, command, context) =>
+        Option.isSome(expiredThrough(state, command.through))
+          ? [CaseErased.make({ at: context.now, through: command.through })]
+          : [],
     },
     evolve: {
-      OnboardingStarted: (state, { at }, envelope) =>
+      OnboardingStarted: (state, event, envelope) =>
         Match.valueTags(state, {
-          NotStarted: ({ reminders }) =>
-            NeedsProfile.make({ startedAt: at, generation: generationOf(envelope), reminders }),
+          NotStarted: (notStarted) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NeedsProfile.make({
+              startedAt: event.at,
+              generation: generationOf(envelope),
+              reminders: notStarted.reminders,
+            }),
           NeedsProfile: () => cannotApply("OnboardingStarted", state),
           NeedsTerms: () => cannotApply("OnboardingStarted", state),
           ReadyToSubmit: () => cannotApply("OnboardingStarted", state),
@@ -472,24 +522,49 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("OnboardingStarted", state),
           Deleted: () => cannotApply("OnboardingStarted", state),
         }),
-      ProfileSaved: (state, { profile }, envelope) =>
+      ProfileSaved: (state, event, envelope) =>
         Match.valueTags(state, {
-          NotStarted: ({ reminders }) => NeedsTerms.make({ profile, generation: generationOf(envelope), reminders }),
-          NeedsProfile: ({ reminders }) => NeedsTerms.make({ profile, generation: generationOf(envelope), reminders }),
-          NeedsTerms: ({ reminders }) => NeedsTerms.make({ profile, generation: generationOf(envelope), reminders }),
-          ReadyToSubmit: (ready) => ReadyToSubmit.make({ ...ready, profile, generation: generationOf(envelope) }),
+          NotStarted: (notStarted) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NeedsTerms.make({
+              profile: event.profile,
+              generation: generationOf(envelope),
+              reminders: notStarted.reminders,
+            }),
+          NeedsProfile: (needsProfile) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NeedsTerms.make({
+              profile: event.profile,
+              generation: generationOf(envelope),
+              reminders: needsProfile.reminders,
+            }),
+          NeedsTerms: (needsTerms) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NeedsTerms.make({
+              profile: event.profile,
+              generation: generationOf(envelope),
+              reminders: needsTerms.reminders,
+            }),
+          ReadyToSubmit: (ready) =>
+            ClientOnboardingState.ClientOnboardingState.cases.ReadyToSubmit.make({
+              ...ready,
+              profile: event.profile,
+              generation: generationOf(envelope),
+            }),
           Finishing: () => cannotApply("ProfileSaved", state),
           Completed: () => cannotApply("ProfileSaved", state),
           Churned: () => cannotApply("ProfileSaved", state),
           Expired: () => cannotApply("ProfileSaved", state),
           Deleted: () => cannotApply("ProfileSaved", state),
         }),
-      TermsAccepted: (state, { at }, envelope) =>
+      TermsAccepted: (state, event, envelope) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("TermsAccepted", state),
           NeedsProfile: () => cannotApply("TermsAccepted", state),
-          NeedsTerms: ({ profile, reminders }) =>
-            ReadyToSubmit.make({ profile, termsAcceptedAt: at, generation: generationOf(envelope), reminders }),
+          NeedsTerms: (needsTerms) =>
+            ClientOnboardingState.ClientOnboardingState.cases.ReadyToSubmit.make({
+              profile: needsTerms.profile,
+              termsAcceptedAt: event.at,
+              generation: generationOf(envelope),
+              reminders: needsTerms.reminders,
+            }),
           ReadyToSubmit: () => cannotApply("TermsAccepted", state),
           Finishing: () => cannotApply("TermsAccepted", state),
           Completed: () => cannotApply("TermsAccepted", state),
@@ -497,13 +572,19 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("TermsAccepted", state),
           Deleted: () => cannotApply("TermsAccepted", state),
         }),
-      OnboardingSubmitted: (state, { at }) =>
+      OnboardingSubmitted: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("OnboardingSubmitted", state),
           NeedsProfile: () => cannotApply("OnboardingSubmitted", state),
           NeedsTerms: () => cannotApply("OnboardingSubmitted", state),
-          ReadyToSubmit: ({ profile, termsAcceptedAt, reminders }) =>
-            Finishing.make({ profile, termsAcceptedAt, submittedAt: at, accountWrite: pendingFirstAttempt, reminders }),
+          ReadyToSubmit: (ready) =>
+            ClientOnboardingState.ClientOnboardingState.cases.Finishing.make({
+              profile: ready.profile,
+              termsAcceptedAt: ready.termsAcceptedAt,
+              submittedAt: event.at,
+              accountWrite: AccountWriteOutcome.pendingFirstAttempt,
+              reminders: ready.reminders,
+            }),
           Finishing: () => cannotApply("OnboardingSubmitted", state),
           Completed: () => cannotApply("OnboardingSubmitted", state),
           Churned: () => cannotApply("OnboardingSubmitted", state),
@@ -534,49 +615,60 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("AccountWriteRechecked", state),
           Deleted: () => cannotApply("AccountWriteRechecked", state),
         }),
-      AccountResolutionRequired: (state, { at, attempt, reason }, envelope) =>
+      AccountResolutionRequired: (state, event, envelope) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("AccountResolutionRequired", state),
           NeedsProfile: () => cannotApply("AccountResolutionRequired", state),
           NeedsTerms: () => cannotApply("AccountResolutionRequired", state),
           ReadyToSubmit: () => cannotApply("AccountResolutionRequired", state),
           Finishing: (finishing) =>
-            Finishing.make({
+            ClientOnboardingState.ClientOnboardingState.cases.Finishing.make({
               ...finishing,
-              accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({ attempt, reason, at }),
-              case: finishing.case ?? openAccountCase(at, envelope),
+              accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.ResolutionRequired.make({
+                attempt: event.attempt,
+                reason: event.reason,
+                at: event.at,
+              }),
+              case: finishing.case ?? AccountCase.openAccountCase(event.at, envelope),
             }),
           Completed: () => cannotApply("AccountResolutionRequired", state),
           Churned: () => cannotApply("AccountResolutionRequired", state),
           Expired: () => cannotApply("AccountResolutionRequired", state),
           Deleted: () => cannotApply("AccountResolutionRequired", state),
         }),
-      AccountWriteRetried: (state, { attempt }) =>
+      AccountWriteRetried: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("AccountWriteRetried", state),
           NeedsProfile: () => cannotApply("AccountWriteRetried", state),
           NeedsTerms: () => cannotApply("AccountWriteRetried", state),
           ReadyToSubmit: () => cannotApply("AccountWriteRetried", state),
           Finishing: (finishing) =>
-            Finishing.make({ ...finishing, accountWrite: AccountWriteOutcome.cases.Pending.make({ attempt }) }),
+            ClientOnboardingState.ClientOnboardingState.cases.Finishing.make({
+              ...finishing,
+              accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.Pending.make({ attempt: event.attempt }),
+            }),
           Completed: () => cannotApply("AccountWriteRetried", state),
           Churned: () => cannotApply("AccountWriteRetried", state),
           Expired: () => cannotApply("AccountWriteRetried", state),
           Deleted: () => cannotApply("AccountWriteRetried", state),
         }),
-      AccountWriteAbandoned: (state, { at, attempt }) =>
+      AccountWriteAbandoned: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("AccountWriteAbandoned", state),
           NeedsProfile: () => cannotApply("AccountWriteAbandoned", state),
           NeedsTerms: () => cannotApply("AccountWriteAbandoned", state),
           ReadyToSubmit: () => cannotApply("AccountWriteAbandoned", state),
           Finishing: (finishing) =>
-            Option.match(unresolvedReason(finishing, attempt), {
+            Option.match(unresolvedReason(finishing, event.attempt), {
               onNone: () => cannotApply("AccountWriteAbandoned", state),
               onSome: (reason) =>
-                Finishing.make({
+                ClientOnboardingState.ClientOnboardingState.cases.Finishing.make({
                   ...finishing,
-                  accountWrite: AccountWriteOutcome.cases.Abandoned.make({ attempt, reason, at }),
+                  accountWrite: AccountWriteOutcome.AccountWriteOutcome.cases.Abandoned.make({
+                    attempt: event.attempt,
+                    reason,
+                    at: event.at,
+                  }),
                 }),
             }),
           Completed: () => cannotApply("AccountWriteAbandoned", state),
@@ -584,14 +676,20 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("AccountWriteAbandoned", state),
           Deleted: () => cannotApply("AccountWriteAbandoned", state),
         }),
-      OnboardingCompleted: (state, { at }) =>
+      OnboardingCompleted: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("OnboardingCompleted", state),
           NeedsProfile: () => cannotApply("OnboardingCompleted", state),
           NeedsTerms: () => cannotApply("OnboardingCompleted", state),
           ReadyToSubmit: () => cannotApply("OnboardingCompleted", state),
-          Finishing: ({ _tag, accountWrite: _accountWrite, reminders: _reminders, ...finished }) =>
-            Completed.make({ ...finished, completedAt: at }),
+          Finishing: (finishing) => {
+            const { _tag, accountWrite: _accountWrite, reminders: _reminders, ...finished } = finishing;
+
+            return ClientOnboardingState.ClientOnboardingState.cases.Completed.make({
+              ...finished,
+              completedAt: event.at,
+            });
+          },
           Completed: () => cannotApply("OnboardingCompleted", state),
           Churned: () => cannotApply("OnboardingCompleted", state),
           Expired: () => cannotApply("OnboardingCompleted", state),
@@ -609,12 +707,15 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("ReminderDue", state),
           Deleted: () => cannotApply("ReminderDue", state),
         }),
-      Churned: (state, { at }) =>
+      Churned: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("Churned", state),
-          NeedsProfile: (resume) => ChurnedState.make({ churnedAt: at, resume }),
-          NeedsTerms: (resume) => ChurnedState.make({ churnedAt: at, resume }),
-          ReadyToSubmit: (resume) => ChurnedState.make({ churnedAt: at, resume }),
+          NeedsProfile: (resume) =>
+            ClientOnboardingState.ClientOnboardingState.cases.Churned.make({ churnedAt: event.at, resume }),
+          NeedsTerms: (resume) =>
+            ClientOnboardingState.ClientOnboardingState.cases.Churned.make({ churnedAt: event.at, resume }),
+          ReadyToSubmit: (resume) =>
+            ClientOnboardingState.ClientOnboardingState.cases.Churned.make({ churnedAt: event.at, resume }),
           Finishing: () => cannotApply("Churned", state),
           Completed: () => cannotApply("Churned", state),
           Churned: () => cannotApply("Churned", state),
@@ -645,31 +746,36 @@ export class ClientOnboarding extends Domain.Aggregate(
           Expired: () => cannotApply("AccountCaseReviewDue", state),
           Deleted: () => cannotApply("AccountCaseReviewDue", state),
         }),
-      AccountCaseExpired: (state, { at, openedAt, outcome }, envelope) => {
-        const expire = (reminders: ReminderPreference) =>
-          outcome === "unresolved"
-            ? Expired.make({
-                expiredAt: at,
-                caseOpenedAt: openedAt,
-                erasedThrough: erasedThroughOf(envelope),
+      AccountCaseExpired: (state, event, envelope) => {
+        const expire = (reminders: ClientOnboardingState.ReminderPreference) =>
+          event.outcome === "unresolved"
+            ? ClientOnboardingState.ClientOnboardingState.cases.Expired.make({
+                expiredAt: event.at,
+                caseOpenedAt: event.openedAt,
+                erasedThrough: AccountCase.erasedThroughOf(envelope),
                 reminders,
               })
             : cannotApply("AccountCaseExpired", state);
 
         return Match.valueTags(state, {
           NotStarted: () => cannotApply("AccountCaseExpired", state),
-          NeedsProfile: ({ reminders }) => expire(reminders),
-          NeedsTerms: ({ reminders }) => expire(reminders),
-          ReadyToSubmit: ({ reminders }) => expire(reminders),
-          Finishing: ({ reminders }) => expire(reminders),
-          Completed: ({ _tag, case: _case, ...completed }) =>
-            outcome === "resolved" ? Completed.make(completed) : cannotApply("AccountCaseExpired", state),
-          Churned: ({ resume }) => expire(resume.reminders),
+          NeedsProfile: (needsProfile) => expire(needsProfile.reminders),
+          NeedsTerms: (needsTerms) => expire(needsTerms.reminders),
+          ReadyToSubmit: (ready) => expire(ready.reminders),
+          Finishing: (finishing) => expire(finishing.reminders),
+          Completed: (completedState) => {
+            const { _tag, case: _case, ...completed } = completedState;
+
+            return event.outcome === "resolved"
+              ? ClientOnboardingState.ClientOnboardingState.cases.Completed.make(completed)
+              : cannotApply("AccountCaseExpired", state);
+          },
+          Churned: (churned) => expire(churned.resume.reminders),
           Expired: () => cannotApply("AccountCaseExpired", state),
           Deleted: () => cannotApply("AccountCaseExpired", state),
         });
       },
-      CaseErased: (state, { through }) =>
+      CaseErased: (state, event) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("CaseErased", state),
           NeedsProfile: () => cannotApply("CaseErased", state),
@@ -679,8 +785,8 @@ export class ClientOnboarding extends Domain.Aggregate(
           Completed: () => cannotApply("CaseErased", state),
           Churned: () => cannotApply("CaseErased", state),
           Expired: (expired) =>
-            expired.erasedThrough === through
-              ? NotStarted.make({ reminders: expired.reminders })
+            expired.erasedThrough === event.through
+              ? ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: expired.reminders })
               : cannotApply("CaseErased", state),
           Deleted: () => cannotApply("CaseErased", state),
         }),
@@ -692,36 +798,49 @@ export class ClientOnboarding extends Domain.Aggregate(
           ReadyToSubmit: () => cannotApply("OnboardingResumed", state),
           Finishing: () => cannotApply("OnboardingResumed", state),
           Completed: () => cannotApply("OnboardingResumed", state),
-          Churned: ({ resume }) => ({ ...resume, generation: generationOf(envelope) }),
+          Churned: (churned) => ({ ...churned.resume, generation: generationOf(envelope) }),
           Expired: () => cannotApply("OnboardingResumed", state),
           Deleted: () => cannotApply("OnboardingResumed", state),
         }),
-      AccountDeletionRequested: (_state, { at }, envelope) =>
-        Deleted.make({ requestedAt: at, erasedThrough: erasedThroughOf(envelope) }),
+      AccountDeletionRequested: (_state, event, envelope) =>
+        ClientOnboardingState.ClientOnboardingState.cases.Deleted.make({
+          requestedAt: event.at,
+          erasedThrough: AccountCase.erasedThroughOf(envelope),
+        }),
       WorkflowExpired: (state) =>
         Match.valueTags(state, {
           NotStarted: () => cannotApply("WorkflowExpired", state),
-          NeedsProfile: ({ reminders }) => NotStarted.make({ reminders }),
-          NeedsTerms: ({ reminders }) => NotStarted.make({ reminders }),
-          ReadyToSubmit: ({ reminders }) => NotStarted.make({ reminders }),
+          NeedsProfile: (needsProfile) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: needsProfile.reminders }),
+          NeedsTerms: (needsTerms) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: needsTerms.reminders }),
+          ReadyToSubmit: (ready) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: ready.reminders }),
           Finishing: () => cannotApply("WorkflowExpired", state),
           Completed: () => cannotApply("WorkflowExpired", state),
-          Churned: ({ resume }) => NotStarted.make({ reminders: resume.reminders }),
+          Churned: (churned) =>
+            ClientOnboardingState.ClientOnboardingState.cases.NotStarted.make({ reminders: churned.resume.reminders }),
           Expired: () => cannotApply("WorkflowExpired", state),
           Deleted: () => cannotApply("WorkflowExpired", state),
         }),
     },
     reply: {
-      StartOnboarding: toProgress,
-      SaveProfile: toProgress,
-      AcceptTerms: toProgress,
-      Submit: toProgress,
-      StopReminders: toProgress,
-      DeleteAccount: toProgress,
-      DeleteClientAccount: (state, events) =>
-        Predicate.isTagged(state, "Deleted")
-          ? { outcome: events.length === 0 ? "already-deleted" : "deleted", requestedAt: state.requestedAt }
-          : notDeleted(state),
+      StartOnboarding: ClientOnboardingState.toProgress,
+      SaveProfile: ClientOnboardingState.toProgress,
+      AcceptTerms: ClientOnboardingState.toProgress,
+      Submit: ClientOnboardingState.toProgress,
+      StopReminders: ClientOnboardingState.toProgress,
+      DeleteAccount: ClientOnboardingState.toProgress,
+      DeleteClientAccount: (state, events) => {
+        if (!Predicate.isTagged(state, "Deleted")) {
+          return notDeleted(state);
+        }
+
+        return {
+          outcome: events.length === 0 ? "already-deleted" : "deleted",
+          requestedAt: state.requestedAt,
+        };
+      },
       ResolveAccountResolution: (_state, events) => {
         const [transition, ...others] = events;
 

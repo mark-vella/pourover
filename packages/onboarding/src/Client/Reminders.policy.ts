@@ -17,6 +17,7 @@ import { ReminderOffsets } from "./ReminderOffsets.ts";
 import { ProfileSaved } from "./SaveProfile.command.ts";
 import { OnboardingStarted } from "./StartOnboarding.command.ts";
 
+/** Policy that schedules onboarding reminders, churn, and optional post-churn workflow expiry. */
 export class Reminders extends Domain.Policy(
   "Reminders",
   {
@@ -29,6 +30,7 @@ export class Reminders extends Domain.Policy(
   },
 ) {}
 
+/** Layer that implements Reminders using the configured ReminderOffsets. */
 export const RemindersLive = Reminders.toLayer(
   Effect.gen(function* () {
     const offsets = yield* ReminderOffsets;
@@ -45,11 +47,13 @@ export const RemindersLive = Reminders.toLayer(
 
       yield* Option.match(churnExpiry(source.id, current, expireAfterChurn), {
         onNone: () => Effect.void,
-        onSome: ({ command, options }) => onboardings.schedule(command, options),
+        onSome: (expiry) => onboardings.schedule(expiry.command, expiry.options),
       });
     });
 
-    return Effect.fn(function* ({ source, event, envelope }) {
+    return Effect.fn(function* (delivery) {
+      const { source, event, envelope } = delivery;
+
       if (Predicate.isTagged(event, "Churned")) {
         yield* Option.match(offsets.expireAfterChurn, {
           onNone: () => Effect.void,

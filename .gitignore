@@ -50,3 +50,6 @@ shots
 
 # proof run records mid-write (tools/proof/src/RunRecord.ts, writeRecord)
 docs/proof/runs/*.partial
+
+# traits local database cache
+.agents/traits/traits.sqlite*

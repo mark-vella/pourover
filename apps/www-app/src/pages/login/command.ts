@@ -12,56 +12,70 @@ import { AuthSession } from "../../service/AuthSession.ts";
 import { LoginPageMessage } from "./message.ts";
 import { AuthProblem, Mode } from "./model.ts";
 
-/** Where a verification or sign-in link lands: the onboarding page, keeping a reminder stop. */
 const onboardingCallback = (stopReminders: boolean) =>
   ApplicationRoute.Onboarding.href({ search: stopRemindersSearch(stopReminders) });
 
+/** Command that signs a client in with email and password. */
 export class SignIn extends Command.Service<SignIn>()("@pourover/www-app/pages/login/command/SignIn", {
   args: { email: Schema.String, password: Password, stopReminders: Schema.Boolean },
   success: LoginPageMessage,
 }) {
+  /** Layer that wires `SignIn` to `AuthSession`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const authSession = yield* AuthSession;
 
-      return ({ stopReminders, ...credentials }) =>
-        authSession.signIn({ credentials, callbackURL: onboardingCallback(stopReminders) }).pipe(
-          Effect.map((actor) => LoginPageMessage.SucceededSignIn({ actor })),
-          Effect.catchTags({
-            InvalidCredentials: () =>
-              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.InvalidCredentials() })),
-            EmailNotVerified: () =>
-              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.EmailNotVerified() })),
-            AuthenticationUnavailable: () =>
-              Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.Unavailable() })),
-          }),
-        );
+      return (args) =>
+        authSession
+          .signIn({
+            credentials: { email: args.email, password: args.password },
+            callbackURL: onboardingCallback(args.stopReminders),
+          })
+          .pipe(
+            Effect.map((actor) => LoginPageMessage.SucceededSignIn({ actor })),
+            Effect.catchTags({
+              InvalidCredentials: () =>
+                Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.InvalidCredentials() })),
+              EmailNotVerified: () =>
+                Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.EmailNotVerified() })),
+              AuthenticationUnavailable: () =>
+                Effect.succeed(LoginPageMessage.FailedSignIn({ problem: AuthProblem.Unavailable() })),
+            }),
+          );
     }),
   );
 }
 
+/** Command that registers a new client account and triggers email verification. */
 export class SignUp extends Command.Service<SignUp>()("@pourover/www-app/pages/login/command/SignUp", {
   args: { name: Schema.String, email: Schema.String, password: Password, stopReminders: Schema.Boolean },
   success: LoginPageMessage,
 }) {
+  /** Layer that wires `SignUp` to `AuthSession`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const authSession = yield* AuthSession;
 
-      return ({ stopReminders, ...registration }) =>
-        authSession.signUp({ registration, callbackURL: onboardingCallback(stopReminders) }).pipe(
-          Effect.as(LoginPageMessage.SucceededSignUp({ email: registration.email })),
-          Effect.catchTags({
-            SignUpRejected: () =>
-              Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.SignUpRejected() })),
-            AuthenticationUnavailable: () =>
-              Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.Unavailable() })),
-          }),
-        );
+      return (args) =>
+        authSession
+          .signUp({
+            registration: { name: args.name, email: args.email, password: args.password },
+            callbackURL: onboardingCallback(args.stopReminders),
+          })
+          .pipe(
+            Effect.as(LoginPageMessage.SucceededSignUp({ email: args.email })),
+            Effect.catchTags({
+              SignUpRejected: () =>
+                Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.SignUpRejected() })),
+              AuthenticationUnavailable: () =>
+                Effect.succeed(LoginPageMessage.FailedSignUp({ problem: AuthProblem.Unavailable() })),
+            }),
+          );
     }),
   );
 }
 
+/** Command that sends a passwordless sign-in link to the visitor's email address. */
 export class SendMagicLink extends Command.Service<SendMagicLink>()(
   "@pourover/www-app/pages/login/command/SendMagicLink",
   {
@@ -69,13 +83,14 @@ export class SendMagicLink extends Command.Service<SendMagicLink>()(
     success: LoginPageMessage,
   },
 ) {
+  /** Layer that wires `SendMagicLink` to `AuthSession`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const authSession = yield* AuthSession;
 
-      return ({ email, stopReminders }) =>
-        authSession.sendMagicLink({ email, callbackURL: onboardingCallback(stopReminders) }).pipe(
-          Effect.as(LoginPageMessage.SucceededSendMagicLink({ email })),
+      return (args) =>
+        authSession.sendMagicLink({ email: args.email, callbackURL: onboardingCallback(args.stopReminders) }).pipe(
+          Effect.as(LoginPageMessage.SucceededSendMagicLink({ email: args.email })),
           Effect.catchTag("AuthenticationUnavailable", () =>
             Effect.succeed(LoginPageMessage.FailedSendMagicLink({ problem: AuthProblem.Unavailable() })),
           ),
@@ -85,6 +100,7 @@ export class SendMagicLink extends Command.Service<SendMagicLink>()(
 }
 
 // AuthSession has logged the cause of every AuthenticationUnavailable before it reaches these handlers.
+/** Command that requests a password-reset email for the entered address. */
 export class RequestPasswordReset extends Command.Service<RequestPasswordReset>()(
   "@pourover/www-app/pages/login/command/RequestPasswordReset",
   {
@@ -92,13 +108,14 @@ export class RequestPasswordReset extends Command.Service<RequestPasswordReset>(
     success: LoginPageMessage,
   },
 ) {
+  /** Layer that wires `RequestPasswordReset` to `AuthSession`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const authSession = yield* AuthSession;
 
-      return ({ email }) =>
-        authSession.requestPasswordReset({ email }).pipe(
-          Effect.as(LoginPageMessage.SucceededRequestPasswordReset({ email })),
+      return (args) =>
+        authSession.requestPasswordReset({ email: args.email }).pipe(
+          Effect.as(LoginPageMessage.SucceededRequestPasswordReset({ email: args.email })),
           Effect.catchTags({
             TooManyRequests: () =>
               Effect.succeed(LoginPageMessage.FailedRequestPasswordReset({ problem: AuthProblem.TooManyRequests() })),
@@ -110,6 +127,7 @@ export class RequestPasswordReset extends Command.Service<RequestPasswordReset>(
   );
 }
 
+/** Command that completes a password reset using the redacted reset token and new password. */
 export class ResetPassword extends Command.Service<ResetPassword>()(
   "@pourover/www-app/pages/login/command/ResetPassword",
   {
@@ -117,12 +135,13 @@ export class ResetPassword extends Command.Service<ResetPassword>()(
     success: LoginPageMessage,
   },
 ) {
+  /** Layer that wires `ResetPassword` to `AuthSession`. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const authSession = yield* AuthSession;
 
-      return ({ token, newPassword }) =>
-        authSession.resetPassword({ token, newPassword }).pipe(
+      return (args) =>
+        authSession.resetPassword({ token: args.token, newPassword: args.newPassword }).pipe(
           Effect.as(LoginPageMessage.SucceededResetPassword()),
           Effect.catchTags({
             ResetLinkInvalid: () =>
@@ -139,16 +158,18 @@ export class ResetPassword extends Command.Service<ResetPassword>()(
   );
 }
 
-/** Leaves the spent link's address, so a reload shows the sign-in form rather than a used token. */
+/** Creates a navigation command that replaces the spent reset-link address with `/login`. */
 export const leaveResetPage = () => Router.replace(ApplicationRoute, ApplicationRoute.Login()).pipe(Command.asNoop);
 
+/** Element ref for the sign-up name input. */
 export const NameField = Html.ref("LoginName", "input");
 
+/** Element ref for the login email input. */
 export const EmailField = Html.ref("LoginEmail", "input");
 
+/** Element ref for the login password input. */
 export const PasswordField = Html.ref("LoginPassword", "input");
 
-/** The field a mode's form starts with. */
 const firstField = (mode: Mode) =>
   Mode.match(mode, {
     SignIn: () => EmailField,
@@ -157,4 +178,5 @@ const firstField = (mode: Mode) =>
     ChooseNewPassword: () => PasswordField,
   });
 
+/** Creates a focus command targeting the first input shown for `mode`. */
 export const focusFirstField = (mode: Mode) => HtmlCommand.Focus.make({ ref: firstField(mode) }).pipe(Command.asNoop);

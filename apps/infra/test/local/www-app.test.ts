@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Function from "effect/Function";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -60,14 +61,16 @@ const Stack = Alchemy.Stack(
   }),
 );
 
-const stack = beforeAll(deploy(Stack).pipe(Effect.tap(({ app }) => awaitAppReady(app))), { timeout: 300_000 });
+const stack = beforeAll(deploy(Stack).pipe(Effect.tap((deployed) => awaitAppReady(deployed.app))), {
+  timeout: 300_000,
+});
 
 afterAll(destroyUnlessKept(destroy(Stack)), { timeout: 120_000 });
 
 const entryScript = (html: string) =>
   Effect.fromNullishOr(/<script type="module" src="([^"]+entry[^"]*)"/u.exec(html)?.[1]);
 
-const shell = (html: string) => String.includes('<div id="root"></div>')(html);
+const shell = (html: string) => Function.pipe(html, String.includes('<div id="root"></div>'));
 
 test(
   "serves the app shell, its entry module and a deep link on local workerd",
@@ -87,7 +90,7 @@ test(
     expect({
       page: page.status,
       root: shell(html),
-      title: String.includes("<title>Pourover</title>")(html),
+      title: Function.pipe(html, String.includes("<title>Pourover</title>")),
       script: script.status,
       contentType: contentType === undefined ? undefined : String.split(contentType, ";")[0],
       deepLink: deepLink.status,
@@ -153,7 +156,7 @@ test(
     expect({
       status: response.status,
       location: response.headers["location"],
-      cookies: Array.map(response.cookies.cookies, ({ name }) => name),
+      cookies: Array.map(response.cookies.cookies, (cookie) => cookie.name),
       seen,
     }).toStrictEqual({
       status: 302,
@@ -172,15 +175,19 @@ test(
     const signedIn = yield* servicesAt(app, Option.some("u-www-sam"));
     const signedOut = yield* servicesAt(app, Option.none());
 
-    const actor = yield* signedIn.authSession.current;
-    const nobody = yield* signedOut.authSession.current;
+    const maybeActor = yield* signedIn.authSession.current;
+    const maybeNobody = yield* signedOut.authSession.current;
 
-    const decoded = Option.map(actor, ({ sessionStartedAt, ...identity }) => ({
-      ...identity,
-      sessionStarted: sessionStartedAt !== undefined && DateTime.isDateTime(sessionStartedAt),
-    }));
+    const maybeDecoded = Option.map(maybeActor, (actor) => {
+      const { sessionStartedAt, ...identity } = actor;
 
-    expect({ decoded, nobody }).toStrictEqual({
+      return {
+        ...identity,
+        sessionStarted: sessionStartedAt !== undefined && DateTime.isDateTime(sessionStartedAt),
+      };
+    });
+
+    expect({ decoded: maybeDecoded, nobody: maybeNobody }).toStrictEqual({
       decoded: Option.some({ userId: "u-www-sam", role: "client", status: "created", sessionStarted: true }),
       nobody: Option.none(),
     });
@@ -258,7 +265,7 @@ test(
 
     const watch = yield* asKim.client.ClientProgress.watch(kim).pipe(
       Stream.tap(() => Deferred.succeed(watching, undefined)),
-      Stream.map(({ state }) => state?._tag),
+      Stream.map((snapshot) => snapshot.state?._tag),
       Stream.takeUntil((tag) => tag === "Deleted"),
       Stream.runLast,
       Effect.timeout("20 seconds"),
@@ -281,7 +288,7 @@ test(
 
 const profile = { displayName: "Ada", countryCode: "MT" } as const;
 
-const summary = ({ state, next }: Progress) => [state, next] as const;
+const summary = (progress: Progress) => [progress.state, progress.next] as const;
 
 test(
   "a watch through the app origin follows one workflow from StartOnboarding to Completed, and a resent step adds nothing",
@@ -344,9 +351,9 @@ test(
     const accepted = yield* timed("AcceptTerms", 4, onboarding.acceptTerms({ userId, commandId: acceptedId }));
     const submittedId = yield* makeClientCommandId(userId);
     const submitted = yield* timed("Submit", 5, onboarding.submit({ userId, commandId: submittedId }));
-    const seen = yield* watchedUntil(6).pipe(Effect.map(Array.map(({ progress }) => progress)));
+    const seen = yield* watchedUntil(6).pipe(Effect.map(Array.map((item) => item.progress)));
     const measured = yield* Ref.get(timings);
-    const measuredText = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(measured);
+    const measuredText = yield* Function.pipe(measured, Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)));
 
     yield* Effect.logInfo("ClientProgress frame latency, in ms after the command was sent").pipe(
       Effect.annotateLogs({ timings: measuredText }),

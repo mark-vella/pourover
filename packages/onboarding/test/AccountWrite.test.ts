@@ -51,7 +51,7 @@ describe("AccountWrite redelivered after its recheck fired", () => {
             Effect.suspend(() => {
               writes.attempts += 1;
 
-              return writes.failing ? Effect.fail(AccountUpdateFailed.make({})) : Effect.void;
+              return writes.failing ? AccountUpdateFailed.make({}) : Effect.void;
             }),
           deleteAuthUser: () => Effect.die("no account is deleted"),
         }),
@@ -60,15 +60,13 @@ describe("AccountWrite redelivered after its recheck fired", () => {
       const hosted = yield* Layer.build(
         Onboarding.layer(
           onboardingHandlers("record", accountCaseTimings).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ReminderOffsets.layer,
-                ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-                accountStatus,
-                erasesEveryCase,
-                AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
-              ),
-            ),
+            Layer.provide([
+              ReminderOffsets.layer,
+              ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+              accountStatus,
+              erasesEveryCase,
+              AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+            ]),
           ),
         ).pipe(Layer.provide(accountWrite.layer), Layer.provide(platform.layer)),
       );
@@ -119,20 +117,18 @@ describe("AccountWrite deadline", () => {
       const hosted = yield* Layer.build(
         Onboarding.layer(
           onboardingHandlers("record", accountCaseTimings).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ReminderOffsets.layer,
-                ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
-                AccountStatus.toLayer(
-                  Effect.succeed({
-                    markOnboarded: () => platform.control.suspended(Effect.never),
-                    deleteAuthUser: () => Effect.die("no account is deleted"),
-                  }),
-                ),
-                erasesEveryCase,
-                AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+            Layer.provide([
+              ReminderOffsets.layer,
+              ReminderMail.toLayer(Effect.succeed({ send: () => Effect.void })),
+              AccountStatus.toLayer(
+                Effect.succeed({
+                  markOnboarded: () => platform.control.suspended(Effect.never),
+                  deleteAuthUser: () => Effect.die("no account is deleted"),
+                }),
               ),
-            ),
+              erasesEveryCase,
+              AccountCaseAlert.toLayer(Effect.succeed({ raise: () => Effect.void })),
+            ]),
           ),
         ).pipe(Layer.provide(platform.layer)),
       );
