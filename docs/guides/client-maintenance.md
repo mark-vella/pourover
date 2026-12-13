@@ -202,7 +202,7 @@ last in its own `middleware`, and the RPC server wraps each middleware around
 the ones before it, so the last runs first
 (`packages/onboarding/src/Client/ResolveAccountResolution.command.ts:33`,
 `DeleteClientAccount.command.ts:20` in the same directory,
-`effect/src/rpc/RpcServer.ts:620-623`;
+`effect/src/rpc/RpcServer.ts:622-629`;
 `packages/onboarding/test/ClientMaintenanceApi.test.ts`). On local workerd, a
 retry accepted before its key expired is refused at the entry after expiry, with
 exit 5, and the rotated key then returns its original receipt (the rotation
@@ -803,7 +803,7 @@ ingress in front of an older Onboarding Worker gets its client Api instead: that
 Worker routes an unknown path to `ClientOnboardingApi`, so it answers the JSON
 preview with an empty 415 (`transport`) and an NDJSON deletion with an
 `Unknown request tag` defect, `Unconfirmed (defect)`
-(`effect/src/rpc/RpcServer.ts:991-997`; traced, not measured). An Onboarding
+(`effect/src/rpc/RpcServer.ts:1054-1057`; traced, not measured). An Onboarding
 Worker ahead of its auth Worker gets that defect from `DescribeAuthUser` and
 answers the preview with a 500, also `transport` (inferred). Each time nothing
 is recorded, and running again cannot succeed until the stage runs the current

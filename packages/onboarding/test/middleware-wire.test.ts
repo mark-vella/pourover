@@ -13,7 +13,7 @@ import { ClientCommandIdRefused } from "../src/ClientCommandId.ts";
 import { AuthenticationUnavailable, Unauthorized } from "../src/Session.middleware.ts";
 
 // The RPC server encodes every answer with the request's `Rpc.exitSchema` through `Schema.toCodecJson`
-// (effect src/rpc/RpcServer.ts:557, src/rpc/RpcSerialization.ts:41), and its JSON protocols write that value as JSON.
+// (effect src/rpc/RpcServer.ts:559, src/rpc/RpcSerialization.ts:41), and its JSON protocols write that value as JSON.
 // These are the bytes the www-app and tools/client-maintenance decode.
 const wireOf = <R extends Rpc.Any>(rpc: R) =>
   Schema.encodeEffect(rpc.pipe(Rpc.exitSchema, Schema.toCodecJson, Schema.fromJsonString));

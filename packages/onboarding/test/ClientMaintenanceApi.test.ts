@@ -9,7 +9,7 @@ import { ClientMaintenanceApi } from "../src/ClientMaintenanceApi.api.ts";
 import { ClientMaintenanceDeletionApi } from "../src/ClientMaintenanceDeletionApi.api.ts";
 
 // The RPC server wraps each middleware around the ones before it, so the last one runs first
-// (effect src/rpc/RpcServer.ts:620-623).
+// (effect src/rpc/RpcServer.ts:622-629).
 const firstMiddleware = (rpc: Rpc.Any): Option.Option<unknown> =>
   Rpc.isRpc(rpc) ? Array.last(Array.fromIterable<unknown>(rpc.middlewares)) : Option.none();
 

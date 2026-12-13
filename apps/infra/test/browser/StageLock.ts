@@ -100,7 +100,7 @@ type Row = {
 
 // Every process with its parent, group, start time and command line, read from `ps`, which Linux and macOS both have,
 // as tools/proof/src/processes.ts reads it. `ps` runs in this process's own group (`detached: false`;
-// effect/src/process/ChildProcess.ts:533-535 makes every child a group leader by default), so no reading records it.
+// effect/src/process/ChildProcess.ts:578-580 makes every child a group leader by default), so no reading records it.
 // That group is the terminal's, so Ctrl+C reaches `ps` too and can cut a reading short, and Effect's `string` helper
 // returns what was read without looking at the exit status. So a reading counts only when `ps` exited 0 and listed
 // this process; any other fails with ProcessTableUnreadable, and no caller takes it for an empty table.

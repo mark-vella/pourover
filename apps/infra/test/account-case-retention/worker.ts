@@ -61,7 +61,7 @@ const firstReminderAfterExpiry = Layer.succeed(ReminderOffsets, {
 
 const capabilityConfig = Config.option(Config.Redacted(DRILL_CAPABILITY));
 
-/** The drill sends its capability as the `drill` cookie, a header Effect redacts (`effect/src/http/Headers.ts:492-500`). */
+/** The drill sends its capability as the `drill` cookie, a header Effect redacts (`effect/src/http/Headers.ts:503-511`). */
 const holdsCapability = (capability: Option.Option<Redacted.Redacted>, cookie: string) =>
   Option.isSome(capability) &&
   Option.contains(Record.get(Cookies.parseHeader(cookie), "drill"), Redacted.value(capability.value));

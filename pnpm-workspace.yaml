@@ -10,9 +10,9 @@ enableGlobalVirtualStore: false
 
 engineStrict: true
 
-# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.7.
+# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.2.1.
 overrides:
-  "@effect/platform-node@4.1.7>@effect/platform-node-shared": 4.1.7
+  "@effect/platform-node@4.2.1>@effect/platform-node-shared": 4.2.1
 
 # Alchemy and Effect are intentionally ignored so we can adopt the latest versions. `@distilled.cloud/*` is
 # published by alchemy-run and pinned exactly by `@alchemy.run/*`, so it moves with Alchemy.
@@ -37,14 +37,14 @@ catalogs:
     "@alchemy.run/github": 2.0.0-beta.87
     "@alchemy.run/planetscale": 2.0.0-beta.87
     "@alchemy.run/sql": 2.0.0-beta.87
-    "@effect/platform-browser": 4.1.7
+    "@effect/platform-browser": 4.2.1
     # Effect UI is not on npm: these are pkg.pr.new snapshots of the archived Effect-TS/ui
     # at its last commit, 9a74c8278e18 (repos/effect-ui), with @effect/ui-kit and @effect/ui-devtools in the
     # development catalog. Move all three to effect/ui with the first Effect release that ships it.
     "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
-    "@effect/platform-node": 4.1.7
-    "@effect/sql-pg": 4.1.7
-    "@effect/sql-sqlite-do": 4.1.7
+    "@effect/platform-node": 4.2.1
+    "@effect/sql-pg": 4.2.1
+    "@effect/sql-sqlite-do": 4.2.1
     "@better-auth/drizzle-adapter": 1.7.10
     "@distilled.cloud/cloudflare": 1.0.0-rc.20
     "@distilled.cloud/planetscale": 1.0.0-rc.20
@@ -53,7 +53,7 @@ catalogs:
     clsx: 2.1.1
     # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
     drizzle-orm: 1.0.0-rc.5-ab785fc
-    effect: 4.1.7
+    effect: 4.2.1
     jose: 6.2.12
     pg: 8.23.1
     # better-auth's plugin types reference zod; @pourover/auth names them in its emitted declarations.
@@ -61,8 +61,8 @@ catalogs:
   development:
     "@alchemy.run/test": 2.0.0-beta.87
     "@axe-core/playwright": 4.14.0
-    "@effect/vitest": 4.1.7
-    "@effect/tsgo": 0.74.1
+    "@effect/vitest": 4.2.1
+    "@effect/tsgo": 0.74.2
     # Effect UI's devtools and their peer, the kit; see @effect/ui in the runtime catalog.
     "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82
     "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82

@@ -272,7 +272,7 @@ const defectAfterCommit: Transport = (http) =>
 
 /**
  * Effect's RPC server answers a request whose id is neither a string nor a number with a Defect frame before it
- * dispatches (repos/effect/packages/effect/src/rpc/RpcServer.ts:980-988).
+ * dispatches (repos/effect/packages/effect/src/rpc/RpcServer.ts:1043-1052).
  */
 const defectBeforeCommit: Transport = (http) =>
   HttpClient.mapRequest(

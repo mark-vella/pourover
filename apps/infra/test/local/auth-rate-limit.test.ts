@@ -5,7 +5,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import * as Record from "effect/Record";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
@@ -58,7 +57,10 @@ const manual = Effect.provideService(FetchHttpClient.RequestInit, { redirect: "m
 /** One request from `address`, as Cloudflare's edge names the client in `CF-Connecting-IP`. */
 const from = (address: string, request: HttpClientRequest.HttpClientRequest) =>
   HttpClient.execute(request.pipe(HttpClientRequest.setHeader("cf-connecting-ip", address))).pipe(
-    Effect.map((response) => ({ status: response.status, cookies: Record.keys(response.cookies.cookies) })),
+    Effect.map((response) => ({
+      status: response.status,
+      cookies: Array.map(response.cookies.cookies, ({ name }) => name),
+    })),
     manual,
   );
 

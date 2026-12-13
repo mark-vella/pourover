@@ -9,7 +9,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -152,7 +151,7 @@ test(
     expect({
       status: response.status,
       location: response.headers["location"],
-      cookies: Record.keys(response.cookies.cookies),
+      cookies: Array.map(response.cookies.cookies, ({ name }) => name),
       seen,
     }).toStrictEqual({
       status: 302,

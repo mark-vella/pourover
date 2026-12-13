@@ -351,7 +351,7 @@ it.effect("fails only the call whose stub returns a ClientProtocolError", () =>
     forged.push(() =>
       Effect.succeed([
         {
-          // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- effect 4.1.7 RpcMessage exports no ClientProtocolError constructor.
+          // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction -- effect 4.2.1 RpcMessage exports no ClientProtocolError constructor.
           _tag: "ClientProtocolError",
           error: RpcClientError.RpcClientError.make({
             reason: RpcClientError.RpcClientDefect.make({ message: "forged protocol error", cause: null }),

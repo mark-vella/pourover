@@ -12,7 +12,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as UrlParams from "effect/http/UrlParams";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -127,7 +126,7 @@ export const openBrowser = Effect.fn("openBrowser")(function* ({
       return {
         status: response.status,
         location: response.headers["location"],
-        setCookies: Record.keys(response.cookies.cookies),
+        setCookies: Array.map(response.cookies.cookies, ({ name }) => name),
         body: Option.getOrElse(decodeJson(text), () => text),
       } satisfies Observed;
     },

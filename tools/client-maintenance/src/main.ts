@@ -20,7 +20,7 @@ const logToStderr = (current: Console.Console): Console.Console =>
 const settled = MutableRef.make(Option.none<Exit.Exit<unknown, unknown>>());
 
 // A SIGINT or SIGTERM interrupts this fiber, and the runtime replaces the program's own outcome, success or failure,
-// with that interrupt when an uninterruptible region exits (repos/effect/packages/effect/src/internal/effect.ts:4619-4625). So the program runs
+// with that interrupt when an uninterruptible region exits (repos/effect/packages/effect/src/internal/effect.ts:4707-4713). So the program runs
 // uninterruptibly, its waits opt in, and the exit code comes from the program's own outcome.
 Command.run(clientMaintenanceCommand, { version: "0.0.0" }).pipe(
   Effect.updateService(Console.Console, logToStderr),

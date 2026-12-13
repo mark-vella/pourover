@@ -278,7 +278,7 @@ describe("login commands", () => {
           `{"email":"sam@example.com","password":"${marker}","callbackURL":"/onboarding"}`,
           `{"name":"Sam","email":"sam@example.com","password":"${marker}","callbackURL":"/onboarding"}`,
         ],
-        spanNames: ["AuthSession.signIn", "POST", "GET", "AuthSession.signUp", "POST"],
+        spanNames: ["AuthSession.signIn", "POST", "GET /api/me", "AuthSession.signUp", "POST"],
         logged: [
           {
             name: "@pourover/www-app/pages/login/command/SignIn",

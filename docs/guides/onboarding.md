@@ -432,7 +432,7 @@ arm in plan row 12 must run there first. After a restore, `reapply` arms a
 from `REMINDER_OFFSETS` as an optional `expireAfterChurn` in seconds.
 
 A client built before `churned` existed cannot decode it. Its call dies
-(`effect/src/rpc/RpcClient.ts:791-798`), and
+(`effect/src/rpc/RpcClient.ts:798-805`), and
 `packages/onboarding/test/mixed-version.test.ts` pins the decode failure. The
 only client, the www-app, was built with `churned`, so no deployed client meets
 it. A later `ProgressState` value needs the expand step (`AGENTS.md`, "Contract
@@ -446,7 +446,7 @@ the same path ("Watch progress live" below). The client sends its own `userId`,
 read from `GET /api/me`, as `target` on commands and as the key on reads. The
 server answers 200 for every command and read outcome and carries the result in
 the encoded `Exit`, so those status codes carry no meaning (inferred from
-`effect/src/rpc/RpcServer.ts:1404-1431`, which sets no status; the Api tests
+`effect/src/rpc/RpcServer.ts:1469-1496`, which sets no status; the Api tests
 measure 200 for a refusal and for an invalid payload).
 
 | Outcome                                                           | The typed client sees                                               |

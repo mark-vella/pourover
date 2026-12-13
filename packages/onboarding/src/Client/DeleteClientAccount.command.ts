@@ -16,7 +16,7 @@ export class DeleteClientAccount extends Domain.Command(
   {
     target: UserId,
     input: { requestId: MaintenanceRequestId },
-    // The last middleware runs first (effect src/rpc/RpcServer.ts:620-623): MaintenanceCommandId before the gate.
+    // The last middleware runs first (effect src/rpc/RpcServer.ts:622-629): MaintenanceCommandId before the gate.
     middleware: [MaintenanceDeletionGate, MaintenanceCommandId],
     events: [AccountDeletionRequested],
     rejects: [MaintenanceDeletionRefused],

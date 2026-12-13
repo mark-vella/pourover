@@ -66,7 +66,8 @@ const workspaces = Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* path.fromFileUrl(new URL("../../../", import.meta.url));
   const text = yield* fs.readFileString(path.join(root, "pnpm-workspace.yaml"));
-  const { packages } = yield* decodeWorkspace(Yaml.parse(text));
+  const parsed = yield* Effect.fromResult(Yaml.parse(text));
+  const { packages } = yield* decodeWorkspace(parsed);
 
   const folders = yield* Effect.forEach(
     Array.getSomes(Array.map(packages, parentOf)),
