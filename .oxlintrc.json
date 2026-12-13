@@ -118,7 +118,7 @@
     // pnpm-workspace.yaml's patterns, so a new workspace or www-* app needs no edit here.
     "pourover-test-placement/in-test-folder": [
       "error",
-      { "workspaces": ["apps/*", "packages/*", "tools/*"], "testsInSrc": ["apps/www-*"] }
+      { "workspaces": ["apps/*", "packages/*", "packages/ui/*", "tools/*"], "testsInSrc": ["apps/www-*"] }
     ],
     "pourover-import-boundaries/dependency-direction": [
       "error",
@@ -129,6 +129,7 @@
           "@pourover/db": "packages/db",
           "@pourover/mail": "packages/mail",
           "@pourover/onboarding": "packages/onboarding",
+          "@pourover/ui-www": "packages/ui/www",
           "@pourover/backend": "apps/backend",
           "@pourover/infra": "apps/infra",
           "@pourover/www-app": "apps/www-app",

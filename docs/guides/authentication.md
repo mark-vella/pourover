@@ -1175,7 +1175,7 @@ behaviour across the two hosts, and the resolved deployed binding graph from
 
 ## 12 Deploy and use the backoffice Website
 
-`apps/www-backoffice` is the owner's Foldkit app. It binds only
+`apps/www-backoffice` is the owner's Effect UI app. It binds only
 BackofficeGateway, as `GATEWAY`, and its Worker (`src/worker.ts`) hands `/api`
 and `/api/*` to that binding unchanged.
 `WwwBackoffice(gateway, compatibility, access)` in

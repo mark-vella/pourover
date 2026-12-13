@@ -135,6 +135,8 @@ const WorkerProps = Schema.Struct({
   exports: Schema.optional(Schema.Unknown),
   assets: Schema.optional(Schema.Unknown),
   vite: Schema.optional(Schema.Unknown),
+  // `Website.Vite` copies its props, `rootDir` included, beside `vite` (`@alchemy.run/cloudflare/src/Website/Vite.ts:298`).
+  rootDir: Schema.optional(Schema.Unknown),
   isExternal: Schema.optional(Schema.Unknown),
   access: Schema.optional(Schema.Unknown),
 });

@@ -1,0 +1,31 @@
+<title>Sign in · Backoffice</title>
+<div class="bg-gray-50 min-h-screen">
+  <header class="bg-white border-b border-gray-200">
+    <div class="flex flex-wrap gap-3 items-center justify-between max-w-3xl mx-auto px-4 py-4">
+      <p class="font-semibold text-gray-900">
+        "Pourover backoffice"
+      </p>
+    </div>
+  </header>
+  <main class="max-w-3xl mx-auto px-4 py-8">
+    <section class="bg-white border border-gray-200 p-6 rounded-xl shadow-sm sm:p-8 space-y-6">
+      <h1 class="font-bold text-2xl text-gray-900">
+        "Sign in"
+      </h1>
+      <div class="bg-red-50 border border-red-200 p-4 rounded-lg space-y-2 text-red-800 text-sm" role="alert">
+        "Sign-in is unavailable right now. Try again in a moment."
+      </div>
+      <form class="space-y-6" novalidate="">
+        <div>
+          <label class="block font-medium mb-1 text-gray-700 text-sm" for="login-email">
+            "Email"
+          </label>
+          <input autocomplete="email" class="border border-gray-300 disabled:bg-gray-100 disabled:text-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 px-4 py-2 rounded-lg w-full" id="login-email" type="email" value="owner@example.test">
+        </div>
+        <button aria-busy="false" class="bg-blue-600 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 font-medium hover:bg-blue-700 px-6 py-3 rounded-lg sm:w-auto text-white transition w-full" tabindex="0" type="submit">
+          "Email me a sign-in link"
+        </button>
+      </form>
+    </section>
+  </main>
+</div>

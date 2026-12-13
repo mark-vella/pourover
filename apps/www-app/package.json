@@ -10,21 +10,26 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "golden:write": "vitest run src/golden.test.ts --update"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:runtime",
     "@alchemy.run/domain": "catalog:runtime",
     "@effect/platform-browser": "catalog:runtime",
+    "@effect/ui": "catalog:runtime",
     "@foldkit/ui": "catalog:runtime",
     "@pourover/api": "workspace:*",
     "@pourover/auth": "workspace:*",
     "@pourover/onboarding": "workspace:*",
+    "@pourover/ui-www": "workspace:*",
     "clsx": "catalog:runtime",
     "effect": "catalog:runtime",
     "foldkit": "catalog:runtime"
   },
   "devDependencies": {
+    "@effect/ui-devtools": "catalog:development",
+    "@effect/ui-kit": "catalog:development",
     "@effect/vitest": "catalog:development",
     "@foldkit/devtools": "catalog:development",
     "@foldkit/devtools-mcp": "catalog:development",

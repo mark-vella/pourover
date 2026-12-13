@@ -24,6 +24,9 @@
       "path": "./packages/onboarding"
     },
     {
+      "path": "./packages/ui/www"
+    },
+    {
       "path": "./apps/backend"
     },
     {

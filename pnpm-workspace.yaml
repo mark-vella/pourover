@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - packages/ui/*
   - tools/*
 
 # @effect/tsgo patches oxlint and tsrs inside node_modules; a shared global virtual store
@@ -40,6 +41,10 @@ catalogs:
     "@alchemy.run/planetscale": 2.0.0-beta.87
     "@alchemy.run/sql": 2.0.0-beta.87
     "@effect/platform-browser": 4.1.7
+    # Effect UI, the successor of Foldkit, is not on npm: these are pkg.pr.new snapshots of the archived Effect-TS/ui
+    # at its last commit, 9a74c8278e18 (repos/effect-ui), with @effect/ui-kit and @effect/ui-devtools in the
+    # development catalog. Move all three to effect/ui with the first Effect release that ships it.
+    "@effect/ui": https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
     "@effect/platform-node": 4.1.7
     "@effect/sql-pg": 4.1.7
     "@effect/sql-sqlite-do": 4.1.7
@@ -63,6 +68,9 @@ catalogs:
     "@axe-core/playwright": 4.14.0
     "@effect/vitest": 4.1.7
     "@effect/tsgo": 0.74.1
+    # Effect UI's devtools and their peer, the kit; see @effect/ui in the runtime catalog.
+    "@effect/ui-devtools": https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9a74c82
+    "@effect/ui-kit": https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9a74c82
     "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
     "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
     "@foldkit/oxlint-plugin": 0.15.4-canary.54f8bcd443b4

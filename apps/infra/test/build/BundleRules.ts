@@ -16,6 +16,7 @@ export const betterAuthWorkers: ReadonlyArray<string> = ["Auth"];
 const devToolPackages: ReadonlyArray<string> = [
   "@foldkit/devtools",
   "@foldkit/devtools-mcp",
+  "@effect/ui-devtools",
   "@effect/vitest",
   "vitest",
   "happy-dom",

@@ -22,6 +22,7 @@ const WORKSPACE = {
     "packages/auth/.oxlintrc.json",
     "packages/db/.oxlintrc.json",
     "packages/onboarding/.oxlintrc.json",
+    "packages/ui/www/.oxlintrc.json",
   ],
   // Only the plugins are linked. tools/oxlint is the checkout's own folder, so no fixture is written under it.
   linked: ["node_modules", "tools/oxlint", "apps/www-app/node_modules", "apps/www-backoffice/node_modules"],
@@ -150,6 +151,7 @@ const PLACES = [
   "packages/mail/src",
   "packages/onboarding/src",
   "packages/onboarding/test",
+  "packages/ui/www/src",
   "tools/proof/src",
 ];
 

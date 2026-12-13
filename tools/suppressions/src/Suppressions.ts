@@ -84,9 +84,12 @@ const VENDORED = ["repos/", "tools/oxlint/anti-slop/"];
 const isCounted = (file: string): boolean =>
   SOURCE.test(file) && !Array.some(VENDORED, (prefix) => String.startsWith(prefix)(file));
 
-// The workspace a file belongs to, such as `apps/backend`, or `.` for the root.
+// The workspace a file belongs to, such as `apps/backend` or `packages/ui/www`, or `.` for the root.
 const workspaceOf = (file: string): string =>
-  Option.getOrElse(Option.flatMap(String.match(/^(?:apps|packages|tools)\/[^/]+(?=\/)/u)(file), Array.head), () => ".");
+  Option.getOrElse(
+    Option.flatMap(String.match(/^(?:apps|packages\/ui|packages|tools)\/[^/]+(?=\/)/u)(file), Array.head),
+    () => ".",
+  );
 
 class SuppressionFilesUnavailable extends Schema.TaggedError<
   SuppressionFilesUnavailable,

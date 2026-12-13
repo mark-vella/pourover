@@ -114,6 +114,8 @@ describe("count", () => {
             '// @ts-expect-error -- the fixture breaks the type\nexport const n: number = "x";\n',
           "tools/proof/src/b.ts": `// ${EFFECT_DIRECTIVE} floatingEffect:off -- fired on purpose\nexport const b = 1;\n// Never write oxlint-disable when a refactor will do.\n`,
           "scripts/c.mjs": "// oxlint-disable-next-line no-console -- prints\nconsole.log(1);\n",
+          "packages/ui/www/src/d.ts":
+            '// @ts-expect-error -- the fixture breaks the type\nexport const d: number = "x";\n',
         });
 
         const counted = yield* count({ root });
@@ -121,6 +123,7 @@ describe("count", () => {
         expect(counted).toStrictEqual({
           ".": { "oxlint-disable": 1, "@ts-expect-error": 0, "@effect-diagnostics": 0 },
           "apps/backend": { "oxlint-disable": 2, "@ts-expect-error": 1, "@effect-diagnostics": 0 },
+          "packages/ui/www": { "oxlint-disable": 0, "@ts-expect-error": 1, "@effect-diagnostics": 0 },
           "tools/proof": { "oxlint-disable": 0, "@ts-expect-error": 0, "@effect-diagnostics": 1 },
         });
       }),

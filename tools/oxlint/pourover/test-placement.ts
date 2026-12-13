@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as Function from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
 
@@ -21,7 +22,7 @@ const SCHEMA: RuleOptionsSchema = [
     type: "object",
     properties: {
       workspaces: patterns(
-        "The workspace folders, as `pnpm-workspace.yaml` lists them, such as `apps/*`. `*` matches within one path segment.",
+        "The workspace folders, as `pnpm-workspace.yaml` lists them, such as `apps/*`. `*` matches within one path segment, and the deepest pattern that matches a file names its workspace, so `packages/ui/*` wins over `packages/*`.",
       ),
       testsInSrc: patterns(
         "The workspaces whose tests live under `src/` instead of `test/`, such as `apps/www-*`. Same pattern form.",
@@ -106,7 +107,9 @@ export const inTestFolder = defineRule({
 
         const workspace = Function.pipe(
           Array.map(workspaces, compile),
-          Array.findFirst((pattern) => matches(pattern, segments)),
+          Array.filter((pattern) => matches(pattern, segments)),
+          Array.sort(Order.flip(Order.mapInput(Order.Number, (pattern: Pattern) => pattern.length))),
+          Array.head,
           Option.map((pattern) => Array.take(segments, pattern.length)),
         );
 

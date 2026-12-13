@@ -1,10 +1,11 @@
 import * as Schema from "effect/Schema";
-import { Field } from "foldkit/fieldValidation";
-import { defineTaggedUnion } from "foldkit/schema";
+
+import * as UiSchema from "@effect/ui/UiSchema";
 
 import { BackofficeIdentity, EmployeeAccount } from "@pourover/auth/BackofficeRpcs";
+import { Field, NotValidated } from "@pourover/ui-www/Field";
 
-export const LoginRequest = defineTaggedUnion({
+export const LoginRequest = UiSchema.TaggedEnum({
   Idle: {},
   Sending: {},
   Sent: { email: Schema.String },
@@ -18,7 +19,7 @@ export const Login = Schema.Struct({ email: Field(Schema.String), request: Login
 
 export type Login = typeof Login.Type;
 
-export const Creation = defineTaggedUnion({
+export const Creation = UiSchema.TaggedEnum({
   Idle: {},
   Creating: { email: Schema.String },
   Created: { account: EmployeeAccount },
@@ -37,7 +38,7 @@ export const EmployeeForm = Schema.Struct({
 
 export type EmployeeForm = typeof EmployeeForm.Type;
 
-export const Session = defineTaggedUnion({
+export const Session = UiSchema.TaggedEnum({
   Loading: {},
   SignedOut: { login: Login, ended: Schema.Boolean },
   Denied: {},
@@ -52,3 +53,11 @@ export type Session = typeof Session.Type;
 export const Model = Schema.Struct({ session: Session });
 
 export type Model = typeof Model.Type;
+
+export const initLogin = (): Login => ({ email: NotValidated({ value: "" }), request: LoginRequest.Idle() });
+
+export const initEmployeeForm = (): EmployeeForm => ({
+  name: NotValidated({ value: "" }),
+  email: NotValidated({ value: "" }),
+  creation: Creation.Idle(),
+});

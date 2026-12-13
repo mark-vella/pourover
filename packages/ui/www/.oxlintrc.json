@@ -1,0 +1,105 @@
+{
+  "extends": ["../../../.oxlintrc.json"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "@effect/ui/Command",
+              "@effect/ui/Component",
+              "@effect/ui/Feature",
+              "@effect/ui/Head",
+              "@effect/ui/MessageLog",
+              "@effect/ui/Mount",
+              "@effect/ui/Query",
+              "@effect/ui/QueryPersistence",
+              "@effect/ui/Renderer",
+              "@effect/ui/Route",
+              "@effect/ui/Router",
+              "@effect/ui/RouterStack",
+              "@effect/ui/Subscription",
+              "@effect/ui/UiAtom",
+              "@effect/ui/UiSchema",
+              "@effect/ui/UiStruct",
+              "@effect/ui/Validation",
+              "@effect/ui/View",
+              "@effect/ui/Virtualizer",
+              "@effect/ui/html/BrowserHost",
+              "@effect/ui/html/BrowserRouter",
+              "@effect/ui/html/Canvas",
+              "@effect/ui/html/HtmlCommand",
+              "@effect/ui/html/HtmlFiles",
+              "@effect/ui/html/HtmlHead",
+              "@effect/ui/html/HtmlHydrate",
+              "@effect/ui/html/HtmlImages",
+              "@effect/ui/html/Html",
+              "@effect/ui/html/HtmlKeyboard",
+              "@effect/ui/html/HtmlScheduler",
+              "@effect/ui/html/HtmlSubscription"
+            ],
+            "message": "Browsers import this package, so it may only import Effect, Effect UI's browser modules and relative modules."
+          }
+        ],
+        "typescript/no-require-imports": "error"
+      }
+    },
+    {
+      "files": ["test/**"],
+      "rules": {
+        "pourover-import-boundaries/allowed-packages": [
+          "error",
+          {
+            "allow": [
+              "effect",
+              "effect/**",
+              "@effect/ui/Command",
+              "@effect/ui/Component",
+              "@effect/ui/Feature",
+              "@effect/ui/Head",
+              "@effect/ui/MessageLog",
+              "@effect/ui/Mount",
+              "@effect/ui/Query",
+              "@effect/ui/QueryPersistence",
+              "@effect/ui/Renderer",
+              "@effect/ui/Route",
+              "@effect/ui/Router",
+              "@effect/ui/RouterStack",
+              "@effect/ui/Subscription",
+              "@effect/ui/UiAtom",
+              "@effect/ui/UiSchema",
+              "@effect/ui/UiStruct",
+              "@effect/ui/Validation",
+              "@effect/ui/View",
+              "@effect/ui/Virtualizer",
+              "@effect/ui/html/BrowserHost",
+              "@effect/ui/html/BrowserRouter",
+              "@effect/ui/html/Canvas",
+              "@effect/ui/html/HtmlCommand",
+              "@effect/ui/html/HtmlFiles",
+              "@effect/ui/html/HtmlHead",
+              "@effect/ui/html/HtmlHydrate",
+              "@effect/ui/html/HtmlImages",
+              "@effect/ui/html/Html",
+              "@effect/ui/html/HtmlKeyboard",
+              "@effect/ui/html/HtmlScheduler",
+              "@effect/ui/html/HtmlSubscription",
+              "@effect/ui/testing",
+              "@effect/ui/testing/**",
+              "@effect/ui/html/testing",
+              "@effect/ui/html/testing/**",
+              "@effect/vitest",
+              "vitest",
+              "foldkit/fieldValidation"
+            ],
+            "message": "Tests may add Effect UI's test harness, @effect/vitest, vitest and, while the Foldkit comparison lasts, foldkit/fieldValidation."
+          }
+        ]
+      }
+    }
+  ]
+}
