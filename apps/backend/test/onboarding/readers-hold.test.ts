@@ -38,10 +38,13 @@ const holdTimings: AccountCaseTimings = {
   expiry: Duration.seconds(12),
 };
 
-/** Past the kick, the 10 s backstop and the first 30 s retry (alchemy src/Workers/Workerd/AlarmCallback.ts:40-46). */
+/**
+ * Past a held row's first runs: at once, then 2 s, 4 s, 8 s and 16 s after each failure (defaultRetryPolicy in alchemy
+ * src/Workers/Workerd/AlarmCallback.ts).
+ */
 const pastFirstRetry = Duration.seconds(55);
 
-/** Covers the held rows' next retry, 60 s after their third run (AlarmCallback.ts:45-46). */
+/** Covers the held rows' next retry, at most 32 s after their run before the restart (AlarmCallback.ts there). */
 const handOnWindow = Duration.seconds(90);
 
 type Run = { readonly tag: string; readonly seq: number; readonly outcome: string };
@@ -161,7 +164,7 @@ const saved = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
   const clock = yield* HostClock;
 
-  yield* api.SaveProfile(UserId.make(userId), { profile }, as(userId));
+  yield* api.SaveProfile({ userId: UserId.make(userId), profile }, as(userId));
   yield* clock.settle;
 });
 
@@ -171,9 +174,9 @@ const openCase = Effect.fnUntraced(function* (userId: string) {
   const target = UserId.make(userId);
 
   yield* saved(userId);
-  yield* api.AcceptTerms(target, {}, as(userId));
+  yield* api.AcceptTerms({ userId: target }, as(userId));
   yield* clock.settle;
-  yield* api.Submit(target, {}, as(userId));
+  yield* api.Submit({ userId: target }, as(userId));
   yield* clock.settle;
 });
 
@@ -184,7 +187,7 @@ const deleted = Effect.fnUntraced(function* (userId: string) {
   const sessionStartedAt = yield* DateTime.now;
 
   yield* onboardings
-    .send(UserId.make(userId), DeleteAccount.make({}))
+    .send(DeleteAccount.make({ userId: UserId.make(userId) }))
     .pipe(Effect.provideService(CurrentActor, { userId, role: "client", status: "created", sessionStartedAt }));
   yield* clock.settle;
 });
@@ -194,7 +197,7 @@ const expiredWorkflow = Effect.fnUntraced(function* (userId: string) {
   const onboardings = yield* ClientOnboarding;
   const clock = yield* HostClock;
 
-  yield* onboardings.send(UserId.make(userId), ExpireWorkflow.make({ generation: Generation.make(1) }));
+  yield* onboardings.send(ExpireWorkflow.make({ userId: UserId.make(userId), generation: Generation.make(1) }));
   yield* clock.settle;
 });
 

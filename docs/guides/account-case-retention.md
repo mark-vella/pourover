@@ -24,7 +24,7 @@ Section 12 is the runbook for switching a stage on.
 The first permanent failure opens an account case. `AccountResolutionRequired`
 moves `Finishing` to `ResolutionRequired` and stores
 `case: { openedAt, openedSeq }`, the event's time and seq, unless the state
-already holds one (`ClientOnboarding.aggregate.ts:546`). A retry and a later
+already holds one (`ClientOnboarding.aggregate.ts:547`). A retry and a later
 failure keep the first anchor, so the clock never restarts. A case stays open
 while the workflow is `Finishing`, whether its account write is pending after a
 retry, needs resolution or was abandoned. A retry that completes carries the
@@ -62,7 +62,7 @@ over from an earlier case finds no match and records nothing.
 `AccountCaseExpired` moves an open case to
 `Expired { expiredAt, caseOpenedAt, erasedThrough, reminders }`, which holds no
 profile, and drops the anchor from a resolved `Completed`, which keeps its
-profile as account data (`ClientOnboarding.aggregate.ts:647-669`).
+profile as account data (`ClientOnboarding.aggregate.ts:648-670`).
 `erasedThrough` is the expiry event's own seq. A client sees `Expired` as
 `not-started` with no step to take, and the www-app shows a notice that the
 details are being removed.
@@ -86,10 +86,10 @@ through the Domain patch's `DomainErasure`
 (`docs/guides/domain-jurisdiction-patch.md` section 5):
 
 1. It records the erase in the client's erasure ledger (section 5) and erases
-   nothing until that row is stored (`CaseStore.ts:131-148`). A ledger that
+   nothing until that row is stored (`CaseStore.ts:132-149`). A ledger that
    fails or does not answer within 4 seconds is `CaseStoreUnavailable`, logged
    as `Case erasure ledger unavailable` with the user id and seq. That is the
-   only place `CaseStoreUnavailable` is produced (`CaseStore.ts:138`). The
+   only place `CaseStoreUnavailable` is produced (`CaseStore.ts:141`). The
    policy dies, and Domain redelivers it.
 2. `eraseHistory` deletes the aggregate's events, receipts and undelivered
    outbox rows at or below the expiry's seq, in one storage transaction, and
@@ -97,12 +97,12 @@ through the Domain patch's `DomainErasure`
    a resolved case it cancels only the case's three timer ids.
 3. `purgeInbox` then deletes that client's undelivered rows at or below the seq
    from every other policy's inbox. The list is
-   `Onboarding.definitions.policies` without `CaseErasure` (`CaseStore.ts:58`),
+   `Onboarding.definitions.policies` without `CaseErasure` (`CaseStore.ts:59`),
    so a new policy is purged without an edit here.
 4. `eraseView` then deletes that client's input rows at or below the seq from
    every view of `Onboarding.views`, today the `ClientProgress` View, and keeps
    the View's snapshot as a tombstone, whose checkpoint drops a late redelivery
-   of an erased seq (`CaseStore.ts:60`, `:101-120`). The snapshot holds what the
+   of an erased seq (`CaseStore.ts:61`, `:102-121`). The snapshot holds what the
    aggregate keeps. A View that has not applied the seq answers `Behind`; the
    erase logs `View erase behind` at ERROR with the user id, the seq, the view
    and its checkpoint, and dies, so Domain redelivers it. The View's row for
@@ -120,7 +120,7 @@ on local workerd).
 For an unresolved case the policy then raises the `expired` alert and sends
 `ConfirmCaseErased { through }`. Its `CaseErased` returns the workflow to
 `NotStarted`, keeping the reminder preference
-(`ClientOnboarding.aggregate.ts:671-685`), so the client can start again. That
+(`ClientOnboarding.aggregate.ts:672-686`), so the client can start again. That
 restart is the owner's choice of 2026-11-05: only after the erase is confirmed.
 The version survives the erase, so `CaseErased` is numbered after the expiry and
 after any event recorded while `Expired`, such as a stop
@@ -131,7 +131,7 @@ after any event recorded while `Expired`, such as a stop
 One erase path serves every trigger. Each kind is an event that leaves a state
 without a profile, a ledger row of that kind, and its own `CaseStore` operation,
 because an External System's args are struct fields, never a union
-(`repos/alchemy/packages/domain/src/ExternalSystem.ts:210-214`).
+(`repos/alchemy/packages/domain/src/ExternalSystem.ts:212-216`).
 
 | Kind       | Event                      | State after it                           | `CaseStore` operation | Jobs cancelled                                    | Then                                                   |
 | ---------- | -------------------------- | ---------------------------------------- | --------------------- | ------------------------------------------------- | ------------------------------------------------------ |
@@ -150,7 +150,7 @@ A deletion runs in the same order as a case: the `Deletion` ledger row, then
 `eraseHistory` through the request's seq, then `purgeInbox` for every other
 policy, then `eraseView` with `unlistInState: "Deleted"`, which also unlists the
 View's key and closes its open sockets
-(`apps/backend/src/onboarding/CaseStore.ts:62-123`, `:131-141`). Only after the
+(`apps/backend/src/onboarding/CaseStore.ts:63-124`, `:132-142`). Only after the
 erase succeeds does the policy call the auth Worker's `DeleteAuthUser` with the
 account write key, so Postgres goes last. `CaseErasure` acts only on a `Deleted`
 whose `erasedThrough` is the event's seq
@@ -218,7 +218,7 @@ is not positive and finite with a `ConfigError`, so a wrong value fails the
 Onboarding Worker's init rather than erasing active workflows
 (`packages/onboarding/test/ReminderOffsets.test.ts`). Alchemy runs that init at
 plan too, so the deploy fails first (inferred,
-`alchemy/src/Platform.ts:574-577`). `apps/infra/test/local/churn-expiry.test.ts`
+`alchemy/src/Platform.ts:614-630`). `apps/infra/test/local/churn-expiry.test.ts`
 measures on local workerd that no stored value of the aggregate holds the
 profile after the erase, that no job is left, and that the client starts again
 at the next seq.
@@ -245,7 +245,7 @@ The erase covers the onboarding Durable Objects only.
   `bf:id`, and its row in `Onboarding.DomainDirectory`, and sets the
   `registered` flag and the `bf:unlisted` mark, which name no one, so neither a
   later accepted command nor a listing the erase overlapped lists the id again
-  (`apps/backend/src/onboarding/CaseStore.ts:72-77`,
+  (`apps/backend/src/onboarding/CaseStore.ts:73-78`,
   `docs/guides/domain-jurisdiction-patch.md` section 5). The directory row can
   still outlive it in the cases `docs/guides/personal-data.md` row O11 lists.
   The View's erase does the same for the View's key. The user id stays as the
@@ -289,9 +289,9 @@ the owner can erase it again.
   Durable Object on the Onboarding Worker
   (`apps/backend/src/onboarding/ledger/binding.ts`, `durable.ts`), addressed as
   `jurisdiction("eu").getByName(userId)` (`ledger/CaseErasureLedger.ts:59-68`).
-  It is one of the Onboarding Worker's eleven Durable Object classes, and the
-  only one Domain does not declare, so it keeps its own name
-  (`apps/infra/test/local/backoffice-gateway.test.ts:525-539`).
+  It is one of the Onboarding Worker's two Durable Object classes, beside
+  Domain's `Onboarding.Domain`, and the only one Domain does not declare, so it
+  keeps its own name (`apps/infra/test/local/backoffice-gateway.test.ts:547`).
 - **A row before every erase.** `CaseStoreLive` records a case row,
   `{ userId, through, openedSeq, openedAt, mode }`, and the ledger adds its own
   `recordedAt` (`CaseErasureRequest` in
@@ -322,7 +322,7 @@ Restoring a client's aggregate rewinds its version. Its policies keep the
 `seen:<source>:<seq>` markers they had, and the ledger keeps its rows, as long
 as the owner restores only the aggregate. So the restored workflow's next events
 reuse seqs that every policy drops as already seen
-(`@alchemy.run/domain/src/DurableObjects.ts:1572-1573`, as patched), and the
+(`@alchemy.run/domain/src/DurableObjects.ts:3369-3371`), and the
 `ClientProgress` View drops them below its checkpoint. That holds on every
 stage, for `AccountWrite` and `Reminders` too, so a Submit after a restore makes
 no account write. On a stage that has erased a case, an erased case can also
@@ -482,7 +482,7 @@ again. The expiry alert is at least once, not exactly once.
 `apps/backend/src/onboarding/CaseTimings.ts`). `RecordingOnboardingWorker`, the
 test stacks' entry, reads the optional `ACCOUNT_CASE_TIMINGS`: JSON in whole
 seconds, `{ "review", "finalNotice", "expiry" }`, each shorter than the next
-(`recording/CaseTimings.ts:19-24`), or the constants when it is unbound
+(`recording/CaseTimings.ts:18-23`), or the constants when it is unbound
 (`CaseTimingsFromConfig` in
 `apps/backend/src/onboarding/recording/CaseTimings.ts`). Bind it only through
 `caseTimingsBinding` in that module. `composeTestStack` binds 20, 40 and 60
@@ -542,23 +542,23 @@ Binding `ACCOUNT_RESOLUTION=record` stays a later, explicit change (section 12).
 The rollback floor is the release head: Domain decodes the stored state with the
 running schema on every command and does not replay history, so an older Worker
 fails on a stored `Expired` or a retention event
-(`@alchemy.run/domain/src/Kernel.ts:1101`, `:306-311`).
+(`@alchemy.run/domain/src/Kernel.ts:1636`, `:433-438`).
 
 The beta.85 upgrade raises the floor again and changes how the release ships.
 Two facts decide it:
 
 - **Clients and Workers deploy together.** beta.85 nests a command's input under
   `input` in its RPC payload, `{ target, commandId?, input }`
-  (`repos/alchemy/packages/domain/src/Command.ts:47-51`, `:249-254`), and a
-  `watch` frame is `{ state, cursor }` (`ReadRpcs.ts:27-28` in the same
-  directory). A payload without `input` dies on decode,
-  `Missing key at ["input"]` (measured with a probe on 2026-11-11), and a client
-  built before beta.85 decodes a frame as a bare state and fails (inferred from
-  the schemas). So the Workers, the www-app and `tools/client-maintenance`
-  deploy from one head, an open tab from before the deploy fails until it
-  reloads, and an older built CLI must be rebuilt. No release can be split
-  across the two formats, because Domain offers no reader for both (inferred
-  from source).
+  (`@alchemy.run/domain/src/Command.ts:47-51`, `:249-254` at beta.87), and a
+  `watch` frame is `{ state, cursor }`
+  (`@alchemy.run/domain/src/ReadRpcs.ts:27-28` at beta.87). A payload without
+  `input` dies on decode, `Missing key at ["input"]` (measured with a probe on
+  2026-11-11), and a client built before beta.85 decodes a frame as a bare state
+  and fails (inferred from the schemas). So the Workers, the www-app and
+  `tools/client-maintenance` deploy from one head, an open tab from before the
+  deploy fails until it reloads, and an older built CLI must be rebuilt. No
+  release can be split across the two formats, because Domain offers no reader
+  for both (inferred from source).
 - **The first beta.85 deploy renames the Domain classes.** A Worker without an
   `alchemy:domain:v<N>` tag was deployed before Domain versions. Its first
   beta.85 deploy renames each class it hosted after its model, such as
@@ -590,18 +590,40 @@ The beta.86 upgrade raises it again, to the beta.86 head, for three reasons
 
 beta.86 itself renames no class: `@alchemy.run/domain`'s Cloudflare host
 declares each class `renamedFrom` its bare name on every deploy
-(`repos/alchemy/packages/domain/src/Cloudflare/index.ts:227-232`), and
+(`repos/alchemy/packages/domain/src/Cloudflare/index.ts:175-180`), and
 `refuseDowngrade` is gone.
+
+The beta.88 upgrade raises it again, to the beta.88 head (`AGENTS.md`, "The
+beta.88 upgrade moves the instance id into the command's input"):
+
+- **The command wire moves.** A command names its instance in its input, as
+  `userId`, with no `target`, the client adds `consistency`, a reply adds
+  `commits`, and a View frame adds `position`. Workers, the www-app and
+  `tools/client-maintenance` deploy from one head again, and an open tab must
+  reload (inferred from the schemas).
+- **Older scheduled jobs do not decode.** A job stored before beta.88 carries a
+  command without `userId`, so the running codec refuses it and the job is
+  redelivered forever (`packages/onboarding/test/mixed-version.test.ts`). No
+  stage holds one, because nothing is deployed, so no reader was built.
+- **One class per model.** A deploy over the per-block classes moves their
+  objects into `Onboarding.Domain` through the `AlchemyDomainMigrationEu`
+  Workflow, then deletes them
+  (`repos/alchemy/packages/domain/src/Cloudflare/Version.ts:3-12`; traced, not
+  deployed). A rollback below would declare classes whose data that deploy
+  deleted, and would refuse every job beta.88 stored.
+
+It also keeps every receipt and delivery mark, which beta.88 would otherwise
+prune after 30 and 7 days (`apps/backend/src/onboarding/onboardingPlatform.ts`).
 
 Account deletion does not move that floor. A rollback to the readers release, or
 to the auth release after it, keeps a pending `AccountDeletionRequested`
 delivery. Its target was fixed at commit
-(`repos/alchemy/packages/domain/src/Kernel.ts:770-789`), and the readers'
+(`repos/alchemy/packages/domain/src/Kernel.ts:984-1003`), and the readers'
 `CaseErasure` dies on it rather than acknowledge it (section 3), so the row
 stays in the client's inbox, retried on the callback backoff and then hourly. A
-failed backstop or retry normally logs `Durable Object alarm callback failed`
-with its cause on the `Onboarding.CaseErasurePolicy` object
-(`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:538`).
+failed retry normally logs `Durable Object alarm callback failed` with its cause
+on the `Onboarding.CaseErasurePolicy` object
+(`repos/alchemy/packages/alchemy/src/Workers/Workerd/AlarmCallback.ts:568`).
 That line names no client, and an attempt that workerd ends first, by a reset, a
 limit or a deploy, logs nothing. Rolling forward completes it with no owner
 action, whether or not `eraseHistory` committed before the rollback: the policy
@@ -680,28 +702,32 @@ alone: every census, every deploy and every change to a row.
      the gate passed, and the drill passed and read `jurisdiction: "eu"` inside
      nine of the eleven classes, in the drill's own entry of the Onboarding
      Worker, which selects `eu` through the same call as the deployable entries
-     (`apps/infra/test/account-case-retention/worker.ts:380`): the aggregate,
+     (`apps/infra/test/account-case-retention/worker.ts:384`): the aggregate,
      `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`.
      Whenever the hash in `domain-jurisdiction-patch.md` section 2, or
-     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.87.patch`, differs from
+     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.88.patch`, differs from
      the one they last passed under, rerun them before this step. Pull request
      #105 then rewrote both tests' code without changing the patch, and neither
      has run on Cloudflare since. The beta.87 release then re-created the patch
      with the same hunks as `patches/@alchemy.run__domain@2.0.0-beta.87.patch`
      (`c18af836…`), and dropping one retired hunk group from it, every other
-     hunk byte for byte, gave `4a45363c…`, so the hash asks for a rerun of the
-     gate and the drill before this step. The gate observes the model host's
-     aggregate, view, projection, stream and policy objects
+     hunk byte for byte, gave `4a45363c…`. The beta.88 release ported the patch
+     by hand as `patches/@alchemy.run__domain@2.0.0-beta.88.patch` (`56630788…`)
+     and moved every Domain object into one class, `Onboarding.Domain`; both
+     tests were moved to observe each object's block label in that class,
+     compiled but not run. So the hash asks for a rerun of the gate and the
+     drill before this step. The gate observes the model host's aggregate, view,
+     projection, stream and policy objects
      (`apps/infra/test/domain-placement/NativeObservation.ts:118-177`), the
      fixture's `Counters.CounterTotalView` among them
-     (`apps/infra/test/local/domain-jurisdiction/model.ts:201`), but not the run
-     classes or the `DomainDirectory`. The drill is rewritten for beta.86. It
-     records the onboarding model's aggregate, View and policy objects under
-     their `Onboarding.` names
-     (`apps/infra/test/account-case-retention/worker.ts:245-293`), and the
+     (`apps/infra/test/local/domain-jurisdiction/model.ts:203`), but not the run
+     classes or the `DomainDirectory`. The drill is rewritten for beta.86 and
+     moved to beta.88's one class. It records the onboarding model's aggregate,
+     View and policy objects by their `Onboarding.` labels
+     (`apps/infra/test/account-case-retention/worker.ts:248-297`), and the
      View's erase and seed beside the aggregate's. Before each delivery the View
      object lists its stored keys that still hold a profile field
-     (`scannedView`, `worker.ts:211-234`), and the drill requires none after the
+     (`scannedView`, `worker.ts:214-237`), and the drill requires none after the
      erase. It expects Cloudflare to list every class in `declaredClasses` and
      to see each of `hostedClasses` placed
      (`apps/infra/test/account-case-retention/DrillStack.ts`), and
@@ -709,9 +735,10 @@ alone: every census, every deploy and every change to a row.
      stack against that list. Its stack ran on local workerd on 2026-11-13,
      where every hook ran and every erase, scan and seed count matched the
      drill's literals; local workerd ignores the jurisdiction. Its Cloudflare
-     run is the one above. The directory's and the View run class's placement
-     stays unmeasured, because no hook runs in those objects; by source they are
-     declared through the same jurisdiction-restricted factory (inferred).
+     run is the one above. The directory's and the View's backfill run objects'
+     placement stays unmeasured, because no hook runs in those objects; by
+     source they are declared through the same jurisdiction-restricted factory
+     (inferred).
    - Done when: the deploy prints `appUrl`, `apiUrl` and `onboardingWorkerName`,
      and the app serves sign-in. The Onboarding Worker has no URL of its own
      (`workersDev: false`, `apps/backend/src/onboarding/worker.ts:92`).

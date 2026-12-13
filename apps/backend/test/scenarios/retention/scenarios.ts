@@ -116,13 +116,13 @@ const openCase = Effect.fnUntraced(function* (userId: string) {
   const { api, settle } = yield* ScenarioDriver;
   const target = UserId.make(userId);
 
-  yield* api.StopReminders(target, {}, as(userId));
+  yield* api.StopReminders({ userId: target }, as(userId));
   yield* settle;
-  yield* api.SaveProfile(target, { profile }, as(userId));
+  yield* api.SaveProfile({ userId: target, profile }, as(userId));
   yield* settle;
-  yield* api.AcceptTerms(target, {}, as(userId));
+  yield* api.AcceptTerms({ userId: target }, as(userId));
   yield* settle;
-  yield* api.Submit(target, {}, as(userId));
+  yield* api.Submit({ userId: target }, as(userId));
 });
 
 const erasesAnExpiredCase = scenario(
@@ -140,9 +140,14 @@ const erasesAnExpiredCase = scenario(
     const afterErase = yield* settledErasure(userId, 1);
     const retryAfterExpiry = yield* driver.retry({ userId });
 
-    const restarted = yield* api.StartOnboarding(target, {}, as(userId));
+    const restarted = yield* api.StartOnboarding({ userId: target }, as(userId));
     yield* driver.settle;
-    const state = yield* api.ClientProgress.get(target, { atLeast: restarted, ...as(userId) });
+
+    const state = yield* api.ClientProgress.get(target, {
+      atLeast: { stream: restarted.stream, version: restarted.version },
+      ...as(userId),
+    });
+
     const afterRestart = yield* driver.records({ userId });
 
     const entryOf = (stored: UserRecords["stored"], command: string) =>
@@ -302,14 +307,14 @@ const sendsNoLateReminder = scenario(
     const driver = yield* ScenarioDriver;
     const { api } = driver;
 
-    yield* api.SaveProfile(target, { profile }, as(userId));
-    yield* api.AcceptTerms(target, {}, as(userId));
+    yield* api.SaveProfile({ userId: target, profile }, as(userId));
+    yield* api.AcceptTerms({ userId: target }, as(userId));
     yield* driver.until({
       read: driver.records({ userId }),
       done: ({ runs }) => Array.some(runs, (run) => run.policy === "ReminderDelivery" && run.held),
       within: "20 seconds",
     });
-    yield* api.Submit(target, {}, as(userId));
+    yield* api.Submit({ userId: target }, as(userId));
     const state = yield* untilState(userId, Predicate.isTagged("NotStarted"), "40 seconds");
 
     const records = yield* driver.until({
@@ -395,10 +400,10 @@ const erasesNothingOfANewerCase = scenario(
       within: "30 seconds",
     });
 
-    yield* api.StartOnboarding(target, {}, as(userId));
-    yield* api.SaveProfile(target, { profile }, as(userId));
-    yield* api.AcceptTerms(target, {}, as(userId));
-    yield* api.Submit(target, {}, as(userId));
+    yield* api.StartOnboarding({ userId: target }, as(userId));
+    yield* api.SaveProfile({ userId: target, profile }, as(userId));
+    yield* api.AcceptTerms({ userId: target }, as(userId));
+    yield* api.Submit({ userId: target }, as(userId));
 
     const state = yield* untilState(
       userId,
@@ -601,13 +606,13 @@ const repeatsAResolvedErase = scenario(
     const startId = yield* makeClientCommandId(target);
     const submitId = yield* makeClientCommandId(target);
     const stopId = yield* makeClientCommandId(target);
-    const started = yield* api.StartOnboarding(target, {}, { commandId: startId, ...as(userId) });
-    const submitted = yield* api.Submit(target, {}, { commandId: submitId, ...as(userId) });
-    yield* api.StopReminders(target, {}, { commandId: stopId, ...as(userId) });
+    const started = yield* api.StartOnboarding({ userId: target }, { commandId: startId, ...as(userId) });
+    const submitted = yield* api.Submit({ userId: target }, { commandId: submitId, ...as(userId) });
+    yield* api.StopReminders({ userId: target }, { commandId: stopId, ...as(userId) });
 
     yield* driver.release({ userId });
     yield* settledErasure(userId, 2);
-    const resent = yield* api.Submit(target, {}, { commandId: submitId, ...as(userId) });
+    const resent = yield* api.Submit({ userId: target }, { commandId: submitId, ...as(userId) });
     const retriedAfterErase = yield* driver.retry({ userId });
     const state = yield* driver.state({ userId });
     const records = yield* driver.records({ userId });

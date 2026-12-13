@@ -73,7 +73,7 @@ const stoppedCase = [
   ),
   recording,
   Story.clock("2026-10-27T10:00:05Z"),
-  Story.when(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" })),
+  Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
   Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
 ];
 
@@ -125,7 +125,7 @@ describe("CaseErasure on an unresolved case", () => {
       ),
       asSam,
       Story.clock("2026-11-27T09:00:00Z"),
-      Story.when(sam, StartOnboarding.make({})),
+      Story.when(StartOnboarding.make({ userId: sam.id })),
       Story.then(sam, OnboardingStarted.make({ at: at("2026-11-27T09:00:00Z") })),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -162,7 +162,7 @@ describe("a stop sent while the case is open", () => {
   const openCase = [
     recording,
     Story.clock("2026-10-27T10:00:05Z"),
-    Story.when(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" })),
+    Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
     Story.then(sam, AccountResolutionRequired.make({ at: openedAt, attempt: firstAttempt, reason: "missing-user" })),
   ];
 
@@ -173,7 +173,7 @@ describe("a stop sent while the case is open", () => {
     Story.succeed(AccountCaseAlert.raise, undefined),
     Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(8) })),
     Story.clock("2026-11-27T09:00:00Z"),
-    Story.when(sam, StartOnboarding.make({})),
+    Story.when(StartOnboarding.make({ userId: sam.id })),
     Story.then(sam, OnboardingStarted.make({ at: at("2026-11-27T09:00:00Z") })),
     Story.state(sam, (state) =>
       expect(state).toStrictEqual(
@@ -195,9 +195,9 @@ describe("a stop sent while the case is open", () => {
       Story.given(sam, ...submitted),
       asSam,
       Story.clock("2026-10-27T10:00:01Z"),
-      Story.when(sam, StopReminders.make({})),
+      Story.when(StopReminders.make({ userId: sam.id })),
       Story.then(sam, RemindersStopped.make({ at: at("2026-10-27T10:00:01Z") })),
-      Story.when(sam, StopReminders.make({})),
+      Story.when(StopReminders.make({ userId: sam.id })),
       Story.then(sam),
       ...openCase,
       ...toExpiry,
@@ -213,7 +213,7 @@ describe("a stop sent while the case is open", () => {
       ...toExpiry,
       Story.then(sam, expired("unresolved")),
       asSam,
-      Story.when(sam, StopReminders.make({})),
+      Story.when(StopReminders.make({ userId: sam.id })),
       Story.then(sam, RemindersStopped.make({ at: expiresAt })),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(
@@ -225,7 +225,7 @@ describe("a stop sent while the case is open", () => {
           }),
         ),
       ),
-      Story.when(sam, StopReminders.make({})),
+      Story.when(StopReminders.make({ userId: sam.id })),
       Story.then(sam),
       ...eraseAndRestart(11),
     ),
@@ -236,18 +236,18 @@ describe("ConfirmCaseErased", () => {
   it.effect("records nothing for any erase but the one the expired workflow names", () =>
     story(
       ...stoppedCase,
-      Story.when(sam, ConfirmCaseErased.make({ through: ErasedThrough.make(5) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(5) })),
       Story.then(sam),
       ...toExpiry,
       Story.then(sam, expired("unresolved")),
-      Story.when(sam, ConfirmCaseErased.make({ through: ErasedThrough.make(7) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(7) })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state._tag).toBe("Expired")),
       Story.call(CaseStore.erase, { through: ErasedThrough.make(8) }),
       Story.succeed(CaseStore.erase, CaseErasureResult.cases.Behind.make({ version: 0 })),
-      Story.when(sam, ConfirmCaseErased.make({ through: ErasedThrough.make(8) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(8) })),
       Story.then(sam, CaseErased.make({ at: expiresAt, through: ErasedThrough.make(8) })),
-      Story.when(sam, ConfirmCaseErased.make({ through: ErasedThrough.make(8) })),
+      Story.when(ConfirmCaseErased.make({ userId: sam.id, through: ErasedThrough.make(8) })),
       Story.then(sam),
       Story.state(sam, (state) =>
         expect(state).toStrictEqual(ClientOnboardingState.cases.NotStarted.make({ reminders: "stopped" })),
@@ -263,7 +263,7 @@ describe("CaseErasure on a resolved case", () => {
     story(
       ...stoppedCase,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retry })),
+      Story.when(RetryAccountResolution.make({ userId: sam.id, attempt: firstAttempt, requestId: retry })),
       Story.then(
         sam,
         AccountWriteRetried.make({

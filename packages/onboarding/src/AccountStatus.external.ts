@@ -32,6 +32,12 @@ export class AccountNotDeletable extends Schema.TaggedError<AccountNotDeletable,
   {},
 ) {}
 
+/**
+ * The auth Worker's account operations. Domain types every External System operation as requiring its RuntimeContext,
+ * which the host provides (@alchemy.run/domain src/ExternalSystem.ts:230-239).
+ *
+ * @effect-expect-leaking RuntimeContext
+ */
 export class AccountStatus extends Domain.ExternalSystem(
   "AccountStatus",
   {

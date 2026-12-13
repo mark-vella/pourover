@@ -5,7 +5,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 
 import type { Mailer } from "@pourover/mail";
 import { ReminderOffsets } from "@pourover/onboarding/Client/ReminderOffsets";
@@ -24,6 +23,7 @@ import { composeOnboarding } from "./composeOnboarding.ts";
 import { AuthUserDirectory } from "./maintenance/AuthUserDirectory.ts";
 import { clientMaintenanceReceiver, isMaintenancePath } from "./maintenance/clientMaintenanceReceiver.ts";
 import { MaintenanceAdmission, readClientMaintenanceCapability } from "./maintenance/MaintenanceAdmission.ts";
+import { onboardingPlatform } from "./onboardingPlatform.ts";
 import { OnboardingTelemetry } from "./OnboardingTelemetry.ts";
 import { ReminderMailLive } from "./ReminderMail.ts";
 import { withRequestBounds } from "./RequestBounds.ts";
@@ -59,7 +59,7 @@ const onboardingLive = <RMailer, ROffsets, RTimings>(
         AuthUserDirectory.layer,
       );
     }),
-  ).pipe(Layer.provideMerge(timings), Layer.provide(DomainCloudflare.layerDurableObjects({ jurisdiction: "eu" })));
+  ).pipe(Layer.provideMerge(timings), Layer.provide(onboardingPlatform));
 
 const make = Effect.gen(function* () {
   const api = yield* ClientOnboardingApi;

@@ -21,6 +21,7 @@ export const holdDeliveries = (policyName: string) => {
       const platform = yield* Domain.Platform;
 
       return {
+        ...platform,
         model: (model) =>
           Effect.map(platform.model(model), (host) => ({
             ...host,

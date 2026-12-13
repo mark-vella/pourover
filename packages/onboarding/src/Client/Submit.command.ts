@@ -28,7 +28,7 @@ export class SubmissionRepeated extends Domain.Event(
 export class Submit extends Domain.Command(
   "Submit",
   {
-    target: UserId,
+    input: { userId: UserId },
     middleware: [Session],
     events: [OnboardingSubmitted, SubmissionRepeated, OnboardingResumed],
     rejects: [OnboardingForbidden, StepNotAllowed],

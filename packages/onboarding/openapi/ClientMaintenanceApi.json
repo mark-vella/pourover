@@ -112,12 +112,64 @@
                           ]
                         }
                       ]
+                    },
+                    "commits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "stream": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "sig": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "stream",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "sig": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "reply",
                     "stream",
-                    "version"
+                    "version",
+                    "commits"
                   ],
                   "additionalProperties": false
                 }
@@ -135,7 +187,7 @@
             }
           },
           "422": {
-            "description": "Returned when the sender carries no account resolution authority of record; nothing is recorded. | Returned when the target's workflow is NotStarted, as before onboarding or after a case's erase or a workflow's expiry, so it has no account write to resolve; nothing is recorded. | Returned when the target's workflow is in any state but NotStarted, Deleted included, and its account write is not the request's attempt awaiting resolution, or that attempt's case has expired; nothing is recorded.",
+            "description": "Returned when the sender carries no account resolution authority of record; nothing is recorded. | Returned when the target's workflow is NotStarted, as before onboarding or after a case's erase or a workflow's expiry, so it has no account write to resolve; nothing is recorded. | Returned when the target's workflow is in any state but NotStarted, Deleted included, and its account write is not the request's attempt awaiting resolution, or that attempt's case has expired; nothing is recorded. | ConsistencyTimeout | CommandIdReused",
             "content": {
               "application/json": {
                 "schema": {
@@ -148,6 +200,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/MaintenanceNotApplicableEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsistencyTimeoutEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CommandIdReusedEncoded"
                     }
                   ]
                 }
@@ -162,10 +220,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "target": {
-                    "type": "string",
-                    "minLength": 1
-                  },
                   "commandId": {
                     "anyOf": [
                       {
@@ -179,6 +233,10 @@
                   "input": {
                     "type": "object",
                     "properties": {
+                      "userId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
                       "action": {
                         "type": "string",
                         "enum": [
@@ -197,15 +255,29 @@
                       }
                     },
                     "required": [
+                      "userId",
                       "action",
                       "attempt",
                       "requestId"
                     ],
                     "additionalProperties": false
+                  },
+                  "consistency": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "strong",
+                          "eventual"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
-                  "target",
                   "input"
                 ],
                 "additionalProperties": false
@@ -231,6 +303,68 @@
         },
         "required": [
           "_tag"
+        ],
+        "additionalProperties": false
+      },
+      "CommandIdReusedEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "CommandIdReused"
+            ]
+          },
+          "commandId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "_tag",
+          "commandId"
+        ],
+        "additionalProperties": false
+      },
+      "ConsistencyTimeoutEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "ConsistencyTimeout"
+            ]
+          },
+          "view": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "_tag",
+          "view",
+          "key",
+          "stream",
+          "version"
         ],
         "additionalProperties": false
       },

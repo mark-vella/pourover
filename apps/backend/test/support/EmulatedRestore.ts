@@ -10,7 +10,7 @@ import * as Record from "effect/Record";
 import * as String from "effect/String";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { type AggregateKit, type HandleInput, Platform, type SendResult } from "@alchemy.run/domain/Platform";
+import { type AggregateKit, type HandleInput, Platform, type StoredResult } from "@alchemy.run/domain/Platform";
 
 type SqlValue = ArrayBuffer | string | number | null;
 
@@ -59,7 +59,9 @@ type NativeStorage = Effect.Success<typeof nativeStorage>;
 
 const seqOf = (key: string) => Number(String.slice(Option.getOrElse(String.lastIndexOf(":")(key), () => -1) + 1)(key));
 
-const receiptVersion = (sent: SendResult) => (Predicate.isTagged(sent, "Accepted") ? sent.receipt.version : -1);
+/** An accepted command's version, in the receipt beta.88 stores or the copy stored before it; -1 for a rejection. */
+export const receiptVersion = (sent: StoredResult) =>
+  Predicate.isTagged(sent, "Rejected") ? -1 : "stored" in sent ? sent.stored.version : sent.receipt.version;
 
 /** Cloudflare's own `_cf_` tables are neither readable nor writable. */
 const userTables = (native: NativeStorage) =>
@@ -150,7 +152,7 @@ const observationOf = Effect.fnUntraced(function* (native: NativeStorage, comman
     Promise.all([
       native.get<{ readonly state: unknown; readonly version: number }>("meta"),
       native.list({ prefix: "event:" }),
-      native.list<SendResult>({ prefix: "receipt:" }),
+      native.list<StoredResult>({ prefix: "receipt:" }),
     ]),
   );
 

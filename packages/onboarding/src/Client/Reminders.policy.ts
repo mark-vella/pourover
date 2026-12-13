@@ -43,9 +43,9 @@ export const RemindersLive = Reminders.toLayer(
       // run one after later commits, so read the current churn.
       const current = yield* onboardings.get(source);
 
-      yield* Option.match(churnExpiry(current, expireAfterChurn), {
+      yield* Option.match(churnExpiry(source.id, current, expireAfterChurn), {
         onNone: () => Effect.void,
-        onSome: ({ command, options }) => onboardings.schedule(source, command, options),
+        onSome: ({ command, options }) => onboardings.schedule(command, options),
       });
     });
 
@@ -64,13 +64,13 @@ export const RemindersLive = Reminders.toLayer(
       yield* Effect.forEach(
         ReminderStage.literals,
         (stage) =>
-          onboardings.schedule(source, RemindClient.make({ stage, generation }), {
+          onboardings.schedule(RemindClient.make({ userId: source.id, stage, generation }), {
             at: DateTime.addDuration(envelope.at, offsets.reminders[stage]),
             commandId: `remind:${stage}:${generation}`,
           }),
         { concurrency: 1, discard: true },
       );
-      yield* onboardings.schedule(source, ChurnClient.make({ generation }), {
+      yield* onboardings.schedule(ChurnClient.make({ userId: source.id, generation }), {
         at: DateTime.addDuration(envelope.at, churnAfter),
         commandId: `churn:${generation}`,
       });

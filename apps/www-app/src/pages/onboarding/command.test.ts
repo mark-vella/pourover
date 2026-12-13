@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Story from "effect/ui/testing/Story";
 
+import * as Domain from "@alchemy.run/domain";
 import { describe, expect, it } from "@effect/vitest";
 
 import { ClientCommandId } from "@pourover/onboarding/ClientCommandId";
@@ -148,6 +149,19 @@ describe("onboarding commands", () => {
         failed(Problem.Unavailable()),
         failed(Problem.Unavailable()),
       ]);
+    }),
+  );
+
+  it.effect("a step the server refuses as a reused command id dies, so the page keeps no id to resend it under", () =>
+    Effect.gen(function* () {
+      const reused = Domain.CommandIdReused.make({ commandId: resendId });
+
+      const exit = yield* SendStep.make({ userId, intent: Intent.Submit(), resend: Option.some(resendId) }).effect.pipe(
+        withContext(onboardingLayer({ submit: () => Effect.die(reused) })),
+        Effect.exit,
+      );
+
+      expect(exit).toStrictEqual(Exit.die(reused));
     }),
   );
 

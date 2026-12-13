@@ -20,8 +20,7 @@ export class AccountWriteRetried extends Domain.Event(
 export class RetryAccountResolution extends Domain.Command(
   "RetryAccountResolution",
   {
-    target: UserId,
-    input: { attempt: AccountWriteAttempt, requestId: AccountResolutionRequestId },
+    input: { userId: UserId, attempt: AccountWriteAttempt, requestId: AccountResolutionRequestId },
     middleware: [AccountResolutionGate],
     events: [AccountWriteRetried],
     rejects: [AccountResolutionDisabled],

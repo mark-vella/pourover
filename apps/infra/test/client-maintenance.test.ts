@@ -413,10 +413,10 @@ const requireResolution = Effect.fnUntraced(function* (gateway: string, userId: 
   const target = UserId.make(userId);
 
   yield* client
-    .SaveProfile(target, { profile: { displayName: canaries.profile, countryCode: "MT" } })
+    .SaveProfile({ userId: target, profile: { displayName: canaries.profile, countryCode: "MT" } })
     .pipe(untilReachable);
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 
   return yield* settledState(gateway, userId, "ResolutionRequired 1");
 }, Effect.scoped);

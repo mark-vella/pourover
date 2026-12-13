@@ -18,9 +18,8 @@ export class ProfileSaved extends Domain.Event(
 export class SaveProfile extends Domain.Command(
   "SaveProfile",
   {
-    target: UserId,
     middleware: [Session],
-    input: { profile: ProfileInput },
+    input: { userId: UserId, profile: ProfileInput },
     events: [ProfileSaved, OnboardingResumed],
     rejects: [OnboardingForbidden, StepNotAllowed],
     reply: Progress.fields,

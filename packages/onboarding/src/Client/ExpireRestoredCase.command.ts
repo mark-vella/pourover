@@ -15,8 +15,7 @@ import { AccountCaseExpired } from "./ExpireAccountCase.command.ts";
 export class ExpireRestoredCase extends Domain.Command(
   "ExpireRestoredCase",
   {
-    target: UserId,
-    input: { openedSeq: AccountCaseSeq, openedAt: Schema.DateTimeUtc },
+    input: { userId: UserId, openedSeq: AccountCaseSeq, openedAt: Schema.DateTimeUtc },
     middleware: [CaseReapplyGate],
     events: [AccountCaseExpired],
     rejects: [CaseReapplyRefused],

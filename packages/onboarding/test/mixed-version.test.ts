@@ -27,7 +27,7 @@ import { ChurnClient, Churned as ChurnedEvent } from "../src/Client/ChurnClient.
 import { ClientOnboarding } from "../src/Client/ClientOnboarding.aggregate.ts";
 import { ClientOnboardingState, toProgress } from "../src/Client/ClientOnboardingState.ts";
 import { CompleteOnboarding, OnboardingCompleted } from "../src/Client/CompleteOnboarding.command.ts";
-import { CaseErased, ConfirmCaseErased } from "../src/Client/ConfirmCaseErased.command.ts";
+import { CaseErased } from "../src/Client/ConfirmCaseErased.command.ts";
 import { AccountDeletionRequested, DeleteAccount } from "../src/Client/DeleteAccount.command.ts";
 import { AccountCaseExpired, ExpireAccountCase } from "../src/Client/ExpireAccountCase.command.ts";
 import { ExpireWorkflow, WorkflowExpired } from "../src/Client/ExpireWorkflow.command.ts";
@@ -58,6 +58,7 @@ import accountCaseTimers from "./fixtures/account-case-timers/fixtures.json" wit
 import accountDeletion from "./fixtures/account-deletion/fixtures.json" with { type: "json" };
 import accountResolution from "./fixtures/account-resolution/fixtures.json" with { type: "json" };
 import caseErasure from "./fixtures/case-erasure/fixtures.json" with { type: "json" };
+import keyedCommands from "./fixtures/keyed-commands/fixtures.json" with { type: "json" };
 import preAccountCaseRetention from "./fixtures/pre-account-case-retention/fixtures.json" with { type: "json" };
 import preAccountDeletion from "./fixtures/pre-account-deletion/fixtures.json" with { type: "json" };
 import preAccountResolution from "./fixtures/pre-account-resolution/fixtures.json" with { type: "json" };
@@ -65,15 +66,20 @@ import preDisplayNameLimit from "./fixtures/pre-display-name-limit/fixtures.json
 import preReminderMail from "./fixtures/pre-reminder-mail/fixtures.json" with { type: "json" };
 import preReminders from "./fixtures/pre-reminders/fixtures.json" with { type: "json" };
 import preStartOnboarding from "./fixtures/pre-start-onboarding/fixtures.json" with { type: "json" };
-import { decodeCommands, decodeEvents, decodeReplies, decodeStates } from "./ReleaseFixtures.ts";
+import { decodeCommands, decodeEvents, decodeReplies, decodeStates, refuseCommands } from "./ReleaseFixtures.ts";
 
 const { Churned, Completed, Finishing, NeedsProfile, NeedsTerms, NotStarted, ReadyToSubmit } =
   ClientOnboardingState.cases;
 
 type DecideContext = Parameters<typeof ClientOnboarding.definition.decide.RemindClient>[2];
 
+const target = UserId.make("u-sam");
+
+// A job stored before beta.88 holds its command without the key field `keyOf` reads (@alchemy.run/domain/src/Kernel.ts:1635 decodes it).
+const missingUserId = 'Missing key\n  at ["userId"]';
+
 const decideAt = (now: DateTime.Utc): DecideContext => ({
-  id: UserId.make("u-sam"),
+  id: target,
   commandId: "mixed-version",
   stream: "ClientOnboarding/u-sam",
   version: 0,
@@ -191,7 +197,7 @@ describe("pre-reminders fixtures, decoded with the current schemas", () => {
     Effect.gen(function* () {
       const states = yield* decodeStates(preReminders);
 
-      const remind = RemindClient.make({ stage: "12h", generation: Generation.make(1) });
+      const remind = RemindClient.make({ userId: target, stage: "12h", generation: Generation.make(1) });
       const context = decideAt(completedAt);
 
       const reminders = Record.map(states, (state) =>
@@ -271,8 +277,8 @@ describe("pre-reminder-mail fixtures, decoded with the current schemas", () => {
     Effect.gen(function* () {
       const states = yield* decodeStates(preReminderMail);
 
-      const remind = RemindClient.make({ stage: "1w", generation: second });
-      const churn = ChurnClient.make({ generation: second });
+      const remind = RemindClient.make({ userId: target, stage: "1w", generation: second });
+      const churn = ChurnClient.make({ userId: target, generation: second });
       const context = decideAt(churnedAt);
       const decide = ClientOnboarding.definition.decide;
 
@@ -509,14 +515,18 @@ describe("pre-account-resolution fixtures, decoded with the current schemas", ()
       const resolve = yield* decidedWith("record")(
         decide.RequireAccountResolution(
           stored,
-          RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }),
+          RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }),
           context,
         ),
       );
 
       expect({
         resolve,
-        complete: decide.CompleteOnboarding(stored, CompleteOnboarding.make({ attempt: firstAttempt }), context),
+        complete: decide.CompleteOnboarding(
+          stored,
+          CompleteOnboarding.make({ userId: target, attempt: firstAttempt }),
+          context,
+        ),
       }).toStrictEqual({
         resolve: [AccountResolutionRequired.make({ at: recheckedAt, attempt: firstAttempt, reason: "missing-user" })],
         complete: [OnboardingCompleted.make({ at: recheckedAt })],
@@ -668,7 +678,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
                 decidedWith("retry")(
                   decide.RequireAccountResolution(
                     state,
-                    RequireAccountResolution.make({ attempt: secondAttempt, reason: "missing-user" }),
+                    RequireAccountResolution.make({ userId: target, attempt: secondAttempt, reason: "missing-user" }),
                     context,
                   ),
                 ),
@@ -677,7 +687,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
                 decidedWith("retry")(
                   decide.RetryAccountResolution(
                     state,
-                    RetryAccountResolution.make({ attempt: firstAttempt, requestId }),
+                    RetryAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
                     context,
                   ),
                 ),
@@ -686,7 +696,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
                 decidedWith("retry")(
                   decide.AbandonAccountResolution(
                     state,
-                    AbandonAccountResolution.make({ attempt: firstAttempt, requestId }),
+                    AbandonAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
                     context,
                   ),
                 ),
@@ -715,7 +725,7 @@ describe("records a writer-enabled release stores, decoded by the same release w
       const resolve = (action: "retry" | "abandon") => {
         const decision = ClientOnboarding.definition.decide.ResolveAccountResolution(
           required,
-          ResolveAccountResolution.make({ action, attempt: firstAttempt, requestId }),
+          ResolveAccountResolution.make({ userId: target, action, attempt: firstAttempt, requestId }),
           context,
         );
 
@@ -1007,11 +1017,13 @@ describe("an Expired state a writer release stores, read by this release", () =>
 
       const steps = yield* Effect.all(
         {
-          start: asSam(decide.StartOnboarding(expired, StartOnboarding.make({}), context)),
-          stop: asSam(decide.StopReminders(expired, StopReminders.make({}), context)),
-          profile: Effect.flip(asSam(decide.SaveProfile(expired, SaveProfile.make({ profile }), context))),
-          terms: Effect.flip(asSam(decide.AcceptTerms(expired, AcceptTerms.make({}), context))),
-          submit: Effect.flip(asSam(decide.Submit(expired, Submit.make({}), context))),
+          start: asSam(decide.StartOnboarding(expired, StartOnboarding.make({ userId: target }), context)),
+          stop: asSam(decide.StopReminders(expired, StopReminders.make({ userId: target }), context)),
+          profile: Effect.flip(
+            asSam(decide.SaveProfile(expired, SaveProfile.make({ userId: target, profile }), context)),
+          ),
+          terms: Effect.flip(asSam(decide.AcceptTerms(expired, AcceptTerms.make({ userId: target }), context))),
+          submit: Effect.flip(asSam(decide.Submit(expired, Submit.make({ userId: target }), context))),
         },
         { concurrency: 1 },
       );
@@ -1021,21 +1033,21 @@ describe("an Expired state a writer release stores, read by this release", () =>
           require: decidedWith("record")(
             decide.RequireAccountResolution(
               expired,
-              RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }),
+              RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }),
               context,
             ),
           ),
           retry: decidedWith("record")(
             decide.RetryAccountResolution(
               expired,
-              RetryAccountResolution.make({ attempt: firstAttempt, requestId }),
+              RetryAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
               context,
             ),
           ),
           abandon: decidedWith("record")(
             decide.AbandonAccountResolution(
               expired,
-              AbandonAccountResolution.make({ attempt: firstAttempt, requestId }),
+              AbandonAccountResolution.make({ userId: target, attempt: firstAttempt, requestId }),
               context,
             ),
           ),
@@ -1046,6 +1058,7 @@ describe("an Expired state a writer release stores, read by this release", () =>
       const maintenance = decide.ResolveAccountResolution(
         expired,
         ResolveAccountResolution.make({
+          userId: target,
           action: "retry",
           attempt: firstAttempt,
           requestId: MaintenanceRequestId.make("0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"),
@@ -1063,10 +1076,18 @@ describe("an Expired state a writer release stores, read by this release", () =>
         steps,
         resolutions,
         scheduled: {
-          complete: decide.CompleteOnboarding(expired, CompleteOnboarding.make({ attempt: firstAttempt }), context),
-          recheck: decide.RecheckAccountWrite(expired, RecheckAccountWrite.make({}), context),
-          remind: decide.RemindClient(expired, RemindClient.make({ stage: "1w", generation: second }), context),
-          churn: decide.ChurnClient(expired, ChurnClient.make({ generation: second }), context),
+          complete: decide.CompleteOnboarding(
+            expired,
+            CompleteOnboarding.make({ userId: target, attempt: firstAttempt }),
+            context,
+          ),
+          recheck: decide.RecheckAccountWrite(expired, RecheckAccountWrite.make({ userId: target }), context),
+          remind: decide.RemindClient(
+            expired,
+            RemindClient.make({ userId: target, stage: "1w", generation: second }),
+            context,
+          ),
+          churn: decide.ChurnClient(expired, ChurnClient.make({ userId: target, generation: second }), context),
         },
         maintenance: refusedMaintenance,
       }).toStrictEqual({
@@ -1103,14 +1124,14 @@ describe("account case timer events a writer release stores", () => {
     }),
   );
 
-  it.effect("leave stored review and expiry jobs that decode with this release", () =>
+  it.effect("leave stored review and expiry jobs that this release refuses, because they name no userId", () =>
     Effect.gen(function* () {
-      const commands = yield* decodeCommands(accountCaseTimers);
+      const refused = yield* refuseCommands(accountCaseTimers);
 
-      expect(commands).toStrictEqual([
-        ReviewAccountCase.make({ stage: "review", openedSeq }),
-        ReviewAccountCase.make({ stage: "final-notice", openedSeq }),
-        ExpireAccountCase.make({ openedSeq }),
+      expect(refused).toStrictEqual([
+        { refused: "ReviewAccountCase", message: missingUserId },
+        { refused: "ReviewAccountCase", message: missingUserId },
+        { refused: "ExpireAccountCase", message: missingUserId },
       ]);
     }),
   );
@@ -1152,37 +1173,39 @@ describe("case erasure records a writer release stores", () => {
   const erasedAt = DateTime.makeUnsafe("2026-11-26T10:00:06Z");
   const through = ErasedThrough.make(8);
 
-  it.effect("decode with this release, keeping a stopped reminder preference on Finishing and Expired", () =>
-    Effect.gen(function* () {
-      const states = yield* decodeStates(caseErasure);
-      const events = yield* decodeEvents(caseErasure);
-      const commands = yield* decodeCommands(caseErasure);
+  it.effect(
+    "decode with this release, keeping a stopped reminder preference on Finishing and Expired, but not the job",
+    () =>
+      Effect.gen(function* () {
+        const states = yield* decodeStates(caseErasure);
+        const events = yield* decodeEvents(caseErasure);
+        const commands = yield* refuseCommands(caseErasure);
 
-      expect({ states, events, commands }).toStrictEqual({
-        states: {
-          Finishing: Finishing.make({
-            profile,
-            termsAcceptedAt,
-            submittedAt,
-            accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
-              attempt: firstAttempt,
-              reason: "missing-user",
-              at: openedAt,
+        expect({ states, events, commands }).toStrictEqual({
+          states: {
+            Finishing: Finishing.make({
+              profile,
+              termsAcceptedAt,
+              submittedAt,
+              accountWrite: AccountWriteOutcome.cases.ResolutionRequired.make({
+                attempt: firstAttempt,
+                reason: "missing-user",
+                at: openedAt,
+              }),
+              case: AccountCase.make({ openedAt, openedSeq: AccountCaseSeq.make(5) }),
+              reminders: "stopped",
             }),
-            case: AccountCase.make({ openedAt, openedSeq: AccountCaseSeq.make(5) }),
-            reminders: "stopped",
-          }),
-          Expired: ClientOnboardingState.cases.Expired.make({
-            expiredAt,
-            caseOpenedAt: openedAt,
-            erasedThrough: through,
-            reminders: "stopped",
-          }),
-        },
-        events: [CaseErased.make({ at: erasedAt, through })],
-        commands: [ConfirmCaseErased.make({ through })],
-      });
-    }),
+            Expired: ClientOnboardingState.cases.Expired.make({
+              expiredAt,
+              caseOpenedAt: openedAt,
+              erasedThrough: through,
+              reminders: "stopped",
+            }),
+          },
+          events: [CaseErased.make({ at: erasedAt, through })],
+          commands: [{ refused: "ConfirmCaseErased", message: missingUserId }],
+        });
+      }),
   );
 
   it.effect("start the stored Expired workflow over with its stopped preference once its erase is confirmed", () =>
@@ -1301,10 +1324,10 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
     }),
   );
 
-  it.effect("decode every stored event and scheduled job", () =>
+  it.effect("decode every stored event, and refuse every scheduled job, which names no userId", () =>
     Effect.gen(function* () {
       const events = yield* decodeEvents(preAccountDeletion);
-      const commands = yield* decodeCommands(preAccountDeletion);
+      const commands = yield* refuseCommands(preAccountDeletion);
 
       expect({ events, commands }).toStrictEqual({
         events: [
@@ -1335,11 +1358,11 @@ describe("pre-account-deletion fixtures, decoded with the current schemas", () =
           CaseErased.make({ at: expiredAt, through: ErasedThrough.make(9) }),
         ],
         commands: [
-          RecheckAccountWrite.make({}),
-          RemindClient.make({ stage: "12h", generation }),
-          ChurnClient.make({ generation }),
-          ReviewAccountCase.make({ stage: "review", openedSeq }),
-          ExpireAccountCase.make({ openedSeq }),
+          { refused: "RecheckAccountWrite", message: missingUserId },
+          { refused: "RemindClient", message: missingUserId },
+          { refused: "ChurnClient", message: missingUserId },
+          { refused: "ReviewAccountCase", message: missingUserId },
+          { refused: "ExpireAccountCase", message: missingUserId },
         ],
       });
     }),
@@ -1405,34 +1428,36 @@ describe("account deletion and workflow expiry records a writer release stores",
   const requestedAt = DateTime.makeUnsafe("2026-11-02T09:00:00Z");
   const generation = Generation.make(4);
 
-  it.effect("decode with this release, reply not-started with no step to take, and inspect as Deleted", () =>
-    Effect.gen(function* () {
-      const states = yield* decodeStates(accountDeletion);
-      const events = yield* decodeEvents(accountDeletion);
-      const commands = yield* decodeCommands(accountDeletion);
-      const replies = yield* decodeReplies(accountDeletion);
+  it.effect(
+    "decode with this release but the job, reply not-started with no step to take, and inspect as Deleted",
+    () =>
+      Effect.gen(function* () {
+        const states = yield* decodeStates(accountDeletion);
+        const events = yield* decodeEvents(accountDeletion);
+        const commands = yield* refuseCommands(accountDeletion);
+        const replies = yield* decodeReplies(accountDeletion);
 
-      expect({
-        states,
-        events,
-        commands,
-        replies,
-        progress: Record.map(states, toProgress),
-        diagnosis: Record.map(states, (state) => diagnose(state, accountCaseTimings)._tag),
-      }).toStrictEqual({
-        states: {
-          Deleted: ClientOnboardingState.cases.Deleted.make({ requestedAt, erasedThrough: ErasedThrough.make(7) }),
-        },
-        events: [
-          AccountDeletionRequested.make({ at: requestedAt }),
-          WorkflowExpired.make({ generation, at: DateTime.makeUnsafe("2027-01-27T09:00:00Z") }),
-        ],
-        commands: [ExpireWorkflow.make({ generation })],
-        replies: { Deleted: { state: "not-started", next: [] } },
-        progress: { Deleted: { state: "not-started", next: [] } },
-        diagnosis: { Deleted: "Deleted" },
-      });
-    }),
+        expect({
+          states,
+          events,
+          commands,
+          replies,
+          progress: Record.map(states, toProgress),
+          diagnosis: Record.map(states, (state) => diagnose(state, accountCaseTimings)._tag),
+        }).toStrictEqual({
+          states: {
+            Deleted: ClientOnboardingState.cases.Deleted.make({ requestedAt, erasedThrough: ErasedThrough.make(7) }),
+          },
+          events: [
+            AccountDeletionRequested.make({ at: requestedAt }),
+            WorkflowExpired.make({ generation, at: DateTime.makeUnsafe("2027-01-27T09:00:00Z") }),
+          ],
+          commands: [{ refused: "ExpireWorkflow", message: missingUserId }],
+          replies: { Deleted: { state: "not-started", next: [] } },
+          progress: { Deleted: { state: "not-started", next: [] } },
+          diagnosis: { Deleted: "Deleted" },
+        });
+      }),
   );
 
   it.effect(
@@ -1494,5 +1519,25 @@ describe("account deletion and workflow expiry records a writer release stores",
           commands: [{ issue: "AnyOf", refused: "ExpireWorkflow" }],
         });
       }),
+  );
+});
+
+describe("scheduled jobs a beta.88 release stores", () => {
+  const generation = Generation.make(4);
+  const openedSeq = AccountCaseSeq.make(6);
+
+  it.effect("decode with this release, each naming its workflow in userId", () =>
+    Effect.gen(function* () {
+      const commands = yield* decodeCommands(keyedCommands);
+
+      expect(commands).toStrictEqual([
+        RecheckAccountWrite.make({ userId: target }),
+        RemindClient.make({ userId: target, stage: "12h", generation }),
+        ChurnClient.make({ userId: target, generation }),
+        ExpireWorkflow.make({ userId: target, generation }),
+        ReviewAccountCase.make({ userId: target, stage: "review", openedSeq }),
+        ExpireAccountCase.make({ userId: target, openedSeq }),
+      ]);
+    }),
   );
 });

@@ -19,7 +19,10 @@ page does not repeat it.
    Read "File naming". Check: `pnpm lint packages/onboarding`.
 
 3. **Add it to the model.** List it in `packages/onboarding/src/Onboarding.model.ts`, and its handler in
-   `onboardingHandlers` there. Read "Durable onboarding workflows" for what a decision, a policy and a schedule may do.
+   `onboardingHandlers` there. A command of `ClientOnboarding` names its workflow as `userId` in its `input`, which
+   the aggregate's `keyOf` reads, and its `decide` reads the routed `id`, never the field; a policy sends or schedules
+   it as `onboardings.send(Command.make({ userId: source.id, … }))`, and a Story sends it with `Story.when(command)`.
+   A `middleware` list runs in the order written. Read "Durable onboarding workflows" for what a decision, a policy and a schedule may do.
    Check: `pnpm typecheck`.
 
 4. **Give a client-reachable request its `Session`.** A command or read a client sends is listed in
@@ -49,12 +52,15 @@ page does not repeat it.
 7. **Treat a stored or sent shape as a contract.** A new or changed event, state, reply, rejection or scheduled
    command follows the `change-a-stored-contract` skill, step 5 included for a rejection a client decodes.
 
-8. **Count the Durable Object classes.** A policy adds one class and a view two. Read "Backend entrypoint naming" for its name,
-   and add it to the list in `apps/infra/test/local/backoffice-gateway.test.ts` and to the count beside it in that
-   section. The retention drill lists the classes too, in `hostedClasses` and `declaredClasses` of
-   `apps/infra/test/account-case-retention/DrillStack.ts`. Check, one at a time:
+8. **Count the Durable Object routes, not classes.** Since Alchemy beta.88 a policy or view adds a route of the
+   model's one class, `Onboarding.Domain`, whose objects are named `<Model>.<Block><Kind>/<key>`; the Onboarding
+   Worker's two classes, `Onboarding.Domain` and `CaseErasureLedger`, do not change. Read "Backend entrypoint naming".
+   The retention drill lists each block's label in `hostedClasses` of
+   `apps/infra/test/account-case-retention/DrillStack.ts`, beside `declaredClasses`, the Worker's real classes. A
+   policy also lists itself in the backfill directory and is marked by a deletion's erase, so its residue belongs in
+   step 9. Check, one at a time:
    `pnpm --filter @pourover/infra exec vitest run test/local/backoffice-gateway.test.ts --no-file-parallelism` and
-   `pnpm --filter @pourover/infra exec vitest run test/local/retention-drill-classes.test.ts --no-file-parallelism`.
+   `pnpm --filter @pourover/infra exec vitest run test/node/retention-drill-classes.test.ts --no-file-parallelism`.
 
 9. **Keep personal data erasable.** Read the erase and deletion bullets of "Durable onboarding workflows". If the block
    stores, sends, logs or erases personal data, update its row in `docs/guides/personal-data.md` in the same change.

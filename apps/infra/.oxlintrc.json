@@ -53,7 +53,6 @@
         "test/local/backoffice.test.ts",
         "test/local/backoffice/auth/worker.ts",
         "test/local/backoffice/keys/worker.ts",
-        "test/local/queue-faults/worker.ts",
         "test/local/redelivery/worker.ts"
       ],
       "rules": { "no-restricted-properties": "off" }

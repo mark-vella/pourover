@@ -36,7 +36,7 @@ const profile: Profile = { displayName: "Sam", countryCode: "MT" };
 
 const requestedAt = at("2026-11-02T09:00:00Z");
 
-const deleteRestored = DeleteRestoredAccount.make({ requestedAt });
+const deleteRestored = DeleteRestoredAccount.make({ userId: sam.id, requestedAt });
 
 const reapplying = Story.provide(CaseReapplyAuthority, "reapply");
 
@@ -55,7 +55,7 @@ describe("DeleteRestoredAccount", () => {
         Story.given(sam, ProfileSaved.make({ profile }), TermsAccepted.make({ at: requestedAt })),
         reapplying,
         Story.clock("2026-12-01T09:00:00Z"),
-        Story.when(sam, deleteRestored),
+        Story.when(deleteRestored),
         Story.then(sam, AccountDeletionRequested.make({ at: requestedAt })),
         Story.state(sam, (state) => expect(state).toStrictEqual(deleted(3))),
         Story.call(CaseStore.eraseDeletion, { userId: samId, through: ErasedThrough.make(3), requestedAt }),
@@ -71,7 +71,7 @@ describe("DeleteRestoredAccount", () => {
       Story.given(sam, ProfileSaved.make({ profile }), AccountDeletionRequested.make({ at: requestedAt })),
       reapplying,
       Story.clock("2026-12-01T09:00:00Z"),
-      Story.when(sam, DeleteRestoredAccount.make({ requestedAt: at("2026-11-30T09:00:00Z") })),
+      Story.when(DeleteRestoredAccount.make({ userId: sam.id, requestedAt: at("2026-11-30T09:00:00Z") })),
       Story.then(sam),
       Story.state(sam, (state) => expect(state).toStrictEqual(deleted(2))),
     ),

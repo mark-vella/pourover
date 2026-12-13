@@ -339,10 +339,10 @@ const requireResolution = Effect.fnUntraced(function* (gateway: string, userId: 
   const target = UserId.make(userId);
 
   yield* client
-    .SaveProfile(target, { profile: { displayName: canaries.profile, countryCode: "MT" } })
+    .SaveProfile({ userId: target, profile: { displayName: canaries.profile, countryCode: "MT" } })
     .pipe(untilReachable);
-  yield* client.AcceptTerms(target);
-  yield* client.Submit(target);
+  yield* client.AcceptTerms({ userId: target });
+  yield* client.Submit({ userId: target });
 
   return yield* settledState(gateway, userId, "ResolutionRequired 1");
 });
@@ -727,7 +727,7 @@ test(
 );
 
 test(
-  "the same request id with another action or attempt is a conflict carrying the first decision, and records nothing",
+  "the same request id with another action or attempt is a conflict, and records nothing",
   Effect.gen(function* () {
     const { gateway, ingress, maintenanceKey } = yield* stack;
     const fs = yield* FileSystem.FileSystem;
@@ -747,9 +747,11 @@ test(
       owner.sendArgs(owner.at("conflict-attempt.request.json"), owner.at("conflict-attempt.receipt.json")),
     );
 
-    const receipt = yield* readReceipt(owner.at("retry.receipt.json"));
-    const decidedAt = DateTime.formatIso(receipt.decision.decidedAt);
-    const conflict = `Conflict: this request id already holds Retried (attempt 2, decided ${decidedAt}). Nothing new was recorded.`;
+    // beta.88 refuses another input under a sent command id before any decision, so the answer names only the id
+    // (`CommandIdReused`, @alchemy.run/domain/src/Command.ts:89-96).
+    const sentRequest = yield* readJson(owner.at("retry.request.json"));
+    const sentCommandId = sentRequest["commandId"];
+    const conflict = `Conflict: command id ${Predicate.isString(sentCommandId) ? sentCommandId : "missing"} was sent before with another decision. Nothing new was recorded.`;
 
     const conflictActionFacts = yield* fileFacts(owner.at("conflict-action.receipt.json"));
     const conflictAttemptFacts = yield* fileFacts(owner.at("conflict-attempt.receipt.json"));
@@ -1001,7 +1003,7 @@ test(
     ];
 
     const deleting = yield* clientAs(gateway, "u-cli-delete");
-    const started = yield* deleting.StartOnboarding(UserId.make("u-cli-delete")).pipe(untilReachable);
+    const started = yield* deleting.StartOnboarding({ userId: UserId.make("u-cli-delete") }).pipe(untilReachable);
     const previewedWhileOff = yield* runCli(deleteArgs("u-cli-delete"));
     const stateAfterPreview = yield* stateOf(gateway, "u-cli-delete", started);
 

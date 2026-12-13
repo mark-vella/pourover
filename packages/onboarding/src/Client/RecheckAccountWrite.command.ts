@@ -17,7 +17,7 @@ export class AccountWriteRechecked extends Domain.Event(
 export class RecheckAccountWrite extends Domain.Command(
   "RecheckAccountWrite",
   {
-    target: UserId,
+    input: { userId: UserId },
     events: [AccountWriteRechecked],
   },
   {

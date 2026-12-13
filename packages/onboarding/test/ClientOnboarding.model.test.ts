@@ -411,12 +411,13 @@ const runSequence = Effect.fnUntraced(
       stale: false,
       naming: "",
       send: Match.valueTags(command, {
-        StartOnboarding: () => sent(onboardings.send(sam, StartOnboarding.make({}))),
-        SaveProfile: ({ profile }) => sent(onboardings.send(sam, SaveProfile.make({ profile: profiles[profile] }))),
-        AcceptTerms: () => sent(onboardings.send(sam, AcceptTerms.make({}))),
-        Submit: () => sent(onboardings.send(sam, Submit.make({}))),
-        StopReminders: () => sent(onboardings.send(sam, StopReminders.make({}))),
-        DeleteAccount: () => sent(onboardings.send(sam, DeleteAccount.make({}))),
+        StartOnboarding: () => sent(onboardings.send(StartOnboarding.make({ userId: sam }))),
+        SaveProfile: ({ profile }) =>
+          sent(onboardings.send(SaveProfile.make({ userId: sam, profile: profiles[profile] }))),
+        AcceptTerms: () => sent(onboardings.send(AcceptTerms.make({ userId: sam }))),
+        Submit: () => sent(onboardings.send(Submit.make({ userId: sam }))),
+        StopReminders: () => sent(onboardings.send(StopReminders.make({ userId: sam }))),
+        DeleteAccount: () => sent(onboardings.send(DeleteAccount.make({ userId: sam }))),
       }).pipe(asClient(userId, sessionStart(command))),
     });
 
@@ -437,7 +438,7 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, RemindClient.make({ stage, generation: Generation.make(value) }))),
+            send: sent(onboardings.send(RemindClient.make({ userId: sam, stage, generation: Generation.make(value) }))),
           };
         },
         ChurnClient: () => {
@@ -446,7 +447,7 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, ChurnClient.make({ generation: Generation.make(value) }))),
+            send: sent(onboardings.send(ChurnClient.make({ userId: sam, generation: Generation.make(value) }))),
           };
         },
         ExpireWorkflow: () => {
@@ -455,7 +456,7 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, ExpireWorkflow.make({ generation: Generation.make(value) }))),
+            send: sent(onboardings.send(ExpireWorkflow.make({ userId: sam, generation: Generation.make(value) }))),
           };
         },
         CompleteOnboarding: () => {
@@ -464,13 +465,15 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, CompleteOnboarding.make({ attempt: AccountWriteAttempt.make(value) }))),
+            send: sent(
+              onboardings.send(CompleteOnboarding.make({ userId: sam, attempt: AccountWriteAttempt.make(value) })),
+            ),
           };
         },
         RecheckAccountWrite: () => ({
           stale: false,
           naming: "",
-          send: sent(onboardings.send(sam, RecheckAccountWrite.make({}))),
+          send: sent(onboardings.send(RecheckAccountWrite.make({ userId: sam }))),
         }),
         RequireAccountResolution: ({ reason }) => {
           const { value, stale, naming } = named("attempt", names, pools.attempt);
@@ -480,8 +483,7 @@ const runSequence = Effect.fnUntraced(
             naming,
             send: sent(
               onboardings.send(
-                sam,
-                RequireAccountResolution.make({ attempt: AccountWriteAttempt.make(value), reason }),
+                RequireAccountResolution.make({ userId: sam, attempt: AccountWriteAttempt.make(value), reason }),
               ),
             ).pipe(record),
           };
@@ -492,7 +494,9 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, ReviewAccountCase.make({ stage, openedSeq: AccountCaseSeq.make(value) }))),
+            send: sent(
+              onboardings.send(ReviewAccountCase.make({ userId: sam, stage, openedSeq: AccountCaseSeq.make(value) })),
+            ),
           };
         },
         ExpireAccountCase: () => {
@@ -501,7 +505,9 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, ExpireAccountCase.make({ openedSeq: AccountCaseSeq.make(value) }))),
+            send: sent(
+              onboardings.send(ExpireAccountCase.make({ userId: sam, openedSeq: AccountCaseSeq.make(value) })),
+            ),
           };
         },
         ConfirmCaseErased: () => {
@@ -510,7 +516,7 @@ const runSequence = Effect.fnUntraced(
           return {
             stale,
             naming,
-            send: sent(onboardings.send(sam, ConfirmCaseErased.make({ through: ErasedThrough.make(value) }))),
+            send: sent(onboardings.send(ConfirmCaseErased.make({ userId: sam, through: ErasedThrough.make(value) }))),
           };
         },
       });

@@ -14,8 +14,7 @@ export class OnboardingCompleted extends Domain.Event(
 export class CompleteOnboarding extends Domain.Command(
   "CompleteOnboarding",
   {
-    target: UserId,
-    input: { attempt: StoredAttempt },
+    input: { userId: UserId, attempt: StoredAttempt },
     events: [OnboardingCompleted],
   },
   {

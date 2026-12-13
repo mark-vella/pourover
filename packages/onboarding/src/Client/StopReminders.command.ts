@@ -16,7 +16,7 @@ export class RemindersStopped extends Domain.Event(
 export class StopReminders extends Domain.Command(
   "StopReminders",
   {
-    target: UserId,
+    input: { userId: UserId },
     middleware: [Session],
     events: [RemindersStopped],
     rejects: [OnboardingForbidden],

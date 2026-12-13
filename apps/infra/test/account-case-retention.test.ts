@@ -155,7 +155,7 @@ const placementOf = (entries: ReadonlyArray<DrillEntry>) => {
   });
 };
 
-/** A delivery runs no earlier than its timer and, short of a failed delivery, before the first 10-second backstop. */
+/** A delivery runs no earlier than its timer and, short of a failed delivery, within a small scheduling margin. */
 const ALERT_SLACK = Duration.seconds(10);
 
 const alertFloor = new Map([
@@ -210,11 +210,11 @@ test(
       const reminded = yield* clientFor(url, REMINDED_USER, capability);
       const target = UserId.make(CASE_USER);
 
-      yield* client.StopReminders(target).pipe(Effect.retry(untilServed));
-      yield* client.SaveProfile(target, { profile: drillProfile });
-      yield* client.AcceptTerms(target);
-      yield* client.Submit(target);
-      yield* reminded.StartOnboarding(UserId.make(REMINDED_USER)).pipe(Effect.retry(untilServed));
+      yield* client.StopReminders({ userId: target }).pipe(Effect.retry(untilServed));
+      yield* client.SaveProfile({ userId: target, profile: drillProfile });
+      yield* client.AcceptTerms({ userId: target });
+      yield* client.Submit({ userId: target });
+      yield* reminded.StartOnboarding({ userId: UserId.make(REMINDED_USER) }).pipe(Effect.retry(untilServed));
       yield* note("submitted");
 
       const openedState = yield* client.ClientProgress.get(target).pipe(
@@ -240,8 +240,12 @@ test(
 
       yield* note("erased");
       const afterErase = yield* drillLog(url, capability);
-      const restarted = yield* client.StartOnboarding(target);
-      const state = yield* client.ClientProgress.get(target, { atLeast: restarted });
+      const restarted = yield* client.StartOnboarding({ userId: target });
+
+      const state = yield* client.ClientProgress.get(target, {
+        atLeast: { stream: restarted.stream, version: restarted.version },
+      });
+
       const answer = yield* reapply(ingress, maintenanceKey, CASE_USER);
       const afterReapply = yield* client.ClientProgress.get(target);
 
@@ -319,7 +323,7 @@ test(
 
       const idsNamed = Array.every(
         Array.filter(placed, ({ className }) => className !== "CaseErasureLedger"),
-        ({ key, idName }) => key === idName,
+        ({ className, key, idName }) => idName === `${className}/${key}`,
       );
 
       expect({ classes, placedClasses }).toStrictEqual({ classes: declaredClasses, placedClasses: hostedClasses });

@@ -75,23 +75,27 @@ const hostedOn = Effect.fnUntraced(function* (
   const onboardings = Context.get(hosted, ClientOnboarding);
 
   yield* onboardings
-    .send(target, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } }))
+    .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
     .pipe(asSamDirectly);
-  yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSamDirectly);
+  yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSamDirectly);
 
   return onboardings;
 });
 
-const laterCommands = { submit: Submit.make({}), stop: StopReminders.make({}), delete: DeleteAccount.make({}) };
+const laterCommands = {
+  submit: Submit.make({ userId: target }),
+  stop: StopReminders.make({ userId: target }),
+  delete: DeleteAccount.make({ userId: target }),
+};
 
 const deliveredLater = Effect.fnUntraced(function* (commands: ReadonlyArray<keyof typeof laterCommands>) {
   const sent = yield* Ref.make<ReadonlyArray<Sent>>([]);
   const platform = InMemory.make({ manual: true, now: () => Date.parse("2026-10-27T21:00:00Z") });
   const onboardings = yield* hostedOn(platform, (args) => Ref.update(sent, (earlier) => [...earlier, args]));
 
-  yield* onboardings.send(target, RemindClient.make({ stage: "12h", generation }));
-  yield* onboardings.send(target, RemindClient.make({ stage: "1w", generation }));
-  yield* Effect.forEach(commands, (command) => onboardings.send(target, laterCommands[command]).pipe(asSamDirectly), {
+  yield* onboardings.send(RemindClient.make({ userId: target, stage: "12h", generation }));
+  yield* onboardings.send(RemindClient.make({ userId: target, stage: "1w", generation }));
+  yield* Effect.forEach(commands, (command) => onboardings.send(laterCommands[command]).pipe(asSamDirectly), {
     concurrency: 1,
     discard: true,
   });
@@ -147,7 +151,7 @@ describe("ReminderDelivery deadline", () => {
       const platform = InMemory.make({ manual: true, now: () => Date.parse("2026-10-27T21:00:00Z") });
       const onboardings = yield* hostedOn(platform, () => platform.control.suspended(Effect.never));
 
-      yield* onboardings.send(target, RemindClient.make({ stage: "12h", generation }));
+      yield* onboardings.send(RemindClient.make({ userId: target, stage: "12h", generation }));
       yield* platform.control.drain;
       yield* TestClock.adjust("8999 millis");
       const failuresAt8999ms = yield* settle(platform.control);

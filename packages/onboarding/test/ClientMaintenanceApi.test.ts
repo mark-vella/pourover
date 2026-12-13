@@ -8,8 +8,9 @@ import { MaintenanceCommandId } from "../src/Client/MaintenanceCommandId.middlew
 import { ClientMaintenanceApi } from "../src/ClientMaintenanceApi.api.ts";
 import { ClientMaintenanceDeletionApi } from "../src/ClientMaintenanceDeletionApi.api.ts";
 
-// The RPC server wraps each middleware around the ones before it, so the last one runs first
-// (effect src/rpc/RpcServer.ts:622-629).
+// Domain adds a command's middleware to its RPC in reverse (@alchemy.run/domain/src/Middleware.ts:37-46), and the RPC
+// server wraps each around the ones added before it, so the last one added runs first (effect
+// src/rpc/RpcServer.ts:622-629).
 const firstMiddleware = (rpc: Rpc.Any): Option.Option<unknown> =>
   Rpc.isRpc(rpc) ? Array.last(Array.fromIterable<unknown>(rpc.middlewares)) : Option.none();
 

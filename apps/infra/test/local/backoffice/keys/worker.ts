@@ -57,7 +57,9 @@ const answer = (request: Request): Effect.Effect<Response> => {
       return Effect.succeed(new Response("unavailable", { status: mode.status }));
     case "redirect":
       return Effect.succeed(
-        new Response(null, { status: 302, headers: [["location", "https://attacker.example/certs"]] }),
+        // A body the verifier must release: since beta.88 a bodiless answer reaches it with `body === null`, which
+        // leaves nothing to cancel (measured).
+        new Response("moved", { status: 302, headers: [["location", "https://attacker.example/certs"]] }),
       );
     case "stall-headers":
       return stallHeaders(request.signal);

@@ -16,7 +16,7 @@ import * as String from "effect/String";
 
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
-import { type AggregateKit, type HandleInput, Platform, type SendResult } from "@alchemy.run/domain/Platform";
+import { type AggregateKit, type HandleInput, Platform, type StoredResult } from "@alchemy.run/domain/Platform";
 
 import { ActorLookup } from "@pourover/backend/auth/ActorLookup";
 import { compatibility } from "@pourover/backend/compatibility";
@@ -142,7 +142,10 @@ const RecordingErasure = Layer.effect(
 
 const seqOf = (key: string) => Number(String.slice(Option.getOrElse(String.lastIndexOf(":")(key), () => -1) + 1)(key));
 
-const receiptVersion = (sent: SendResult) => (Predicate.isTagged(sent, "Accepted") ? sent.receipt.version : -1);
+// beta.88 stores an accepted result as `stored`, and still reads one stored before as `receipt`
+// (`@alchemy.run/domain/src/Platform.ts:336-340`).
+const receiptVersion = (sent: StoredResult) =>
+  Predicate.isTagged(sent, "Accepted") ? ("stored" in sent ? sent.stored.version : sent.receipt.version) : -1;
 
 const scheduledIds = (native: Cloudflare.DurableObjectState["Service"]["raw"]["storage"]) => {
   const tables = native.sql
@@ -175,7 +178,7 @@ const storedBefore = Effect.fnUntraced(function* ({ record }: DrillRecorder["Ser
   const native = found.raw.storage;
 
   const [events, receipts] = yield* Effect.promise(() =>
-    Promise.all([native.list({ prefix: "event:" }), native.list<SendResult>({ prefix: "receipt:" })]),
+    Promise.all([native.list({ prefix: "event:" }), native.list<StoredResult>({ prefix: "receipt:" })]),
   );
 
   const at = yield* Clock.currentTimeMillis;
@@ -259,7 +262,8 @@ const ObservedPlatform = Layer.effect(
       model: (model) =>
         Effect.map(platform.model(model), (host) => ({
           ...host,
-          // The host names each class after its model (`@alchemy.run/domain/src/Cloudflare/index.ts:270-271`).
+          // A label per block: the model's one class, `Onboarding.Domain`, names each block's object `<label>/<key>`
+          // (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`).
           aggregate: (aggregate, kit) =>
             host.aggregate(aggregate, {
               ...kit,

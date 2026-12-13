@@ -136,20 +136,20 @@ describe("ClientProgress over the Onboarding model", () => {
         pairs.push([snapshot.state, aggregate]);
       });
 
-      const saved = yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+      const saved = yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
       yield* agreesAfter(saved);
 
-      const accepted = yield* api.AcceptTerms(sam, {}, as("session=sam"));
+      const accepted = yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
 
       yield* agreesAfter(accepted);
 
-      const submitted = yield* api.Submit(sam, {}, as("session=sam"));
+      const submitted = yield* api.Submit({ userId: sam }, as("session=sam"));
 
       yield* agreesAfter(submitted);
 
       const completed = yield* api.ClientProgress.get(sam, as("session=sam"));
-      const deleted = yield* api.DeleteAccount(sam, {}, as("session=sam"));
+      const deleted = yield* api.DeleteAccount({ userId: sam }, as("session=sam"));
 
       yield* agreesAfter(deleted);
 
@@ -180,7 +180,7 @@ describe("ClientProgress over the Onboarding model", () => {
       const platform = InMemory.make({ manual: true, now: () => signedInAt + 60_000 });
       const { api } = yield* hostOnInMemory(platform);
 
-      yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
       yield* settle(platform.control);
 
       const firstFrame = (cookie: { readonly headers: { readonly cookie?: string } }) =>

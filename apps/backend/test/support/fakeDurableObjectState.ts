@@ -12,9 +12,9 @@ import * as v8 from "node:v8";
 export interface ObjectEvents {
   /** The native alarm moved; `undefined` clears it. */
   readonly alarmSet: (at: number | undefined) => void;
-  /** A `blockConcurrencyWhile` section died or was rejected, which a background kick would drop unseen. */
+  /** A `blockConcurrencyWhile` section died or was rejected, which a caller that swallows its failure would leave unseen. */
   readonly gateDied: (cause: Cause.Cause<unknown>) => void;
-  /** One of the fake's own native storage or SQL methods threw or rejected, which a background kick would drop unseen. */
+  /** One of the fake's own native storage or SQL methods threw or rejected, which a caller that swallows its failure would leave unseen. */
   readonly storageFailed: (method: string, cause: unknown) => void;
   /** A task for the next macrotask, counted by the host's quiescence barrier. */
   readonly later: (task: () => void) => void;
@@ -92,18 +92,18 @@ const readsRows = (statement: string) => /^\s*(SELECT|WITH|PRAGMA)\b|\bRETURNING
  * wrappers, its alarm scheduler and Domain's host. `blockConcurrencyWhile` is an input gate: one section at a time, and
  * each section starts on a later macrotask, after the current microtasks, even when the gate is open. workerd runs a
  * critical section's callback in a continuation of `cs->wait(...)`, not inside the caller's turn
- * (`blockConcurrencyWhileImpl` in workerd's `src/workerd/io/io-context.h`). Starting it at once
- * lets Domain's outbox kick read storage while the alarm dispatcher's own transaction is open, which Alchemy's
- * storage wrapper refuses, so the kick dies and only the 10 s backstop delivers its rows. Key-value rows live in
+ * (`blockConcurrencyWhileImpl` in workerd's `src/workerd/io/io-context.h`). Key-value rows live in
  * `_cf_KV`, the table workerd creates for them (`CREATE TABLE IF NOT EXISTS _cf_KV` in `src/workerd/util/sqlite-kv.c++`
  * of cloudflare/workerd at v1.20261026.1, the workerd installed here), which a listing of the object's own tables leaves
- * out, as `EmulatedRestore.ts` does.
+ * out, as `EmulatedRestore.ts` does. `id.name` answers `objectName`, the name the object was addressed by, which
+ * Domain's one class per model routes on (`parseName` in @alchemy.run/domain src/Cloudflare/Router.ts).
  */
 export const fakeDurableObjectState = (
   id: string,
   events: ObjectEvents,
   plant: PlantFault = () => undefined,
   persisted: PersistedObject = persistedObject(),
+  objectName: string = id,
 ) => {
   const { db } = persisted;
   let savepoints = 0;
@@ -443,7 +443,11 @@ export const fakeDurableObjectState = (
   };
 
   const native = {
-    id: { toString: () => id, name: id, equals: (other: { toString: () => string }) => other.toString() === id },
+    id: {
+      toString: () => id,
+      name: objectName,
+      equals: (other: { toString: () => string }) => other.toString() === id,
+    },
     storage,
     blockConcurrencyWhile,
     waitUntil: (promise: Promise<unknown>) => events.waitUntil(promise),

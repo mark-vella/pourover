@@ -14,10 +14,9 @@ export const DeletionOutcome = Schema.Literals(["deleted", "already-deleted"]);
 export class DeleteClientAccount extends Domain.Command(
   "DeleteClientAccount",
   {
-    target: UserId,
-    input: { requestId: MaintenanceRequestId },
-    // The last middleware runs first (effect src/rpc/RpcServer.ts:622-629): MaintenanceCommandId before the gate.
-    middleware: [MaintenanceDeletionGate, MaintenanceCommandId],
+    input: { userId: UserId, requestId: MaintenanceRequestId },
+    // Domain runs middleware in the order written: MaintenanceCommandId refuses a foreign id before the gate runs.
+    middleware: [MaintenanceCommandId, MaintenanceDeletionGate],
     events: [AccountDeletionRequested],
     rejects: [MaintenanceDeletionRefused],
     reply: { outcome: DeletionOutcome, requestedAt: Schema.DateTimeUtc },

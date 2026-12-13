@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import * as Domain from "@alchemy.run/domain";
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
@@ -66,10 +67,10 @@ const otherRequest = MaintenanceRequestId.make("6a7b8c9d-0e1f-4a2b-9c3d-4e5f6a7b
 const sentAs = (requestId: MaintenanceRequestId) => ({ commandId: maintenanceCommandIdOf(requestId) });
 
 const retry = (attempt: AccountWriteAttempt, requestId: MaintenanceRequestId) =>
-  ResolveAccountResolution.make({ action: "retry", attempt, requestId });
+  ResolveAccountResolution.make({ userId: sam.id, action: "retry", attempt, requestId });
 
 const abandon = (attempt: AccountWriteAttempt, requestId: MaintenanceRequestId) =>
-  ResolveAccountResolution.make({ action: "abandon", attempt, requestId });
+  ResolveAccountResolution.make({ userId: sam.id, action: "abandon", attempt, requestId });
 
 const recording = Story.provide(AccountResolutionAuthority, "record");
 
@@ -127,7 +128,7 @@ describe("ResolveAccountResolution on the attempt that requires resolution", () 
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: request })),
       Story.replied({
         decision: MaintenanceDecision.cases.Retried.make({
@@ -148,7 +149,7 @@ describe("ResolveAccountResolution on the attempt that requires resolution", () 
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, abandon(firstAttempt, request), sentAs(request)),
+      Story.when(abandon(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteAbandoned.make({ at: decidedAt, attempt: firstAttempt, requestId: request })),
       Story.replied({
         decision: MaintenanceDecision.cases.Abandoned.make({ requestId: request, decidedAt, attempt: firstAttempt }),
@@ -165,19 +166,16 @@ describe("ResolveAccountResolution on the attempt that requires resolution", () 
 });
 
 describe("ResolveAccountResolution under one request id", () => {
-  it.effect("answers a resend with another action or attempt with the first decision, and records nothing", () =>
+  it.effect("answers a resend of the same request with the first decision, and records nothing", () =>
     story(
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: request })),
       Story.replied(retriedDecision),
       Story.clock("2026-10-28T09:01:00Z"),
-      Story.when(sam, abandon(firstAttempt, request), sentAs(request)),
-      Story.then(sam),
-      Story.replied(retriedDecision),
-      Story.when(sam, retry(secondAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam),
       Story.replied(retriedDecision),
       ...accountUpdateLandsAt(DateTime.makeUnsafe("2026-10-28T09:01:00Z")),
@@ -189,11 +187,11 @@ describe("ResolveAccountResolution under one request id", () => {
       resolutionRequired,
       recording,
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: request })),
-      Story.when(sam, retry(firstAttempt, otherRequest), sentAs(otherRequest)),
+      Story.when(retry(firstAttempt, otherRequest), sentAs(otherRequest)),
       Story.rejected(MaintenanceNotApplicable.make({})),
-      Story.when(sam, abandon(firstAttempt, otherRequest), sentAs(otherRequest)),
+      Story.when(abandon(firstAttempt, otherRequest), sentAs(otherRequest)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.then(sam),
       ...accountUpdateLands,
@@ -205,7 +203,7 @@ describe("ResolveAccountResolution refusals", () => {
   it.effect("refuses a target whose onboarding never started, and records nothing", () =>
     story(
       recording,
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceTargetMissing.make({})),
       Story.then(sam),
       Story.state(sam, (state) =>
@@ -218,21 +216,21 @@ describe("ResolveAccountResolution refusals", () => {
     story(
       recording,
       Story.given(sam, ProfileSaved.make({ profile })),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.given(sam, TermsAccepted.make({ at: termsAt }), OnboardingSubmitted.make({ at: submittedAt })),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
-      Story.when(sam, abandon(firstAttempt, request), sentAs(request)),
+      Story.when(abandon(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.given(sam, requiredFirst),
-      Story.when(sam, retry(secondAttempt, request), sentAs(request)),
+      Story.when(retry(secondAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.given(sam, AccountWriteAbandoned.make({ at: decidedAt, attempt: firstAttempt, requestId: otherRequest })),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.given(sam, OnboardingCompleted.make({ at: decidedAt })),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.then(sam),
     ),
@@ -243,13 +241,13 @@ describe("ResolveAccountResolution refusals", () => {
       finishing,
       recording,
       Story.clock("2026-10-27T10:00:05Z"),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.rejected(MaintenanceNotApplicable.make({})),
       Story.then(sam),
-      Story.when(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" })),
+      Story.when(RequireAccountResolution.make({ userId: sam.id, attempt: firstAttempt, reason: "missing-user" })),
       Story.then(sam, requiredFirst),
       Story.clock("2026-10-28T09:00:00Z"),
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: request })),
       Story.replied(retriedDecision),
       ...accountUpdateLands,
@@ -261,12 +259,12 @@ describe("ResolveAccountResolution refusals", () => {
       resolutionRequired,
       Story.clock("2026-10-28T09:00:00Z"),
       Story.provide(AccountResolutionAuthority, "retry"),
-      Story.when(sam, abandon(firstAttempt, request), sentAs(request)),
+      Story.when(abandon(firstAttempt, request), sentAs(request)),
       Story.rejected(AccountResolutionDisabled.make({})),
       Story.then(sam),
       stillRequired,
       recording,
-      Story.when(sam, retry(firstAttempt, request), sentAs(request)),
+      Story.when(retry(firstAttempt, request), sentAs(request)),
       Story.then(sam, AccountWriteRetried.make({ at: decidedAt, attempt: secondAttempt, requestId: request })),
       Story.replied(retriedDecision),
       ...accountUpdateLands,
@@ -329,15 +327,15 @@ describe("ResolveAccountResolution receipts, hosted in memory", () => {
         return { state: accountWriteOf(state), failures };
       });
 
-      yield* onboardings.send(target, SaveProfile.make({ profile })).pipe(asSam);
-      yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-      yield* onboardings.send(target, Submit.make({})).pipe(asSam);
+      yield* onboardings.send(SaveProfile.make({ userId: sam.id, profile })).pipe(asSam);
+      yield* onboardings.send(AcceptTerms.make({ userId: sam.id })).pipe(asSam);
+      yield* onboardings.send(Submit.make({ userId: sam.id })).pipe(asSam);
       const required = yield* settled;
 
-      const lost = yield* onboardings.send(target, retry(firstAttempt, request), sentAs(request)).pipe(asRecorder);
+      const lost = yield* onboardings.send(retry(firstAttempt, request), sentAs(request)).pipe(asRecorder);
       const completed = yield* settled;
 
-      const resent = yield* onboardings.send(target, abandon(firstAttempt, request), sentAs(request)).pipe(asRecorder);
+      const resent = yield* onboardings.send(retry(firstAttempt, request), sentAs(request)).pipe(asRecorder);
       const final = yield* settled;
       const written = yield* Ref.get(writes);
 
@@ -348,6 +346,7 @@ describe("ResolveAccountResolution receipts, hosted in memory", () => {
       const firstReceipt = {
         stream: "ClientOnboarding/u-sam",
         version: 5,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 5 }],
         events: [AccountWriteRetried.make({ at: transition.at, attempt: secondAttempt, requestId: request })],
         reply: {
           decision: MaintenanceDecision.cases.Retried.make({
@@ -366,6 +365,43 @@ describe("ResolveAccountResolution receipts, hosted in memory", () => {
         final: { state: "Completed", failures: [] },
         written: ["u-sam", "u-sam"],
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a resend under the request id with another action or attempt, recording nothing", () =>
+    Effect.gen(function* () {
+      const platform = InMemory.make({ manual: true });
+      const writes = yield* Ref.make<ReadonlyArray<UserId>>([]);
+      const hosted = yield* Layer.build(hostedOn(platform, refusesTheFirstWrite(writes)));
+      const onboardings = Context.get(hosted, ClientOnboarding);
+
+      yield* onboardings.send(SaveProfile.make({ userId: sam.id, profile })).pipe(asSam);
+      yield* onboardings.send(AcceptTerms.make({ userId: sam.id })).pipe(asSam);
+      yield* onboardings.send(Submit.make({ userId: sam.id })).pipe(asSam);
+      yield* settle(platform.control);
+
+      const first = yield* onboardings.send(retry(firstAttempt, request), sentAs(request)).pipe(asRecorder);
+
+      const otherAction = yield* onboardings
+        .send(abandon(firstAttempt, request), sentAs(request))
+        .pipe(asRecorder, Effect.flip);
+
+      const otherAttempt = yield* onboardings
+        .send(retry(secondAttempt, request), sentAs(request))
+        .pipe(asRecorder, Effect.flip);
+
+      const failures = yield* settle(platform.control);
+      const state = yield* onboardings.get(sam.id);
+
+      expect({ first: first.version, otherAction, otherAttempt, state: accountWriteOf(state), failures }).toStrictEqual(
+        {
+          first: 5,
+          otherAction: Domain.CommandIdReused.make({ commandId: maintenanceCommandIdOf(request) }),
+          otherAttempt: Domain.CommandIdReused.make({ commandId: maintenanceCommandIdOf(request) }),
+          state: "Completed",
+          failures: [],
+        },
+      );
     }).pipe(Effect.scoped),
   );
 });

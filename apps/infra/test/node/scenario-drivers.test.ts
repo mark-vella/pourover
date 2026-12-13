@@ -81,9 +81,9 @@ describe("the full scenario driver against the fixture's routes, in process", ()
         const full = Context.get(fullContext, ScenarioDriver);
 
         // The client's steps travel through the full driver's Api client and the fixture's default route.
-        yield* full.api.SaveProfile(target, { profile }, as(userId));
+        yield* full.api.SaveProfile({ userId: target, profile }, as(userId));
         yield* fast.settle;
-        yield* full.api.AcceptTerms(target, {}, as(userId));
+        yield* full.api.AcceptTerms({ userId: target }, as(userId));
 
         // The faults world mails the 12-hour reminder 2 seconds after the last step, so the records hold a mail.
         yield* fast.until({
@@ -92,7 +92,7 @@ describe("the full scenario driver against the fixture's routes, in process", ()
           within: "20 seconds",
         });
 
-        yield* full.api.Submit(target, {}, as(userId));
+        yield* full.api.Submit({ userId: target }, as(userId));
 
         const opened = yield* fast.until({
           read: fast.state({ userId }),
@@ -139,9 +139,9 @@ describe("the full scenario driver against the fixture's routes, in process", ()
 
         // The held user's Reminders run waits for its release, so its inbox keeps the rows of seqs 1 and 2: a residue
         // through 1 purges one row, and a route that read one seq further would purge both.
-        yield* full.api.SaveProfile(UserId.make(held), { profile }, as(held));
+        yield* full.api.SaveProfile({ userId: UserId.make(held), profile }, as(held));
         yield* fast.settle;
-        yield* full.api.AcceptTerms(UserId.make(held), {}, as(held));
+        yield* full.api.AcceptTerms({ userId: UserId.make(held) }, as(held));
         yield* fast.settle;
         const heldLeft = yield* full.residue({ userId: held, through: 1 });
         yield* full.release({ userId: held });

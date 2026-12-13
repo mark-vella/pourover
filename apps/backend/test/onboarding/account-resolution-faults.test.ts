@@ -45,8 +45,11 @@ interface Records {
 
 const makeRecords = (): Records => ({ writes: {}, sends: {}, decided: {} });
 
-/** Past the kick and the 10 s backstop, short of the scheduler's first 30 s retry (alchemy src/Workers/Workerd/AlarmCallback.ts:40-46). */
-const pastBackstop = Duration.seconds(20);
+/**
+ * Past a delivery's first retry, 2 s after its failure, short of the second, 4 s after that (defaultRetryPolicy in alchemy
+ * src/Workers/Workerd/AlarmCallback.ts).
+ */
+const pastFirstRetry = Duration.seconds(5);
 
 /** Past the 2-minute recheck that AccountWrite schedules (recheckAfter in packages/onboarding/src/Client/AccountWrite.policy.ts). */
 const pastRecheck = Duration.seconds(150);
@@ -183,9 +186,9 @@ const submitted = Effect.fnUntraced(function* (userId: string) {
   const api = yield* ClientOnboardingApi.clientInProcess;
   const target = UserId.make(userId);
 
-  yield* api.SaveProfile(target, { profile }, as(userId));
-  yield* api.AcceptTerms(target, {}, as(userId));
-  yield* api.Submit(target, {}, as(userId));
+  yield* api.SaveProfile({ userId: target, profile }, as(userId));
+  yield* api.AcceptTerms({ userId: target }, as(userId));
+  yield* api.Submit({ userId: target }, as(userId));
 });
 
 const accountWriteOf = Effect.fnUntraced(function* (userId: string) {
@@ -230,7 +233,7 @@ describe("account resolution faults", () => {
           const at = yield* Clock.currentTimeMillis;
           yield* submitted("u-precommit");
           yield* submitted("u-lost");
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastBackstop) });
+          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
 
           const savedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
 
@@ -250,7 +253,7 @@ describe("account resolution faults", () => {
           const retainedStates = yield* accountWritesOf(["u-precommit", "u-lost"]);
           const at = yield* Clock.currentTimeMillis;
           yield* submitted("u-after");
-          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastBackstop) });
+          yield* clock.advanceTo({ at: DateTime.addDuration(DateTime.makeUnsafe(at), pastFirstRetry) });
           const afterState = yield* accountWriteOf("u-after");
           const afterRecords = recordedFrom(rolledBack, "u-after", at);
 
@@ -261,7 +264,10 @@ describe("account resolution faults", () => {
             ["u-precommit", "u-lost"],
             (userId) =>
               Effect.map(
-                queues.queueOf({ object: `Onboarding.ClientOnboardingAggregate/${userId}`, queue: "outbox" }),
+                queues.queueOf({
+                  object: `Onboarding.Domain/Onboarding.ClientOnboardingAggregate/${userId}`,
+                  queue: "outbox",
+                }),
                 ({ alarm }) => (alarm === null ? null : alarm - submittedAt),
               ),
             { concurrency: 1 },
@@ -299,23 +305,23 @@ describe("account resolution faults", () => {
           // The send lost before its commit never reached decide; the one whose answer was lost committed once.
           beforeRestart: {
             precommit: {
-              writes: [0, 10_000],
-              sends: ["0: lost before commit", "10000: accepted"],
+              writes: [2, 2_002],
+              sends: ["2: lost before commit", "2002: accepted"],
               decided: [
                 "0: SaveProfile 1 events",
                 "0: AcceptTerms 1 events",
                 "0: Submit 1 events",
-                "10000: RequireAccountResolution 1 events",
+                "2002: RequireAccountResolution 1 events",
               ],
             },
             lost: {
-              writes: [0],
-              sends: ["0: accepted, answer lost"],
+              writes: [2],
+              sends: ["2: accepted, answer lost"],
               decided: [
                 "0: SaveProfile 1 events",
                 "0: AcceptTerms 1 events",
                 "0: Submit 1 events",
-                "0: RequireAccountResolution 1 events",
+                "2: RequireAccountResolution 1 events",
               ],
             },
           },
@@ -325,23 +331,23 @@ describe("account resolution faults", () => {
           afterRestart: {
             writer: {
               precommit: {
-                writes: [0, 10_000],
-                sends: ["0: lost before commit", "10000: accepted"],
+                writes: [2, 2_002],
+                sends: ["2: lost before commit", "2002: accepted"],
                 decided: [
                   "0: SaveProfile 1 events",
                   "0: AcceptTerms 1 events",
                   "0: Submit 1 events",
-                  "10000: RequireAccountResolution 1 events",
+                  "2002: RequireAccountResolution 1 events",
                 ],
               },
               lost: {
-                writes: [0],
-                sends: ["0: accepted, answer lost"],
+                writes: [2],
+                sends: ["2: accepted, answer lost"],
                 decided: [
                   "0: SaveProfile 1 events",
                   "0: AcceptTerms 1 events",
                   "0: Submit 1 events",
-                  "0: RequireAccountResolution 1 events",
+                  "2: RequireAccountResolution 1 events",
                 ],
               },
             },
@@ -351,18 +357,18 @@ describe("account resolution faults", () => {
             },
           },
           retained: ["ResolutionRequired 1", "ResolutionRequired 1"],
-          afterSubmittedAt: 20_000,
-          // Without record, decide refuses the resolution, so the policy dies and the backstop redelivers it.
+          afterSubmittedAt: 5_000,
+          // Without record, decide refuses the resolution, so the policy dies and its callback redelivers it 2 s later.
           after: {
             state: "Pending 1",
-            writes: [0, 10_000],
-            sends: ["0: rejected AccountResolutionDisabled", "10000: rejected AccountResolutionDisabled"],
+            writes: [2, 2_002],
+            sends: ["2: rejected AccountResolutionDisabled", "2002: rejected AccountResolutionDisabled"],
             decided: [
               "0: SaveProfile 1 events",
               "0: AcceptTerms 1 events",
               "0: Submit 1 events",
-              "0: RequireAccountResolution rejected",
-              "10000: RequireAccountResolution rejected",
+              "2: RequireAccountResolution rejected",
+              "2002: RequireAccountResolution rejected",
             ],
           },
           kept: ["ResolutionRequired 1", "ResolutionRequired 1"],

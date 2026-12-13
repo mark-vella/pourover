@@ -76,6 +76,7 @@ test(
       expect(snapshot).toEqual({ view: 5, card: [2, 3], echo: 2, rings: 2 });
       expect(classesOf(observations, "local")).toEqual([...hostedClasses].sort());
       expect(Array.every(observations, ({ inObject }) => inObject)).toBe(true);
+      expect(Array.filter(observations, ({ className, key, idName }) => idName !== `${className}/${key}`)).toEqual([]);
       expect(Array.every(observations, ({ phase, jurisdiction }) => phase === "local" && jurisdiction === null)).toBe(
         true,
       );
@@ -118,7 +119,7 @@ test(
         key: "c-1",
         inObject: true,
         id: executed?.id,
-        idName: "c-1",
+        idName: "Counters.MirrorFirstWorkflow/c-1",
         jurisdiction: null,
       });
       expect(resumed).toEqual({ view: 6, card: [2, 3, 1], echo: 2, rings: 3 });

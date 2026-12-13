@@ -22,7 +22,9 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    A re-created Domain patch has a new hash: read the bullet that starts "Domain's objects select `eu` too" in
    "Durable onboarding workflows" for the deployed placement gate that hash makes due, and say in the change that it
    is due. Running it is a deploy, which needs the owner's word (`VISION.md`). Check: the new hash is in section 2 of
-   `docs/guides/domain-jurisdiction-patch.md`.
+   `docs/guides/domain-jurisdiction-patch.md`, and `test/local/domain-erasure.test.ts` in `apps/infra` passes run
+   alone, because no guard sees a new upstream key that holds the id. When upstream rewrote the host, as beta.88 did,
+   `patch -p1` applies none of the old hunks: port them by hand (that guide, section 2).
 
 3. **Pull the vendored source to the same version**, one squash commit per repository. Read "Vendored Repositories"
    for the ref and for resolving an abbreviated SHA. A pin is a release version or a commit suffix (`-<sha>`); the

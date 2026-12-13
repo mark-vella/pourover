@@ -5,28 +5,40 @@ import { tryFindProviderRegistrationByType } from "alchemy/Provider";
 import type { CompiledStack, StackEffect } from "alchemy/Stack";
 import type { Stage } from "alchemy/Stage";
 import { InMemoryService, State } from "alchemy/State";
+import { isDurableObjectExport } from "alchemy/Workers/DurableObject";
+import { makeDurableObjectBridge } from "alchemy/Workers/Workerd/DurableObjectBridge";
 import * as Array from "effect/Array";
 import type * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect, it } from "@effect/vitest";
 
 import { AUTH_NETWORK_RATE_LIMIT, AUTH_RATE_LIMIT } from "@pourover/backend/api/AuthRateLimit";
 import { SendingAuthWorker } from "@pourover/backend/auth/worker";
 import { MaintenanceCredentialId } from "@pourover/backend/onboarding/maintenance/MaintenanceAdmission";
 import { SendingOnboardingWorker } from "@pourover/backend/onboarding/worker";
+import { fakeDurableObjectState, persistedObject } from "@pourover/backend/test/support/fakeDurableObjectState";
+import { CurrentActor } from "@pourover/onboarding/CurrentActor.context";
+import { UserId } from "@pourover/onboarding/UserId";
 
 import Pourover, { composePourover } from "../../alchemy.run.ts";
 import type { TestStackAuthRateLimit } from "../../src/AuthRateLimit.ts";
 import { type ComposeAuthSettings, composeAuth } from "../../src/composeAuth.ts";
 import { providers } from "../../src/providers.ts";
 import { type DeployStage, type StageSettings, stageSettings } from "../../src/StageSettings.ts";
+import { composeTestStack } from "../composeTestStack.ts";
 import { evaluated } from "../support/evaluated.ts";
 
 const inMemoryState = () => Layer.succeed(State, InMemoryService());
@@ -223,4 +235,185 @@ it.effect("the stack outputs the maintenance and backoffice URLs as values the d
       maintenanceUrl: null,
     });
   }),
+);
+
+const runtimeStub: Alchemy.BaseRuntimeContext = {
+  Type: "Cloudflare.Worker",
+  id: "Onboarding.Domain",
+  env: {},
+  get: () => Effect.undefined,
+  set: (id) => Effect.succeed(id),
+};
+
+const hasRuntimeExports = (
+  resource: CompiledStack["resources"][string],
+): resource is CompiledStack["resources"][string] & {
+  readonly exports: Effect.Effect<globalThis.Record<string, unknown>>;
+} => Predicate.hasProperty(resource, "exports") && Effect.isEffect(resource.exports);
+
+const domainExportOf = Effect.fnUntraced(function* <A>(
+  stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>,
+) {
+  const exported = yield* evaluated(
+    stack,
+    "dev",
+    Effect.fnUntraced(function* (declared) {
+      const onboarding = declared.resources.Onboarding;
+
+      if (onboarding === undefined || !hasRuntimeExports(onboarding)) {
+        return yield* Effect.die(new Error("Onboarding Worker resource exported no runtime exports"));
+      }
+
+      const exportsRecord = yield* onboarding.exports;
+
+      return exportsRecord["Onboarding.Domain"];
+    }),
+  );
+
+  if (!isDurableObjectExport(exported)) {
+    return yield* Effect.die(new Error("Onboarding.Domain export is not a DurableObjectExport"));
+  }
+
+  return exported;
+});
+
+const retainCheckFor = Effect.fnUntraced(function* <A>(
+  stack: StackEffect<CompiledStack<A>, Config.ConfigError, Stage | AlchemyContext>,
+) {
+  const domainClass = yield* domainExportOf(stack);
+  const context = yield* Effect.context<Scope.Scope>();
+  const userId = UserId.make("u-retention-pin");
+  const thirtyTwoDays = Duration.toMillis(Duration.days(32));
+
+  class FakeBase {
+    readonly ctx: ReturnType<typeof fakeDurableObjectState>["native"];
+    readonly env: globalThis.Record<string, unknown>;
+    constructor(state: ReturnType<typeof fakeDurableObjectState>["native"], env: globalThis.Record<string, unknown>) {
+      this.ctx = state;
+      this.env = env;
+    }
+  }
+
+  const rpcSurface = { ["shape"]: () => ({}) };
+
+  const Bridge = makeDurableObjectBridge(FakeBase, {
+    getExport: () => ({
+      build: (pin) => {
+        const built = Promise.resolve({
+          context,
+          runtimeContext: {
+            ...runtimeStub,
+            exports: Effect.succeed({}),
+            ...rpcSurface,
+          },
+          export: domainClass,
+          ...rpcSurface,
+          telemetry: () => Layer.empty,
+        });
+
+        pin(built);
+
+        return built;
+      },
+    }),
+    services: (state) =>
+      Context.make(Cloudflare.Workers.DurableObjectState, Cloudflare.Workers.fromDurableObjectState(state)),
+  });
+
+  const DomainObject = Bridge("Onboarding.Domain");
+
+  const makeInstance = Effect.fnUntraced(function* (objectName: string) {
+    const storage = persistedObject();
+    const pending: globalThis.Array<Promise<unknown>> = [];
+
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(pending, (promise) => Effect.exit(Effect.promise(() => promise)), {
+        concurrency: 1,
+        discard: true,
+      }).pipe(Effect.ensuring(Effect.sync(() => storage.db.close()))),
+    );
+
+    const fake = fakeDurableObjectState(
+      `Onboarding.Domain/${objectName}`,
+      {
+        gateDied: () => undefined,
+        storageFailed: () => undefined,
+        later: (task) => {
+          queueMicrotask(task);
+        },
+        waitUntil: (promise) => {
+          pending.push(promise);
+        },
+        alarmSet: () => undefined,
+      },
+      () => undefined,
+      storage,
+      objectName,
+    );
+
+    return { fake, instance: new DomainObject(fake.native, {}) };
+  });
+
+  const aggregate = yield* makeInstance(`Onboarding.ClientOnboardingAggregate/${userId}`);
+
+  const oldReceipt = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+    '{"_tag":"Accepted","stored":{"version":1,"count":1,"reply":null}}',
+  );
+
+  aggregate.fake.poke("registered", true);
+  aggregate.fake.poke("aged-scan:receipts", "done");
+  aggregate.fake.poke("receipt:u-retention-pin:old", oldReceipt);
+  aggregate.fake.poke("aged:receipts:0000000000000000:receipt:u-retention-pin:old", true);
+
+  yield* TestClock.setTime(thirtyTwoDays);
+
+  const startCommand = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+    `{"_tag":"StartOnboarding","userId":"${userId}"}`,
+  );
+
+  yield* Effect.promise(() =>
+    aggregate.instance.send(userId, startCommand, {
+      commandId: `${userId}:new`,
+      context: { [CurrentActor.key]: { userId, role: "client", status: "created" } },
+    }),
+  );
+
+  const policy = yield* makeInstance(`Onboarding.RemindersPolicy/ClientOnboarding/${userId}`);
+  policy.fake.poke("registered", true);
+  policy.fake.poke("aged-scan:deliveries", "done");
+  policy.fake.poke(`seen:ClientOnboarding/${userId}:1`, true);
+  policy.fake.poke(`aged:deliveries:0000000000000000:seen:ClientOnboarding/${userId}:1`, true);
+
+  const delivery = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+    `{"target":{"kind":"policy","name":"Reminders"},"key":"ClientOnboarding/${userId}","source":"ClientOnboarding/${userId}","seq":2,"origin":"ClientOnboarding","tag":"OnboardingStarted","event":{"_tag":"OnboardingStarted","at":"2026-12-08T00:00:00.000Z"},"envelope":{"id":"${userId}","stream":"ClientOnboarding/${userId}","seq":2,"at":${thirtyTwoDays},"commandId":"${userId}:new"}}`,
+  );
+
+  yield* Effect.promise(() => policy.instance.receive(delivery));
+
+  return {
+    keptReceiptPast30Days: aggregate.fake.peek.read("receipt:u-retention-pin:old") !== undefined,
+    keptDeliveryMarkPast7Days: policy.fake.peek.read(`seen:ClientOnboarding/${userId}:1`) === true,
+  };
+});
+
+it.effect(
+  "both deployable Onboarding entries keep command receipts past 30 days and policy delivery marks past 7",
+  () =>
+    Effect.gen(function* () {
+      const sendingStack = composedWith({ accountResolution: "retry", clientMaintenance: Option.none() });
+
+      const recordingStack = Alchemy.Stack(
+        "PouroverRecordingRetention",
+        { providers, state: inMemoryState() },
+        composeTestStack(),
+      );
+
+      const sending = yield* retainCheckFor(sendingStack);
+      const recording = yield* retainCheckFor(recordingStack);
+
+      expect({ sending, recording }).toStrictEqual({
+        sending: { keptReceiptPast30Days: true, keptDeliveryMarkPast7Days: true },
+        recording: { keptReceiptPast30Days: true, keptDeliveryMarkPast7Days: true },
+      });
+    }).pipe(Effect.scoped),
 );

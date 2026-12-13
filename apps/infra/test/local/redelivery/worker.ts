@@ -23,8 +23,8 @@ import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.ap
 import { aggregateStateRoute } from "../onboardingState.ts";
 
 // The policy's `domain:inbox` callback row when an attempt starts. The alarm dispatcher claims a due row by raising
-// its `attempts` before it runs the drain (alchemy src/Workers/Workerd/AlarmCallback.ts:444-470), and a backstop staged
-// outside an alarm pass starts at 0 (:313-323), so 0 is the kick, 1 the backstop and 2 the first retry.
+// its `attempts` before it runs the drain (alchemy src/Workers/Workerd/AlarmCallback.ts:474-500), and since beta.88 a
+// queue drains only from that callback, so 1 is the first claim and 2 the first retry.
 type DeliveryPath = { readonly attempts: number; readonly runAt: number } | null;
 
 type Attempt = {

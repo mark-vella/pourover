@@ -105,8 +105,9 @@ adding a `www-*` app.
      (`clientMaintenance: Option.none()`) off.
    - Region: PlanetScale `PS_5` in `eu-central` (`apps/infra/src/Database.ts`),
      and Durable Objects in the `eu` jurisdiction
-     (`apps/backend/src/onboarding/worker.ts`). Choose before the first deploy,
-     because a Durable Object never moves.
+     (`apps/backend/src/onboarding/onboardingPlatform.ts` and
+     `apps/backend/src/onboarding/ledger/CaseErasureLedger.ts`). Choose before
+     the first deploy, because a Durable Object never moves.
    - Reminders after 12 hours, 7 days and 30 days, churn a day later, expiry 59
      days after churn (`packages/onboarding/src/Client/ReminderOffsets.ts`).
    - An unresolved account case is reviewed at 7 and 28 days and erased at 30
@@ -248,10 +249,9 @@ Then delete:
 - `apps/infra/test/local/backoffice` and `apps/infra/test/node/backoffice`, and
   every `backoffice*.test.ts` in `apps/infra/test/local` and
   `apps/infra/test/node`. `backoffice-gateway.test.ts` also pins the Onboarding
-  Worker's eleven Durable Object classes, and holds the local password reset
-  case, which builds its stack from the backoffice fixture
-  (`./backoffice/client.ts`). Move both cases, the reset with a stack of its
-  own, first.
+  Worker's two Durable Object classes, and holds the local password reset case,
+  which builds its stack from the backoffice fixture (`./backoffice/client.ts`).
+  Move both cases, the reset with a stack of its own, first.
 - `apps/infra/scripts/backofficeCapture.ts` and its config, and
   `tools/oxlint/test/pourover/backoffice-auth-imports-lint.test.ts`.
 

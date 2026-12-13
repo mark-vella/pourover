@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
-import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as String from "effect/String";
@@ -25,13 +25,14 @@ interface ObjectId {
 }
 
 // The methods Alchemy calls on a namespace binding (@alchemy.run/cloudflare src/Workers/DurableObject.ts makeNamespace).
-interface Namespace<Stub extends object = object> {
-  readonly getByName: (name: string, options?: GetOptions) => Stub;
-  readonly get: (id: ObjectId, options?: GetOptions) => Stub;
+// A model's one class serves every route, so its stub takes a directory node's calls too.
+interface Namespace {
+  readonly getByName: (name: string, options?: GetOptions) => DirectoryNode;
+  readonly get: (id: ObjectId, options?: GetOptions) => DirectoryNode;
   readonly idFromName: (name: string) => ObjectId;
   readonly idFromString: (id: string) => ObjectId;
   readonly newUniqueId: (options?: UniqueOptions) => ObjectId;
-  readonly jurisdiction: (jurisdiction: string) => Namespace<Stub>;
+  readonly jurisdiction: (jurisdiction: string) => Namespace;
 }
 
 interface SourceRef {
@@ -53,17 +54,24 @@ interface DirectoryNode {
 const isNamespace = (value: unknown): value is Namespace =>
   Predicate.hasProperty(value, "getByName") && Predicate.isFunction(value.getByName);
 
-// A model's directory is bound as `<Model>.DomainDirectory` (`object("DomainDirectory", …)` in the same file).
-const isDirectoryNamespace = (name: string, value: unknown): value is Namespace<DirectoryNode> =>
-  String.endsWith(".DomainDirectory")(name) && isNamespace(value);
+// Every object of a model lives in its one class, `<Model>.Domain`, named `<Model>.<Route>/<key>`, such as
+// `Erasures.DomainDirectory/node:Ledger:a3` (`multiplexedName` in @alchemy.run/domain src/DurableObjects.ts).
+const routeOf = (name: string) =>
+  Option.match(String.indexOf("/")(name), {
+    onNone: () => Option.none<{ readonly route: string; readonly key: string }>(),
+    onSome: (slash) => Option.some({ route: String.slice(0, slash)(name), key: String.slice(slash + 1)(name) }),
+  });
 
-export type ListingOutcome = "list" | "fail";
+const isDirectoryRoute = (route: string) => String.endsWith(".DomainDirectory")(route);
+
+// `stored-fail` lets the node store the row, then answers that it died, as a call whose answer is lost does.
+export type ListingOutcome = "list" | "fail" | "stored-fail";
 
 type HoldState = "armed" | "waiting" | ListingOutcome;
 
-// What a Domain object answers when it died (`reportDefects` in the patched
-// `@alchemy.run/domain/src/DurableObjects.ts:232-237`); its caller dies without retrying (`unwrapDefects`, `:258-268`).
-const directoryDied = { "alchemy/Domain/Defect": "fixture: the directory node died on this listing" };
+// What an object answers when it died, under beta.88's tag (`DefectTag` and `reportDefects` in
+// `alchemy/src/Workers/ObjectHost.ts:158-170`); its caller dies without retrying (`unwrapDefects`, `:191-200`).
+const directoryDied = { "alchemy/Workers/Defect": "fixture: the directory node died on this listing" };
 
 const HOLD_LIMIT_MS = 60_000;
 
@@ -82,12 +90,26 @@ const sleep = (millis: number) =>
 export class ListingHolds {
   private readonly states = new Map<string, HoldState>();
 
+  private readonly unlists = new Map<string, number>();
+
+  private readonly failingUnlists = new Set<string>();
+
   arm(id: string) {
     this.states.set(id, "armed");
   }
 
   stateOf(id: string) {
     return this.states.get(id) ?? "none";
+  }
+
+  /** Fails the next walk of an object's row at its first node, as a directory that keeps failing in transit does. */
+  failNextUnlist(ref: SourceRef) {
+    this.failingUnlists.add(`${ref.source} ${ref.id}`);
+  }
+
+  /** How many directory nodes were asked to take back an object's row: each walk asks its leaf first. */
+  unlistsOf(ref: SourceRef) {
+    return this.unlists.get(`${ref.source} ${ref.id}`) ?? 0;
   }
 
   release(id: string, outcome: ListingOutcome) {
@@ -108,7 +130,7 @@ export class ListingHolds {
       return "list";
     }
 
-    if (state === "list" || state === "fail") {
+    if (state === "list" || state === "fail" || state === "stored-fail") {
       this.states.delete(id);
 
       return state;
@@ -127,32 +149,59 @@ export class ListingHolds {
       register: async (path, ref) => {
         const outcome = await this.outcomeFor(ref.id);
 
-        return outcome === "fail" ? directoryDied : node.register(path, ref);
+        if (outcome === "fail") {
+          return directoryDied;
+        }
+
+        const stored = await node.register(path, ref);
+
+        return outcome === "stored-fail" ? directoryDied : stored;
       },
       child: (path, child) => node.child(path, child),
       list: (path, after) => node.list(path, after),
-      unlist: (path, ref) => node.unlist(path, ref),
+      unlist: (path, ref) => {
+        const key = `${ref.source} ${ref.id}`;
+
+        this.unlists.set(key, this.unlistsOf(ref) + 1);
+
+        return this.failingUnlists.delete(key) ? Promise.resolve(directoryDied) : node.unlist(path, ref);
+      },
     };
   }
 }
 
-// Local workerd cannot restrict a namespace, so a restricted one is the unrestricted namespace under a recorded name.
-const record = <Stub extends object>(
+/**
+ * Records each object a call addresses as its route and key, `{ namespace: "Erasures.LedgerAggregate@eu", name: "h-1" }`.
+ * Local workerd cannot restrict a namespace, so a restricted one is the unrestricted namespace under a recorded name.
+ */
+const record = (
   calls: Array<NamespaceCall>,
-  namespace: string,
-  real: Namespace<Stub>,
-  wrap: (stub: Stub) => Stub,
-): Namespace<Stub> => ({
+  binding: string,
+  placed: string,
+  real: Namespace,
+  holds: ListingHolds,
+): Namespace => ({
   getByName: (name, options) => {
-    calls.push({ namespace, name });
+    const stub = real.getByName(name, options);
 
-    return wrap(real.getByName(name, options));
+    return Option.match(routeOf(name), {
+      onNone: () => {
+        calls.push({ namespace: `${binding}${placed}`, name });
+
+        return stub;
+      },
+      onSome: ({ route, key }) => {
+        calls.push({ namespace: `${route}${placed}`, name: key });
+
+        return isDirectoryRoute(route) ? holds.hold(stub) : stub;
+      },
+    });
   },
   get: (id, options) => real.get(id, options),
   idFromName: (name) => real.idFromName(name),
   idFromString: (id) => real.idFromString(id),
   newUniqueId: (options) => real.newUniqueId(options),
-  jurisdiction: (jurisdiction) => record(calls, `${namespace}@${jurisdiction}`, real, wrap),
+  jurisdiction: (jurisdiction) => record(calls, binding, `${placed}@${jurisdiction}`, real, holds),
 });
 
 export const recordingEnvironment = (calls: Array<NamespaceCall>, holds: ListingHolds) =>
@@ -162,12 +211,6 @@ export const recordingEnvironment = (calls: Array<NamespaceCall>, holds: Listing
     Effect.map(Cloudflare.Workers.WorkerEnvironment, (env) =>
       env === undefined
         ? env
-        : Record.map(env, (value, name) => {
-            if (isDirectoryNamespace(name, value)) {
-              return record(calls, name, value, (node) => holds.hold(node));
-            }
-
-            return isNamespace(value) ? record(calls, name, value, Function.identity) : value;
-          }),
+        : Record.map(env, (value, name) => (isNamespace(value) ? record(calls, name, "", value, holds) : value)),
     ),
   );

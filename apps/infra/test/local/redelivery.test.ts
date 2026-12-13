@@ -67,43 +67,26 @@ type Recorded = { readonly startedAt: number; readonly endedAt: number; readonly
 
 type Started = Pick<Recorded, "startedAt" | "path">;
 
-// Which delivery path ran an attempt, from the policy's `domain:inbox` callback row at its start (`path` in
-// redelivery/worker.ts): the kick runs before the backstop its receive staged is due, the backstop runs at or after
-// that time as the row's first claim, and a failed backstop's first retry runs 30 s after it ended, as its second
-// (@alchemy.run/domain src/DurableObjects.ts:470, alchemy src/Workers/Workerd/AlarmCallback.ts:39-46, :444-470).
-// A late runtime moves an attempt later on its own path, never earlier, so each check keeps a floor and no ceiling on
-// its start. The schedule is bounded by the row instead: its due time is set when the row is staged or claimed, before
-// the attempt starts, so lateness only shrinks the gap from the start to it. The backstop is staged 10 s ahead, and a
-// claim retries after the callback backoff, 30 s for the first and 60 s for the second (`recoveryDelay`).
+// Which claim of the policy's `domain:inbox` callback row ran an attempt, from the row at its start (`path` in
+// redelivery/worker.ts). Since beta.88 a queue drains only from its callback: the receive's first claim is the first
+// attempt, and a failed claim is retried 2 s after it ends, then 4 s, doubling (`recoveryDelay`, alchemy
+// src/Workers/Workerd/AlarmCallback.ts). A late runtime moves an attempt later, never earlier, so each check keeps a
+// floor and no ceiling on its start. The schedule is bounded by the row instead: its next due time is set when the row
+// is claimed, before the attempt starts, so lateness only shrinks the gap from the start to it.
 const dueWithin = (attempt: Started | undefined, delay: number) =>
   attempt !== undefined && attempt.path !== null && attempt.path.runAt - attempt.startedAt <= delay;
 
-const asKick = (kick: Started | undefined, floor: number) => ({
-  path: kick?.path?.attempts,
-  beforeItsBackstop: kick !== undefined && kick.startedAt < (kick.path?.runAt ?? -Infinity),
-  backstopWithin10s: dueWithin(kick, 10_000),
-  notBeforeTheFloor: kick !== undefined && kick.startedAt >= floor,
+const asClaim = (attempt: Started | undefined, retryDelay: number, floor: number) => ({
+  path: attempt?.path?.attempts,
+  retryWithin: dueWithin(attempt, retryDelay),
+  notBeforeTheFloor: attempt !== undefined && attempt.startedAt >= floor,
 });
 
-const asBackstop = (backstop: Started | undefined, kick: Started | undefined, floor: number) => ({
-  path: backstop?.path?.attempts,
-  notBeforeItWasDue: backstop !== undefined && backstop.startedAt >= (kick?.path?.runAt ?? Infinity),
-  retryWithin30s: dueWithin(backstop, 30_000),
-  notBeforeTheFloor: backstop !== undefined && backstop.startedAt >= floor,
-});
+const firstClaim = { path: 1, retryWithin: true, notBeforeTheFloor: true };
 
-const asFirstRetry = (retry: Recorded | undefined, backstop: Recorded | undefined, floor: number) => ({
-  path: retry?.path?.attempts,
-  afterTheBackoff: retry !== undefined && retry.startedAt >= (backstop?.endedAt ?? Infinity) + 30_000,
-  retryWithin60s: dueWithin(retry, 60_000),
-  notBeforeTheFloor: retry !== undefined && retry.startedAt >= floor,
-});
+const secondClaim = { path: 2, retryWithin: true, notBeforeTheFloor: true };
 
-const kickPath = { path: 0, beforeItsBackstop: true, backstopWithin10s: true, notBeforeTheFloor: true };
-
-const backstopPath = { path: 1, notBeforeItWasDue: true, retryWithin30s: true, notBeforeTheFloor: true };
-
-const firstRetryPath = { path: 2, afterTheBackoff: true, retryWithin60s: true, notBeforeTheFloor: true };
+const thirdClaim = { path: 3, notBeforeTheFloor: true };
 
 // What a late run is placed against: the aggregate's own commit time, and each attempt from it and from the test's
 // clock, with the row it ran on.
@@ -152,14 +135,14 @@ const submitted = Effect.fnUntraced(function* (url: string, userId: string) {
   const target = UserId.make(userId);
 
   yield* client
-    .SaveProfile(target, { profile })
+    .SaveProfile({ userId: target, profile })
     .pipe(
       Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
     );
 
-  yield* client.AcceptTerms(target);
+  yield* client.AcceptTerms({ userId: target });
   const submittedAt = yield* Clock.currentTimeMillis;
-  const reply = yield* client.Submit(target);
+  const reply = yield* client.Submit({ userId: target });
 
   return { client, target, submittedAt, reply: reply.reply.state, receipt: reply };
 });
@@ -190,7 +173,7 @@ test(
     );
 
     const attempts = yield* attemptsOf(url, "u-fast");
-    const [kick, backstop, retry] = attempts;
+    const [first, second, third] = attempts;
     const timeline = yield* timelineOf(attempts, submittedAt, completed);
 
     yield* Effect.logInfo("Redelivery fast").pipe(Effect.annotateLogs({ reply, state: completed._tag, timeline }));
@@ -199,16 +182,19 @@ test(
       reply,
       state: completed._tag,
       outcomes: Array.map(attempts, ({ outcome }) => outcome),
-      kick: asKick(kick, submittedAt),
-      backstop: asBackstop(backstop, kick, submittedAt + 9_000),
-      firstRetry: asFirstRetry(retry, backstop, submittedAt + 38_000),
+      first: asClaim(first, 2_000, submittedAt),
+      second: asClaim(second, 4_000, (first?.endedAt ?? Infinity) + 2_000),
+      third: {
+        path: third?.path?.attempts,
+        notBeforeTheFloor: third !== undefined && third.startedAt >= (second?.endedAt ?? Infinity) + 4_000,
+      },
     }).toStrictEqual({
       reply: "finishing",
       state: "Completed",
       outcomes: ["failed", "failed", "ok"],
-      kick: kickPath,
-      backstop: backstopPath,
-      firstRetry: firstRetryPath,
+      first: firstClaim,
+      second: secondClaim,
+      third: thirdClaim,
     });
   }).pipe(Effect.scoped),
   { timeout: 240_000 },
@@ -306,7 +292,7 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
     Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Predicate.isNotUndefined, times: 100 }),
   );
 
-  const repeated = yield* client.Submit(target);
+  const repeated = yield* client.Submit({ userId: target });
 
   const final = yield* aggregateStateOf(url, target).pipe(
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: Predicate.isTagged("Completed"), times: 150 }),
@@ -334,9 +320,14 @@ const afterRepeatedSubmit = Effect.fnUntraced(function* (
 });
 
 // The hung receive never runs its transaction, so it writes no `seen:` marker. The repeated Submit's marker, with its
-// row gone, shows the aggregate redelivered it and the policy took it.
+// row gone, shows the aggregate redelivered it and the policy took it. Workerd resets the policy 30 s into the hung
+// receive's blockConcurrencyWhile, and the aggregate's call then fails; its next try takes a new stub and reaches the
+// reset policy at once, because Pourover's @alchemy.run/cloudflare patch renews a stub after any failed call
+// (docs/guides/rpc-stub-patch.md). Unpatched, `makeRpcStub` renews only after a placeholder reset, every try fails at
+// once with the reset's error until Alchemy's transit retries run out, and the marker lands about 95 s after the
+// fault, past this window (measured).
 test(
-  "aggregate outbox: a policy receive that hangs past the outbox backstop until workerd resets the policy is " +
+  "aggregate outbox: a policy receive that hangs until workerd resets the policy is " +
     "redelivered without another Submit",
   Effect.gen(function* () {
     const { url } = yield* stack;
@@ -378,8 +369,11 @@ const hangOf = (url: string, key: string) =>
     Effect.map((hangs) => hangs[key]),
   );
 
+// The in-process `ack-failed` cases (`apps/backend/test/support/InProcessCloudflare.test.ts`) own queue redelivery on
+// its own; this case shows only that a hung View delivery arrives by either path (Alchemy's transit retry or Domain's
+// queue retry).
 test(
-  "view outbox: a View's delivery that hangs past the View's backstop until workerd resets its policy is " +
+  "view outbox: a View's delivery that hangs until workerd resets its policy is " +
     "redelivered without another command",
   Effect.gen(function* () {
     const { viewsUrl } = yield* stack;
@@ -394,7 +388,7 @@ test(
     const target = TickerId.make(key);
 
     yield* client
-      .Bump(target)
+      .Bump({ tickerId: target })
       .pipe(
         Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
       );
@@ -403,7 +397,7 @@ test(
       Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Predicate.isNotUndefined, times: 150 }),
     );
 
-    yield* client.Bump(target);
+    yield* client.Bump({ tickerId: target });
 
     const takes = yield* takesOf(viewsUrl, key).pipe(
       Effect.repeat({
@@ -427,8 +421,10 @@ test(
     expect({
       fired: hang?.firedAt !== null && hang?.firedAt !== undefined,
       counts: Array.map(takes, ({ count }) => count),
-      secondOutlivedTheBackstop: second !== undefined && second.startedAt - firedAt >= 10_000,
-    }).toStrictEqual({ fired: true, counts: [1, 2], secondOutlivedTheBackstop: true });
+      // Nothing on the policy runs until workerd resets it, 30 seconds into the hung receive's blockConcurrencyWhile
+      // (measured 29 989 ms), so a take this late is the redelivery, not the hung delivery.
+      secondAfterTheReset: second !== undefined && second.startedAt - firedAt >= 25_000,
+    }).toStrictEqual({ fired: true, counts: [1, 2], secondAfterTheReset: true });
   }).pipe(Effect.scoped),
   { timeout: 300_000 },
 );

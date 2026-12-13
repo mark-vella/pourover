@@ -13,6 +13,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Domain from "@alchemy.run/domain";
 import { describe, expect, it } from "@effect/vitest";
 
 import type { Actor } from "@pourover/auth/Identity";
@@ -38,7 +39,12 @@ const readyToSubmit: Progress = { state: "in-progress", next: ["submit"] };
 
 const finishing: Progress = { state: "finishing", next: ["submit"] };
 
-type SubmitHandler = () => Effect.Effect<{ readonly reply: Progress }, ReturnType<typeof StepNotAllowed.make>>;
+type SubmitHandler = () => Effect.Effect<
+  { readonly reply: Progress },
+  ReturnType<typeof StepNotAllowed.make> | Domain.CommandIdReused | Domain.ConsistencyTimeout
+>;
+
+const stream = `ClientOnboarding/${sam}`;
 
 const signedIn = Layer.succeed(
   Session,
@@ -61,7 +67,9 @@ const rpcServer = (submit: SubmitHandler, session: Layer.Layer<Session>) =>
         }).pipe(
           Layer.provide(
             RpcGroup.make(Submit.rpc).toLayerHandler("Submit", () =>
-              submit().pipe(Effect.map(({ reply }) => ({ reply, stream: `ClientOnboarding/${sam}`, version: 4 }))),
+              submit().pipe(
+                Effect.map(({ reply }) => ({ reply, stream, version: 4, commits: [{ stream, version: 4 }] })),
+              ),
             ),
           ),
           Layer.provide([session, RpcSerialization.layerNdjson]),
@@ -95,7 +103,7 @@ const deleteServer = Effect.fnUntraced(function* (answer: DeleteAnswer) {
             RpcGroup.make(DeleteAccount.rpc).toLayerHandler("DeleteAccount", (payload) =>
               Ref.update(received, (all) => [...all, payload]).pipe(
                 Effect.andThen(answer),
-                Effect.map(({ reply }) => ({ reply, stream: `ClientOnboarding/${sam}`, version: 7 })),
+                Effect.map(({ reply }) => ({ reply, stream, version: 7, commits: [{ stream, version: 7 }] })),
               ),
             ),
           ),
@@ -203,6 +211,38 @@ describe("Onboarding", () => {
     }),
   );
 
+  it.effect(
+    "dies when the server refuses the command id as sent before with another input, which only a bug in the app sends",
+    () =>
+      Effect.gen(function* () {
+        const reused = Domain.CommandIdReused.make({ commandId: "u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d" });
+        const fetch = yield* rpcServer(() => Effect.fail(reused), signedIn);
+        const { submit } = yield* submitOver(fetch);
+
+        const cause = yield* submit.pipe(Effect.sandbox, Effect.flip);
+
+        expect({ dies: Cause.hasDies(cause), defect: Cause.squash(cause) }).toStrictEqual({
+          dies: true,
+          defect: reused,
+        });
+      }),
+  );
+
+  it.effect("dies on ConsistencyTimeout, which only a strong command gets and the app sends eventual ones", () =>
+    Effect.gen(function* () {
+      const timedOut = Domain.ConsistencyTimeout.make({ view: "ClientProgress", key: sam, stream, version: 4 });
+      const fetch = yield* rpcServer(() => Effect.fail(timedOut), signedIn);
+      const { submit } = yield* submitOver(fetch);
+
+      const cause = yield* submit.pipe(Effect.sandbox, Effect.flip);
+
+      expect({ dies: Cause.hasDies(cause), defect: Cause.squash(cause) }).toStrictEqual({
+        dies: true,
+        defect: timedOut,
+      });
+    }),
+  );
+
   describe("deleteAccount", () => {
     const erased: Progress = { state: "not-started", next: [] };
 
@@ -218,7 +258,13 @@ describe("Onboarding", () => {
 
         expect({ progress, payloads }).toStrictEqual({
           progress: erased,
-          payloads: [{ target: "u-sam", commandId: "u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d", input: {} }],
+          payloads: [
+            {
+              commandId: "u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+              input: { userId: "u-sam" },
+              consistency: "eventual",
+            },
+          ],
         });
       }),
     );

@@ -277,6 +277,7 @@ export class ClientOnboarding extends Domain.Aggregate(
       DeleteRestoredAccount,
       ConfirmCaseErased,
     ],
+    keyOf: (command) => command.userId,
     decide: {
       StartOnboarding: Effect.fn(function* (state, _command, { id, now }) {
         yield* ownWorkflow(id);

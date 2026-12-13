@@ -77,13 +77,15 @@ const reviewAlertedAfter = Effect.fnUntraced(function* (later: ReadonlyArray<Lat
   const target = UserId.make("u-sam");
   const retried = AccountWriteAttempt.make(2);
 
-  yield* onboardings.send(target, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } })).pipe(asSam);
-  yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-  yield* onboardings.send(target, Submit.make({})).pipe(asSam);
   yield* onboardings
-    .send(target, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }))
+    .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
+    .pipe(asSam);
+  yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+  yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
+  yield* onboardings
+    .send(RequireAccountResolution.make({ userId: target, attempt: firstAttempt, reason: "missing-user" }))
     .pipe(recording);
-  yield* onboardings.send(target, ReviewAccountCase.make({ stage: "review", openedSeq: opened }));
+  yield* onboardings.send(ReviewAccountCase.make({ userId: target, stage: "review", openedSeq: opened }));
   yield* Effect.forEach(
     later,
     (step) =>
@@ -91,16 +93,16 @@ const reviewAlertedAfter = Effect.fnUntraced(function* (later: ReadonlyArray<Lat
         Match.when("retried", () =>
           onboardings
             .send(
-              target,
               RetryAccountResolution.make({
+                userId: target,
                 attempt: firstAttempt,
                 requestId: AccountResolutionRequestId.make("retry-1"),
               }),
             )
             .pipe(recording),
         ),
-        Match.when("completed", () => onboardings.send(target, CompleteOnboarding.make({ attempt: retried }))),
-        Match.when("expired", () => onboardings.send(target, ExpireAccountCase.make({ openedSeq: opened }))),
+        Match.when("completed", () => onboardings.send(CompleteOnboarding.make({ userId: target, attempt: retried }))),
+        Match.when("expired", () => onboardings.send(ExpireAccountCase.make({ userId: target, openedSeq: opened }))),
         Match.exhaustive,
       ),
     { concurrency: 1, discard: true },

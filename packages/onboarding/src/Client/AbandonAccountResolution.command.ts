@@ -20,8 +20,7 @@ export class AccountWriteAbandoned extends Domain.Event(
 export class AbandonAccountResolution extends Domain.Command(
   "AbandonAccountResolution",
   {
-    target: UserId,
-    input: { attempt: AccountWriteAttempt, requestId: AccountResolutionRequestId },
+    input: { userId: UserId, attempt: AccountWriteAttempt, requestId: AccountResolutionRequestId },
     middleware: [AccountResolutionGate],
     events: [AccountWriteAbandoned],
     rejects: [AccountResolutionDisabled],

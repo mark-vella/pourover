@@ -20,7 +20,7 @@ export class AccountDeletionRequested extends Domain.Event(
 export class DeleteAccount extends Domain.Command(
   "DeleteAccount",
   {
-    target: UserId,
+    input: { userId: UserId },
     middleware: [Session],
     events: [AccountDeletionRequested],
     rejects: [OnboardingForbidden, ReauthenticationRequired],

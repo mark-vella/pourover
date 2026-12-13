@@ -202,9 +202,9 @@ const { Churned, Completed, Finishing, NeedsProfile, NeedsTerms, NotStarted, Rea
 it.effect("takes the owner from a saved profile to completed, through the account write", () =>
   inWorld((api, onboardings, marked, settled) =>
     Effect.gen(function* () {
-      const saved = yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-      const accepted = yield* api.AcceptTerms(sam, {}, as("session=sam"));
-      const submitted = yield* api.Submit(sam, {}, as("session=sam"));
+      const saved = yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+      const accepted = yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+      const submitted = yield* api.Submit({ userId: sam }, as("session=sam"));
 
       yield* settled;
       const completed = yield* onboardings.get(sam);
@@ -214,11 +214,13 @@ it.effect("takes the owner from a saved profile to completed, through the accoun
           reply: { state: "in-progress", profile, next: ["profile", "terms"] },
           stream: "ClientOnboarding/u-sam",
           version: 1,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
         },
         accepted: {
           reply: { state: "in-progress", profile, termsAcceptedAt: now, next: ["profile", "submit"] },
           stream: "ClientOnboarding/u-sam",
           version: 2,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 2 }],
         },
         submitted: {
           reply: {
@@ -231,6 +233,7 @@ it.effect("takes the owner from a saved profile to completed, through the accoun
           },
           stream: "ClientOnboarding/u-sam",
           version: 3,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 3 }],
         },
         completed: Completed.make({ profile, termsAcceptedAt: now, submittedAt: now, completedAt: now }),
         marked: ["u-sam"],
@@ -244,18 +247,18 @@ it.effect("starts the owner's workflow once through the Session middleware and r
     Effect.gen(function* () {
       const refusals = yield* Effect.all(
         [
-          Effect.flip(api.StartOnboarding(sam, {}, anonymous)),
-          Effect.flip(api.StartOnboarding(sam, {}, as("session=db-down"))),
-          Effect.flip(api.StartOnboarding(sam, {}, as("session=alex"))),
-          Effect.flip(api.StartOnboarding(sam, {}, as("session=root-sam"))),
-          Effect.flip(api.StartOnboarding(sam, {}, { ...as("session=sam"), commandId: "start-1" })),
+          Effect.flip(api.StartOnboarding({ userId: sam }, anonymous)),
+          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=db-down"))),
+          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=alex"))),
+          Effect.flip(api.StartOnboarding({ userId: sam }, as("session=root-sam"))),
+          Effect.flip(api.StartOnboarding({ userId: sam }, { ...as("session=sam"), commandId: "start-1" })),
         ],
         { concurrency: 1 },
       );
 
       const untouched = yield* onboardings.get(sam);
-      const started = yield* api.StartOnboarding(sam, {}, as("session=sam"));
-      const startedAgain = yield* api.StartOnboarding(sam, {}, as("session=sam"));
+      const started = yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
+      const startedAgain = yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
       const state = yield* onboardings.get(sam);
 
       expect({ refusals, untouched, started, startedAgain, state }).toStrictEqual({
@@ -267,11 +270,17 @@ it.effect("starts the owner's workflow once through the Session middleware and r
           ClientCommandIdRefused.make({}),
         ],
         untouched: NotStarted.make({ reminders: "active" }),
-        started: { reply: { state: "in-progress", next: ["profile"] }, stream: "ClientOnboarding/u-sam", version: 1 },
+        started: {
+          reply: { state: "in-progress", next: ["profile"] },
+          stream: "ClientOnboarding/u-sam",
+          version: 1,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
+        },
         startedAgain: {
           reply: { state: "in-progress", next: ["profile"] },
           stream: "ClientOnboarding/u-sam",
           version: 1,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
         },
         state: NeedsProfile.make({ startedAt: now, generation: Generation.make(1), reminders: "active" }),
       });
@@ -308,9 +317,9 @@ it.effect("rechecks a failed account write two minutes after the submit, which c
     const read = onboardings.get(sam);
     const settled = settle(platform.control);
 
-    yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-    yield* api.AcceptTerms(sam, {}, as("session=sam"));
-    const submitted = yield* api.Submit(sam, {}, as("session=sam"));
+    yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+    yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+    const submitted = yield* api.Submit({ userId: sam }, as("session=sam"));
 
     yield* settled;
     const afterFailure = yield* read;
@@ -396,9 +405,9 @@ const submitWith = Effect.fnUntraced(function* (markOnboarded: AccountStatus["Se
   const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
   const onboardings = Context.get(services, ClientOnboarding);
 
-  yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-  yield* api.AcceptTerms(sam, {}, as("session=sam"));
-  yield* api.Submit(sam, {}, as("session=sam"));
+  yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+  yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+  yield* api.Submit({ userId: sam }, as("session=sam"));
   yield* settle(platform.control);
 
   const failures = () =>
@@ -420,7 +429,7 @@ it.effect("records a confirmed unwritable account once, acknowledges it, and wri
     );
 
     const afterFailure = yield* onboardings.get(sam);
-    const submittedAgain = yield* api.Submit(sam, {}, as("session=sam"));
+    const submittedAgain = yield* api.Submit({ userId: sam }, as("session=sam"));
 
     yield* TestClock.adjust("10 minutes");
     yield* settled;
@@ -452,6 +461,7 @@ it.effect("records a confirmed unwritable account once, acknowledges it, and wri
         },
         stream: "ClientOnboarding/u-sam",
         version: 4,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 4 }],
       },
       afterRechecks: unwritable,
       attempts: ["u-sam"],
@@ -527,9 +537,9 @@ const drainedAfter = Effect.fnUntraced(function* ({ markOnboarded, beforeDrain }
   const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
   const onboardings = Context.get(services, ClientOnboarding);
 
-  yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-  yield* api.AcceptTerms(sam, {}, as("session=sam"));
-  yield* api.Submit(sam, {}, as("session=sam"));
+  yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+  yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+  yield* api.Submit({ userId: sam }, as("session=sam"));
   yield* beforeDrain(onboardings, api);
   yield* settle(platform.control);
   yield* TestClock.adjust("10 minutes");
@@ -554,7 +564,7 @@ const asRecorder = Effect.provideService(AccountResolutionAuthority, "record");
 
 const requireResolution = (onboardings: ClientOnboarding["Service"]) =>
   onboardings
-    .send(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }))
+    .send(RequireAccountResolution.make({ userId: sam, attempt: firstAttempt, reason: "missing-user" }))
     .pipe(asRecorder, Effect.orDie);
 
 const retried = AccountResolutionRequestId.make("retry-1");
@@ -565,7 +575,7 @@ it.effect("starts no account write for a repeated Submit staged behind a write t
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: unwritable,
-      beforeDrain: (_onboardings, api) => api.Submit(sam, {}, as("session=sam")).pipe(Effect.orDie),
+      beforeDrain: (_onboardings, api) => api.Submit({ userId: sam }, as("session=sam")).pipe(Effect.orDie),
     });
 
     expect(result).toStrictEqual({ writes: ["u-sam"], accountWrite: resolutionRequired(firstAttempt), failures: [] });
@@ -577,7 +587,9 @@ it.effect("starts no account write for a staged delivery or recheck whose attemp
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
       beforeDrain: (onboardings) =>
-        onboardings.send(sam, RecheckAccountWrite.make({})).pipe(Effect.andThen(requireResolution(onboardings))),
+        onboardings
+          .send(RecheckAccountWrite.make({ userId: sam }))
+          .pipe(Effect.andThen(requireResolution(onboardings))),
     });
 
     expect(result).toStrictEqual({ writes: [], accountWrite: resolutionRequired(firstAttempt), failures: [] });
@@ -592,7 +604,7 @@ it.effect("starts no account write for a staged delivery whose attempt was aband
         requireResolution(onboardings).pipe(
           Effect.andThen(
             onboardings
-              .send(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: abandoned }))
+              .send(AbandonAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: abandoned }))
               .pipe(asRecorder, Effect.orDie),
           ),
         ),
@@ -614,7 +626,7 @@ it.effect("starts no account write for a staged delivery once its workflow compl
   Effect.gen(function* () {
     const result = yield* drainedAfter({
       markOnboarded: () => Effect.void,
-      beforeDrain: (onboardings) => onboardings.send(sam, CompleteOnboarding.make({ attempt: firstAttempt })),
+      beforeDrain: (onboardings) => onboardings.send(CompleteOnboarding.make({ userId: sam, attempt: firstAttempt })),
     });
 
     expect(result).toStrictEqual({ writes: [], accountWrite: "Completed", failures: [] });
@@ -629,7 +641,7 @@ it.effect("writes a retried account once, for the new attempt, and not for the s
         requireResolution(onboardings).pipe(
           Effect.andThen(
             onboardings
-              .send(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retried }))
+              .send(RetryAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: retried }))
               .pipe(asRecorder, Effect.orDie),
           ),
         ),
@@ -656,13 +668,13 @@ it.effect(
       const read = onboardings.get(sam);
       const settled = settle(platform.control);
 
-      yield* api.StartOnboarding(sam, {}, as("session=sam"));
+      yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
       yield* settled;
       yield* TestClock.adjust("31 days");
       yield* settled;
       const churned = yield* read;
-      const refused = yield* Effect.flip(api.AcceptTerms(sam, {}, as("session=sam")));
-      const resumed = yield* api.StartOnboarding(sam, {}, as("session=sam"));
+      const refused = yield* Effect.flip(api.AcceptTerms({ userId: sam }, as("session=sam")));
+      const resumed = yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
       const afterResume = yield* read;
 
       expect({ churned, refused, resumed: resumed.reply, afterResume }).toStrictEqual({
@@ -750,26 +762,26 @@ it.effect(
               [
                 Effect.flip(
                   onboardings
-                    .send(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" }))
+                    .send(RequireAccountResolution.make({ userId: sam, attempt: firstAttempt, reason: "missing-user" }))
                     .pipe(asWorker),
                 ),
                 Effect.flip(
                   onboardings
-                    .send(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retried }))
+                    .send(RetryAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: retried }))
                     .pipe(asWorker),
                 ),
                 Effect.flip(
                   onboardings
-                    .send(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: abandoned }))
+                    .send(AbandonAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: abandoned }))
                     .pipe(asWorker),
                 ),
               ],
               { concurrency: 1 },
             );
 
-            yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-            yield* api.AcceptTerms(sam, {}, as("session=sam"));
-            yield* api.Submit(sam, {}, as("session=sam"));
+            yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+            yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+            yield* api.Submit({ userId: sam }, as("session=sam"));
             yield* settled;
             yield* TestClock.adjust("2 minutes");
             yield* settled;
@@ -781,7 +793,7 @@ it.effect(
             const required = yield* read;
 
             yield* onboardings
-              .send(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: abandoned }))
+              .send(AbandonAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: abandoned }))
               .pipe(asRecorder, Effect.orDie);
             const onAbandoned = yield* sendAll;
             const abandonedOutcome = yield* read;
@@ -846,9 +858,9 @@ it.effect("fails, rather than acknowledges, a delivery whose resolution the Work
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
     const onboardings = Context.get(services, ClientOnboarding);
 
-    yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-    yield* api.AcceptTerms(sam, {}, as("session=sam"));
-    yield* api.Submit(sam, {}, as("session=sam"));
+    yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+    yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+    yield* api.Submit({ userId: sam }, as("session=sam"));
     yield* settle(platform.control);
     yield* TestClock.adjust("2 minutes");
     yield* settle(platform.control);
@@ -871,12 +883,12 @@ it.effect("keeps retained resolutions after a record-to-retry rollback, and its 
   Effect.gen(function* () {
     const { api, onboardings, writes, failures, settled } = yield* notOnboardableWorld("retry");
 
-    yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-    yield* api.AcceptTerms(sam, {}, as("session=sam"));
-    yield* api.Submit(sam, {}, as("session=sam"));
+    yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+    yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+    yield* api.Submit({ userId: sam }, as("session=sam"));
     yield* requireResolution(onboardings);
     yield* onboardings
-      .send(sam, RetryAccountResolution.make({ attempt: firstAttempt, requestId: retried }))
+      .send(RetryAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: retried }))
       .pipe(asRecorder, Effect.orDie);
     const retained = yield* onboardings.get(sam).pipe(Effect.map(accountWriteOf));
 
@@ -887,8 +899,11 @@ it.effect("keeps retained resolutions after a record-to-retry rollback, and its 
     const refused = yield* Effect.flip(
       onboardings
         .send(
-          sam,
-          RequireAccountResolution.make({ attempt: AccountWriteAttempt.make(secondAttempt), reason: "missing-user" }),
+          RequireAccountResolution.make({
+            userId: sam,
+            attempt: AccountWriteAttempt.make(secondAttempt),
+            reason: "missing-user",
+          }),
         )
         .pipe(Effect.provideService(AccountResolutionAuthority, "retry")),
     );
@@ -941,9 +956,9 @@ it.effect(
           const services = yield* hosted("record", writesUnderRecord);
           const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
 
-          yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-          yield* api.AcceptTerms(sam, {}, as("session=sam"));
-          const receipt = yield* api.Submit(sam, {}, as("session=sam"));
+          yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+          yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+          const receipt = yield* api.Submit({ userId: sam }, as("session=sam"));
           yield* settle(platform.control);
           const state = yield* Context.get(services, ClientOnboarding).get(sam);
 
@@ -957,7 +972,7 @@ it.effect(
       // Domain.InMemory fires a job through the build that armed it (`timer` in @alchemy.run/domain src/InMemory.ts),
       // where Cloudflare fires the stored job into the code deployed now. Arming the same name at the same time from the
       // rebuilt host replaces that timer, so the recheck runs there.
-      yield* onboardings.schedule(sam, RecheckAccountWrite.make({}), {
+      yield* onboardings.schedule(RecheckAccountWrite.make({ userId: sam }), {
         at: DateTime.add(now, { minutes: 2 }),
         commandId: `recheck:${submitted}`,
       });
@@ -991,34 +1006,35 @@ it.effect("with ACCOUNT_RESOLUTION=record, records each transition once, for its
     const tagsOf = ({ events }: { readonly events: ReadonlyArray<Aggregate.EventOf<typeof ClientOnboarding>> }) =>
       Array.map(events, ({ _tag }) => _tag);
 
-    yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-    yield* api.AcceptTerms(sam, {}, as("session=sam"));
-    yield* api.Submit(sam, {}, as("session=sam"));
+    yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+    yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+    yield* api.Submit({ userId: sam }, as("session=sam"));
     yield* settled;
     const required = yield* onboardings.get(sam).pipe(Effect.map(accountWriteOf));
 
-    const retry = RetryAccountResolution.make({ attempt: firstAttempt, requestId: retried });
-    const retriedOnce = yield* onboardings.send(sam, retry, { commandId: "operator:retry-1" }).pipe(asWorker);
-    const resent = yield* onboardings.send(sam, retry, { commandId: "operator:retry-1" }).pipe(asWorker);
+    const retry = RetryAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: retried });
+    const retriedOnce = yield* onboardings.send(retry, { commandId: "operator:retry-1" }).pipe(asWorker);
+    const resent = yield* onboardings.send(retry, { commandId: "operator:retry-1" }).pipe(asWorker);
     yield* settled;
     const requiredAgain = yield* onboardings.get(sam).pipe(Effect.map(accountWriteOf));
 
     const stale = yield* Effect.all(
       [
-        onboardings.send(sam, RequireAccountResolution.make({ attempt: firstAttempt, reason: "missing-user" })),
-        onboardings.send(sam, retry),
-        onboardings.send(sam, AbandonAccountResolution.make({ attempt: firstAttempt, requestId: abandoned })),
+        onboardings.send(RequireAccountResolution.make({ userId: sam, attempt: firstAttempt, reason: "missing-user" })),
+        onboardings.send(retry),
+        onboardings.send(AbandonAccountResolution.make({ userId: sam, attempt: firstAttempt, requestId: abandoned })),
       ],
       { concurrency: 1 },
     ).pipe(asWorker);
 
     const abandonSecond = AbandonAccountResolution.make({
+      userId: sam,
       attempt: AccountWriteAttempt.make(secondAttempt),
       requestId: abandoned,
     });
 
-    const abandonedOnce = yield* onboardings.send(sam, abandonSecond).pipe(asWorker);
-    const abandonedAgain = yield* onboardings.send(sam, abandonSecond).pipe(asWorker);
+    const abandonedOnce = yield* onboardings.send(abandonSecond).pipe(asWorker);
+    const abandonedAgain = yield* onboardings.send(abandonSecond).pipe(asWorker);
     yield* TestClock.adjust("10 minutes");
     yield* settled;
     const final = yield* onboardings.get(sam).pipe(Effect.map(accountWriteOf));
@@ -1116,13 +1132,13 @@ it.effect("mails each due reminder once to the owner's address, and none after t
       send: ({ to, subject }) => Effect.sync(() => ({ messageId: `<m${sent.push({ to, subject })}@test>` })),
     });
 
-    yield* api.StartOnboarding(sam, {}, as("session=sam"));
+    yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
     yield* settled;
     yield* TestClock.adjust("12 hours");
     yield* settled;
     const afterFirst = [...sent];
 
-    const stopped = yield* api.StopReminders(sam, {}, as("session=sam"));
+    const stopped = yield* api.StopReminders({ userId: sam }, as("session=sam"));
     yield* TestClock.adjust("31 days");
     yield* settled;
     const state = yield* onboardings.get(sam);
@@ -1146,7 +1162,7 @@ it.effect("fails a reminder the mail service cannot take yet, so the platform re
       send: () => Effect.fail(MailUnavailable.make({ code: "E_RATE_LIMIT_EXCEEDED" })),
     });
 
-    yield* api.StartOnboarding(sam, {}, as("session=sam"));
+    yield* api.StartOnboarding({ userId: sam }, as("session=sam"));
     yield* settled;
     yield* TestClock.adjust("12 hours");
     yield* settled;
@@ -1187,9 +1203,9 @@ it.effect("runs no scheduled recheck once its test world closes, after a passing
 
         const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
 
-        yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-        yield* api.AcceptTerms(sam, {}, as("session=sam"));
-        yield* api.Submit(sam, {}, as("session=sam"));
+        yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+        yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
+        yield* api.Submit({ userId: sam }, as("session=sam"));
         yield* settle(platform.control);
         yield* finish;
       },
@@ -1213,8 +1229,8 @@ it.effect("runs no scheduled recheck once its test world closes, after a passing
 it.effect("refuses a step out of order with the evidence of the owner's own progress", () =>
   inWorld((api) =>
     Effect.gen(function* () {
-      const terms = yield* Effect.flip(api.AcceptTerms(sam, {}, as("session=sam")));
-      const submit = yield* Effect.flip(api.Submit(sam, {}, as("session=sam")));
+      const terms = yield* Effect.flip(api.AcceptTerms({ userId: sam }, as("session=sam")));
+      const submit = yield* Effect.flip(api.Submit({ userId: sam }, as("session=sam")));
 
       expect({ terms, submit }).toStrictEqual({
         terms: StepNotAllowed.make({ step: "terms", progress: { state: "not-started", next: ["profile"] } }),
@@ -1229,9 +1245,9 @@ it.effect("answers every call without a session with Unauthorized", () =>
     Effect.gen(function* () {
       const failures = yield* Effect.all(
         [
-          Effect.flip(api.SaveProfile(sam, { profile }, anonymous)),
-          Effect.flip(api.AcceptTerms(sam, {}, as("session=revoked"))),
-          Effect.flip(api.Submit(sam, {}, anonymous)),
+          Effect.flip(api.SaveProfile({ userId: sam, profile }, anonymous)),
+          Effect.flip(api.AcceptTerms({ userId: sam }, as("session=revoked"))),
+          Effect.flip(api.Submit({ userId: sam }, anonymous)),
           Effect.flip(api.ClientProgress.get(sam, as("session=revoked"))),
         ],
         { concurrency: 1 },
@@ -1252,8 +1268,8 @@ it.effect("answers AuthenticationUnavailable when the session lookup fails or th
     Effect.gen(function* () {
       const failures = yield* Effect.all(
         [
-          Effect.flip(api.SaveProfile(sam, { profile }, as("session=db-down"))),
-          Effect.flip(api.Submit(sam, {}, as("session=auth-down"))),
+          Effect.flip(api.SaveProfile({ userId: sam, profile }, as("session=db-down"))),
+          Effect.flip(api.Submit({ userId: sam }, as("session=auth-down"))),
           Effect.flip(api.ClientProgress.get(sam, as("session=db-down"))),
         ],
         { concurrency: 1 },
@@ -1273,16 +1289,16 @@ it.effect(
   () =>
     inWorld((api, onboardings) =>
       Effect.gen(function* () {
-        yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+        yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
         const failures = yield* Effect.all(
           [
             Effect.flip(
-              api.SaveProfile(sam, { profile: { displayName: "Alex", countryCode: "DE" } }, as("session=alex")),
+              api.SaveProfile({ userId: sam, profile: { displayName: "Alex", countryCode: "DE" } }, as("session=alex")),
             ),
-            Effect.flip(api.AcceptTerms(sam, {}, as("session=alex"))),
-            Effect.flip(api.Submit(sam, {}, as("session=root"))),
-            Effect.flip(api.AcceptTerms(sam, {}, as("session=root-sam"))),
+            Effect.flip(api.AcceptTerms({ userId: sam }, as("session=alex"))),
+            Effect.flip(api.Submit({ userId: sam }, as("session=root"))),
+            Effect.flip(api.AcceptTerms({ userId: sam }, as("session=root-sam"))),
           ],
           { concurrency: 1 },
         );
@@ -1305,7 +1321,7 @@ it.effect(
 it.effect("refuses another client's read of the owner's workflow", () =>
   inWorld((api) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
       const read = yield* Effect.flip(api.ClientProgress.get(sam, as("session=alex")));
 
@@ -1317,7 +1333,7 @@ it.effect("refuses another client's read of the owner's workflow", () =>
 it.effect("refuses a superadmin's read of another user's workflow, even one named by the superadmin's own id", () =>
   inWorld((api) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
       const reads = yield* Effect.all(
         [
@@ -1337,22 +1353,27 @@ const samsId = ClientCommandId.make("u-sam:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
 it.effect("accepts the owner's own commandId, and a resend under it returns the first reply and records nothing", () =>
   inWorld((api, onboardings) =>
     Effect.gen(function* () {
-      const saved = yield* api.SaveProfile(sam, { profile }, { ...as("session=sam"), commandId: samsId });
+      const saved = yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
+      const resent = yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
 
-      const resent = yield* api.SaveProfile(
-        sam,
-        { profile: { displayName: "Samuel", countryCode: "DE" } },
-        { ...as("session=sam"), commandId: samsId },
-      );
-
-      const accepted = yield* api.AcceptTerms(sam, {}, as("session=sam"));
+      const accepted = yield* api.AcceptTerms({ userId: sam }, as("session=sam"));
       const state = yield* onboardings.get(sam);
 
       const reply = { state: "in-progress", profile, next: ["profile", "terms"] };
 
       expect({ saved, resent, acceptedVersion: accepted.version, state }).toStrictEqual({
-        saved: { reply, stream: "ClientOnboarding/u-sam", version: 1 },
-        resent: { reply, stream: "ClientOnboarding/u-sam", version: 1 },
+        saved: {
+          reply,
+          stream: "ClientOnboarding/u-sam",
+          version: 1,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
+        },
+        resent: {
+          reply,
+          stream: "ClientOnboarding/u-sam",
+          version: 1,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 1 }],
+        },
         acceptedVersion: 2,
         state: ReadyToSubmit.make({
           profile,
@@ -1365,23 +1386,43 @@ it.effect("accepts the owner's own commandId, and a resend under it returns the 
   ),
 );
 
+it.effect("refuses the owner's resend under its commandId with another input, and records nothing", () =>
+  inWorld((api, onboardings) =>
+    Effect.gen(function* () {
+      yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
+
+      const reused = yield* Effect.flip(
+        api.SaveProfile(
+          { userId: sam, profile: { displayName: "Samuel", countryCode: "DE" } },
+          { ...as("session=sam"), commandId: samsId },
+        ),
+      );
+
+      const state = yield* onboardings.get(sam);
+
+      expect({ reused, state }).toStrictEqual({
+        reused: Domain.CommandIdReused.make({ commandId: samsId }),
+        state: NeedsTerms.make({ profile, generation: Generation.make(1), reminders: "active" }),
+      });
+    }),
+  ),
+);
+
 it.effect("refuses another client's replay of the owner's commandId, so it returns no receipt", () =>
   inWorld((api, onboardings) =>
     Effect.gen(function* () {
-      yield* api.SaveProfile(sam, { profile }, { ...as("session=sam"), commandId: samsId });
+      yield* api.SaveProfile({ userId: sam, profile }, { ...as("session=sam"), commandId: samsId });
 
       const replay = yield* Effect.flip(
         api.SaveProfile(
-          sam,
-          { profile: { displayName: "Alex", countryCode: "DE" } },
+          { userId: sam, profile: { displayName: "Alex", countryCode: "DE" } },
           { ...as("session=alex"), commandId: samsId },
         ),
       );
 
       const ownIdOnSamsWorkflow = yield* Effect.flip(
         api.SaveProfile(
-          sam,
-          { profile: { displayName: "Alex", countryCode: "DE" } },
+          { userId: sam, profile: { displayName: "Alex", countryCode: "DE" } },
           { ...as("session=alex"), commandId: ClientCommandId.make("u-alex:0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d") },
         ),
       );
@@ -1411,14 +1452,14 @@ it.effect("refuses a client's send under a scheduled command's id, so the schedu
     const onboardings = Context.get(services, ClientOnboarding);
     const churn = UserId.make("churn");
 
-    yield* api.StartOnboarding(churn, {}, as("session=churn"));
+    yield* api.StartOnboarding({ userId: churn }, as("session=churn"));
     yield* settle(platform.control);
 
     const scheduledIds = ["churn:1", "remind:12h:1", "remind:1w:1", "recheck:1"];
 
     const preempted = yield* Effect.forEach(
       scheduledIds,
-      (commandId) => Effect.flip(api.StopReminders(churn, {}, { ...as("session=churn"), commandId })),
+      (commandId) => Effect.flip(api.StopReminders({ userId: churn }, { ...as("session=churn"), commandId })),
       { concurrency: 1 },
     );
 
@@ -1443,7 +1484,7 @@ it.effect("accepts a commandId only as its client owner's userId, a colon and a 
       const u1 = UserId.make("u-1");
 
       const start = (target: UserId, commandId: string, cookie: string) =>
-        api.StartOnboarding(target, {}, { ...as(cookie), commandId }).pipe(
+        api.StartOnboarding({ userId: target }, { ...as(cookie), commandId }).pipe(
           Effect.map(({ version }) => ({ accepted: version })),
           Effect.catch((error) => Effect.succeed({ refused: error._tag })),
         );
@@ -1514,18 +1555,28 @@ it.effect("deletes the client's own account through its Session, erasing its his
     const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
     const onboardings = Context.get(services, ClientOnboarding);
 
-    yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-    const foreign = yield* Effect.flip(api.DeleteAccount(sam, {}, as("session=alex")));
-    const reply = yield* api.DeleteAccount(sam, {}, as("session=sam-signed-in"));
+    yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+    const foreign = yield* Effect.flip(api.DeleteAccount({ userId: sam }, as("session=alex")));
+    const reply = yield* api.DeleteAccount({ userId: sam }, as("session=sam-signed-in"));
     yield* settle(platform.control);
-    const resent = yield* api.DeleteAccount(sam, {}, as("session=sam-signed-in"));
+    const resent = yield* api.DeleteAccount({ userId: sam }, as("session=sam-signed-in"));
     yield* settle(platform.control);
     const state = yield* onboardings.get(sam);
 
     expect({ foreign, reply, resent, state, calls }).toStrictEqual({
       foreign: OnboardingForbidden.make({}),
-      reply: { reply: { state: "not-started", next: [] }, stream: "ClientOnboarding/u-sam", version: 2 },
-      resent: { reply: { state: "not-started", next: [] }, stream: "ClientOnboarding/u-sam", version: 2 },
+      reply: {
+        reply: { state: "not-started", next: [] },
+        stream: "ClientOnboarding/u-sam",
+        version: 2,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 2 }],
+      },
+      resent: {
+        reply: { state: "not-started", next: [] },
+        stream: "ClientOnboarding/u-sam",
+        version: 2,
+        commits: [{ stream: "ClientOnboarding/u-sam", version: 2 }],
+      },
       state: ClientOnboardingState.cases.Deleted.make({ requestedAt: now, erasedThrough: ErasedThrough.make(2) }),
       calls: ["eraseDeletion u-sam through 2", "deleteAuthUser u-sam"],
     });
@@ -1552,9 +1603,9 @@ it.effect(
       const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
       const onboardings = Context.get(services, ClientOnboarding);
 
-      yield* api.SaveProfile(sam, { profile }, as("session=sam"));
-      const stale = yield* Effect.flip(api.DeleteAccount(sam, {}, as("session=sam-stale")));
-      const unsigned = yield* Effect.flip(api.DeleteAccount(sam, {}, as("session=sam")));
+      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
+      const stale = yield* Effect.flip(api.DeleteAccount({ userId: sam }, as("session=sam-stale")));
+      const unsigned = yield* Effect.flip(api.DeleteAccount({ userId: sam }, as("session=sam")));
       yield* settle(platform.control);
       const state = yield* onboardings.get(sam);
 
@@ -1604,18 +1655,25 @@ it.effect(
       const api = yield* Effect.provideContext(ClientOnboardingApi.clientInProcess, services);
       const onboardings = Context.get(services, ClientOnboarding);
 
-      yield* api.SaveProfile(sam, { profile }, as("session=sam"));
+      yield* api.SaveProfile({ userId: sam, profile }, as("session=sam"));
 
-      const refused = yield* Effect.flip(api.DeleteAccount(sam, {}, { ...as("session=sam-stale"), commandId: samsId }));
+      const refused = yield* Effect.flip(
+        api.DeleteAccount({ userId: sam }, { ...as("session=sam-stale"), commandId: samsId }),
+      );
 
-      const resent = yield* api.DeleteAccount(sam, {}, { ...as("session=sam-signed-in"), commandId: samsId });
+      const resent = yield* api.DeleteAccount({ userId: sam }, { ...as("session=sam-signed-in"), commandId: samsId });
 
       yield* settle(platform.control);
       const state = yield* onboardings.get(sam);
 
       expect({ refused, resent, state, calls }).toStrictEqual({
         refused: ReauthenticationRequired.make({}),
-        resent: { reply: { state: "not-started", next: [] }, stream: "ClientOnboarding/u-sam", version: 2 },
+        resent: {
+          reply: { state: "not-started", next: [] },
+          stream: "ClientOnboarding/u-sam",
+          version: 2,
+          commits: [{ stream: "ClientOnboarding/u-sam", version: 2 }],
+        },
         state: ClientOnboardingState.cases.Deleted.make({ requestedAt: now, erasedThrough: ErasedThrough.make(2) }),
         calls: ["eraseDeletion u-sam through 2", "deleteAuthUser u-sam"],
       });
@@ -1637,19 +1695,19 @@ const served = () => {
 };
 
 const submitRequest =
-  '{"_tag":"Request","id":"1","tag":"Submit","payload":{"target":"u-sam","input":{}},"headers":[]}\n';
+  '{"_tag":"Request","id":"1","tag":"Submit","payload":{"input":{"userId":"u-sam"}},"headers":[]}\n';
 
 const remindRequest =
-  '{"_tag":"Request","id":"1","tag":"RemindClient","payload":{"target":"u-sam","input":{"stage":"12h","generation":1}},"headers":[]}\n';
+  '{"_tag":"Request","id":"1","tag":"RemindClient","payload":{"input":{"userId":"u-sam","stage":"12h","generation":1}},"headers":[]}\n';
 
 const churnRequest =
-  '{"_tag":"Request","id":"2","tag":"ChurnClient","payload":{"target":"u-sam","input":{"generation":1}},"headers":[]}\n';
+  '{"_tag":"Request","id":"2","tag":"ChurnClient","payload":{"input":{"userId":"u-sam","generation":1}},"headers":[]}\n';
 
 const readCarryingCommandIdRequest =
   '{"_tag":"Request","id":"1","tag":"ClientProgress.get","payload":{"key":"u-sam","commandId":"churn:1"},"headers":[]}\n';
 
 const invalidProfileRequest =
-  '{"_tag":"Request","id":"1","tag":"SaveProfile","payload":{"target":"u-sam","input":{"profile":{"displayName":" ","countryCode":"XX"}}},"headers":[]}\n';
+  '{"_tag":"Request","id":"1","tag":"SaveProfile","payload":{"input":{"userId":"u-sam","profile":{"displayName":" ","countryCode":"XX"}}},"headers":[]}\n';
 
 it.live("serves the Api over HTTP, answering 200 with typed replies and failures, and reads ignore a commandId", () =>
   Effect.gen(function* () {
@@ -1672,8 +1730,8 @@ it.live("serves the Api over HTTP, answering 200 with typed replies and failures
     const owner = yield* clientWithCookie("session=sam");
     const stranger = yield* clientWithCookie("session=revoked");
 
-    const saved = yield* owner.SaveProfile(sam, { profile });
-    const unauthorized = yield* Effect.flip(stranger.Submit(sam));
+    const saved = yield* owner.SaveProfile({ userId: sam, profile });
+    const unauthorized = yield* Effect.flip(stranger.Submit({ userId: sam }));
 
     const post = (body: string) =>
       http
@@ -1737,7 +1795,7 @@ it.live("serves no reminder or churn command, so no client can send one", () =>
         )
         .pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
 
-    yield* owner.SaveProfile(sam, { profile });
+    yield* owner.SaveProfile({ userId: sam, profile });
     const remind = yield* post(remindRequest);
     const churn = yield* post(churnRequest);
     const state = yield* onboardings.get(sam);
@@ -1758,7 +1816,7 @@ it.live("serves no reminder or churn command, so no client can send one", () =>
 
 const longestName = String.repeat(64)("a");
 
-const tooLongNameRequest = `{"_tag":"Request","id":"1","tag":"SaveProfile","payload":{"target":"u-sam","input":{"profile":{"displayName":"${longestName}a","countryCode":"MT"}}},"headers":[]}\n`;
+const tooLongNameRequest = `{"_tag":"Request","id":"1","tag":"SaveProfile","payload":{"input":{"userId":"u-sam","profile":{"displayName":"${longestName}a","countryCode":"MT"}}},"headers":[]}\n`;
 
 it.live("saves a 64-character display name and refuses a 65-character one before any handler runs", () =>
   Effect.gen(function* () {
@@ -1778,7 +1836,7 @@ it.live("saves a 64-character display name and refuses a 65-character one before
       ),
     ).pipe(Effect.flatMap((protocol) => Effect.provideContext(ClientOnboardingApi.client, protocol)));
 
-    const saved = yield* owner.SaveProfile(sam, { profile: { displayName: longestName, countryCode: "MT" } });
+    const saved = yield* owner.SaveProfile({ userId: sam, profile: { displayName: longestName, countryCode: "MT" } });
 
     const refused = yield* http
       .execute(

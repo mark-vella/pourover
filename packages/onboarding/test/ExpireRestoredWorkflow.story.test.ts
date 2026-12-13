@@ -48,7 +48,7 @@ const reappliedAt = at("2026-12-01T09:00:00Z");
 const reapplying = Story.provide(CaseReapplyAuthority, "reapply");
 
 const expireRestored = (through: number) =>
-  Story.when(sam, ExpireRestoredWorkflow.make({ through: ErasedThrough.make(through) }));
+  Story.when(ExpireRestoredWorkflow.make({ userId: sam.id, through: ErasedThrough.make(through) }));
 
 const { NotStarted } = ClientOnboardingState.cases;
 

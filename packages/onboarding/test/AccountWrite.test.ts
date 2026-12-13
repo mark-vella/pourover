@@ -76,10 +76,10 @@ describe("AccountWrite redelivered after its recheck fired", () => {
       const onboardings = Context.get(hosted, ClientOnboarding);
 
       yield* onboardings
-        .send(target, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } }))
+        .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
         .pipe(asSam);
-      yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-      const submitted = yield* onboardings.send(target, Submit.make({})).pipe(asSam);
+      yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+      const submitted = yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
       yield* settle(platform.control);
       clock.now = afterSubmit(Duration.minutes(2));
       yield* settle(platform.control);
@@ -140,10 +140,10 @@ describe("AccountWrite deadline", () => {
       const onboardings = Context.get(hosted, ClientOnboarding);
 
       yield* onboardings
-        .send(target, SaveProfile.make({ profile: { displayName: "Sam", countryCode: "MT" } }))
+        .send(SaveProfile.make({ userId: target, profile: { displayName: "Sam", countryCode: "MT" } }))
         .pipe(asSam);
-      yield* onboardings.send(target, AcceptTerms.make({})).pipe(asSam);
-      yield* onboardings.send(target, Submit.make({})).pipe(asSam);
+      yield* onboardings.send(AcceptTerms.make({ userId: target })).pipe(asSam);
+      yield* onboardings.send(Submit.make({ userId: target })).pipe(asSam);
       yield* settle(platform.control);
       yield* TestClock.adjust("49999 millis");
       const failuresAt49999ms = yield* settle(platform.control);

@@ -1,4 +1,4 @@
-import { reifyBoundConfigProvider } from "alchemy/Runtime";
+import { runtimeConfigProvider } from "alchemy/Runtime";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -181,7 +181,7 @@ const resolutionAt = (env: Record<string, string>) =>
       ConfigProvider.ConfigProvider,
       ConfigProvider.orElse(
         ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" }),
-        reifyBoundConfigProvider(ConfigProvider.fromUnknown(env), env),
+        runtimeConfigProvider(ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true })),
       ),
     ),
   );
@@ -265,7 +265,7 @@ it.effect("treats an empty ACCOUNT_WRITE_KEY as no key, failing as misconfigured
 
     const emptyKeyConfig = ConfigProvider.orElse(
       ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" }),
-      reifyBoundConfigProvider(ConfigProvider.fromUnknown(env), env),
+      runtimeConfigProvider(ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true })),
     );
 
     const { result: error, lines } = yield* withLogLines(

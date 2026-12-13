@@ -14,8 +14,7 @@ import { WorkflowExpired } from "./ExpireWorkflow.command.ts";
 export class ExpireRestoredWorkflow extends Domain.Command(
   "ExpireRestoredWorkflow",
   {
-    target: UserId,
-    input: { through: ErasedThrough },
+    input: { userId: UserId, through: ErasedThrough },
     middleware: [CaseReapplyGate],
     events: [WorkflowExpired],
     rejects: [CaseReapplyRefused],

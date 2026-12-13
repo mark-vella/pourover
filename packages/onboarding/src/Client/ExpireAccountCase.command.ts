@@ -22,8 +22,7 @@ export class AccountCaseExpired extends Domain.Event(
 export class ExpireAccountCase extends Domain.Command(
   "ExpireAccountCase",
   {
-    target: UserId,
-    input: { openedSeq: AccountCaseSeq },
+    input: { userId: UserId, openedSeq: AccountCaseSeq },
     events: [AccountCaseExpired],
   },
   {

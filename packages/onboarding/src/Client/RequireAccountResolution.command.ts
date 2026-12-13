@@ -24,8 +24,7 @@ export class AccountResolutionRequired extends Domain.Event(
 export class RequireAccountResolution extends Domain.Command(
   "RequireAccountResolution",
   {
-    target: UserId,
-    input: { attempt: AccountWriteAttempt, reason: AccountUnwritableReason },
+    input: { userId: UserId, attempt: AccountWriteAttempt, reason: AccountUnwritableReason },
     middleware: [AccountResolutionGate],
     events: [AccountResolutionRequired],
     rejects: [AccountResolutionDisabled],

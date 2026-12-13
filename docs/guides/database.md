@@ -345,10 +345,10 @@ Cloudflare row is deleted in the account its `accountId` names, and every
 PlanetScale row in the organization its `organization` names: each must be the
 one the census's login lists (`otherAccount` in `Ownership.ts`), or the destroy
 is refused. A Worker row naming `versionOf` or `previewOf` acts on that script
-(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5605-5688`), which must
+(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5935-6018`), which must
 parse back too, and one naming a dispatch `namespace`, which no stack of ours
 deploys, is refused. The Domain backfill's delete stops a run of its Workflow
-(`@alchemy.run/domain/src/Cloudflare/Backfill.ts:353-368`), whose script the
+(`@alchemy.run/domain/src/Cloudflare/Backfill.ts:388-403`), whose script the
 account lists and which must be a Worker of ours.
 
 The listing fails closed. An object of a type deleted by an id, listed without
@@ -359,7 +359,7 @@ partial teardown names rows whose objects are gone. Some objects of the login's
 own account are left out of a provider's list, read from source: KV namespaces
 in `instant` mode (`@alchemy.run/cloudflare/src/KV/Namespace.ts:235`), Access
 applications missing a field the provider needs
-(`@alchemy.run/cloudflare/src/Access/Application.ts:887`) and PlanetScale's
+(`@alchemy.run/cloudflare/src/Access/Application.ts:889`) and PlanetScale's
 default roles (`@alchemy.run/planetscale/src/Postgres/PostgresRole.ts:415`). A
 corrupt or hand-edited row naming one of those by its id would pass.
 
@@ -379,7 +379,7 @@ names each object and row that is left, and the closing message says which a
 rerun can finish. Clear the cause, such as an outage, and run the same command
 again. It plans only the rows that remain, and a delete of something already
 gone succeeds. An object no state row names a rerun cannot delete: a destroy
-that converges drops every row of its stage (`alchemy/src/Apply.ts:393-399`), so
+that converges drops every row of its stage (`alchemy/src/Apply.ts:394-400`), so
 a row a deploy beside the teardown wrote meanwhile goes too, and its object is
 left with none. Remove such an object by hand; unit D1c's `--delete-orphans`
 will do it.
@@ -451,7 +451,7 @@ may still be running (inferred, not measured): run `pnpm teardown census` again
 later, and only if it still lists the database, turn its protection off in
 PlanetScale and remove it by hand, as the line says. The closing message counts
 it among the objects no state row names, which a rerun cannot delete, because a
-finished destroy drops every row of its stage (`alchemy/src/Apply.ts:393-399`;
+finished destroy drops every row of its stage (`alchemy/src/Apply.ts:394-400`;
 read from source). When the destroy ran, it then takes the census of `prod`,
 which reads the flag back from PlanetScale's list. After `not confirmed` the run
 exits non-zero: 130 when a signal stopped it, with no census, and 1 otherwise,
@@ -484,24 +484,27 @@ die.
 PlanetScale's `deletionProtection: true` on the database, which PlanetScale
 checks on a delete. It also decorates the database with
 `RemovalPolicy.protect()`, and `src/composeAuth.ts` decorates the Onboarding
-Worker, its backfill Workflow and its backfill run with it on `prod` only. A
-deploy stores the policy on each row, and Alchemy refuses a whole plan that
-would delete or replace a protected row, before anything is applied
-(`alchemy/src/RemovalPolicy.ts:112-147`, `alchemy/src/Plan.ts:2674-2716`). So a
+Worker, its backfill Workflow, its backfill run and, since beta.88, its Domain
+migration Workflow `AlchemyDomainMigrationEu` with it on `prod` only. A deploy
+stores the policy on each row, and Alchemy refuses a whole plan that would
+delete or replace a protected row, before anything is applied
+(`alchemy/src/RemovalPolicy.ts:112-151`, `alchemy/src/Plan.ts:2705-2753`). So a
 plain `alchemy destroy --stage prod` now stops before its first delete. Before
 this guard, on 13 November, a plain destroy deleted 11 of 13 resources, the
 Onboarding Worker and its Durable Objects included, before PlanetScale's flag
 stopped it at the database. `prod-protection.test.ts` deploys `prod`'s program
-in memory and shows both: refused with the policy, 11 of 13 without it. A deploy
-that would replace one of the protected rows, or that no longer declares one, is
-refused the same way. To replace or drop one on purpose, deploy it without
-`protect()` first. The guard holds from the first `prod` deploy that carries it;
-a row stored before it has no policy.
+in memory and shows both: refused with the policy, and 12 of its 14 rows deleted
+without it on beta.88, which adds the migration Workflow's row
+(`apps/infra/test/node/prod-protection.test.ts:176-182`, measured on
+2026-12-08). A deploy that would replace one of the protected rows, or that no
+longer declares one, is refused the same way. To replace or drop one on purpose,
+deploy it without `protect()` first. The guard holds from the first `prod`
+deploy that carries it; a row stored before it has no policy.
 
 **When a `prod` teardown stops halfway.** Every row the destroy never reached
 keeps its `protect` policy, so a plain destroy is still refused while one
 remains. A row Alchemy began deleting is stored `deleting` with the policy the
-lifted plan read, `destroy` (`alchemy/src/Apply.ts:2316-2327`). When that row is
+lifted plan read, `destroy` (`alchemy/src/Apply.ts:2329-2340`). When that row is
 the database's, a plain destroy plans its delete; PlanetScale's own protection,
 which `teardown prod` turned back on on every ending it could act on, is then
 what refuses it (`deleteUnprotectedDatabase`,
@@ -510,11 +513,11 @@ with the name it asks for: it lifts what is still protected, deletes what is
 left, and takes the census.
 
 A deploy of `prod` does not turn PlanetScale's flag on. It stores each row's
-declared policy again (`alchemy/src/Apply.ts:733-765`), but the database
+declared policy again (`alchemy/src/Apply.ts:734-766`), but the database
 provider's `diff` answers `noop` when its props are unchanged
 (`@alchemy.run/planetscale/src/Postgres/PostgresDatabase.ts:233-288`), and only
 its `reconcile` sends the flag (`:388`). A row stored `deleting` is planned as a
-create (`alchemy/src/Plan.ts:2156-2167`), whose `reconcile` does send it. That
+create (`alchemy/src/Plan.ts:2187-2198`), whose `reconcile` does send it. That
 is why `teardown prod` turns the flag on itself, and `teardown protect` is the
 repair.
 
@@ -534,7 +537,7 @@ The first time:
 - whether `teardown stage` can hold every stack's plan open before its first
   apply. The Cloudflare store takes no lease (none in
   `@alchemy.run/cloudflare/src/StateStore`; the bucket stores take one per stack
-  and stage, `alchemy/src/State/BucketState.ts:22-40`), so it should;
+  and stage, `alchemy/src/State/BucketState.ts:29-47`), so it should;
 - whether the census's scan lists each object with the id its provider deletes
   it by (`deleteKeys` in `AccountListing.ts`), as the providers' list code
   reads; a listed object without it makes the census incomplete and refuses
@@ -573,9 +576,9 @@ The first time:
 - whether the next ordinary `prod` deploy after this release passes the
   `protect` check, as the source says it should: a Worker is replaced only on an
   account, namespace, version, preview or explicit-name change
-  (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:4739-4785`), and the
+  (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:4848-4894`), and the
   backfill run's `diff` never answers `replace`
-  (`@alchemy.run/domain/src/Cloudflare/Backfill.ts:217-223`).
+  (`@alchemy.run/domain/src/Cloudflare/Backfill.ts:241-247`).
 
 **Census.** `pnpm teardown census` lists what this repository's stacks hold in
 the account, by stage, and the PlanetScale deletion protection of every database
@@ -652,7 +655,7 @@ and deletes nothing in the account. Its own calls only list and read. Opening
 Alchemy's state store runs each write as a task: deploying a missing store,
 upgrading an outdated one, and logging in to it, which uploads a probe script to
 the store's Worker to read its token
-(`@alchemy.run/cloudflare/src/StateStore/State.ts:594-627`). The census refuses
+(`@alchemy.run/cloudflare/src/StateStore/State.ts:640-673`). The census refuses
 every task (`tools/teardown/src/ReadOnly.ts`) and reports the store incomplete
 instead. Alchemy prints its own "not found; deploying it." line just before that
 refusal. Outside any task, Alchemy may still refresh the profile's expired
@@ -662,16 +665,16 @@ does.
 
 Alchemy logs in to the store when this machine holds no usable cached store
 login for the profile, and it caches that login only outside CI
-(`@alchemy.run/cloudflare/src/StateStore/State.ts:640-650`). The census then
+(`@alchemy.run/cloudflare/src/StateStore/State.ts:686-696`). The census then
 reports itself incomplete and names what clears it: run
 `pnpm --filter @pourover/infra exec alchemy state ls --backend cloudflare` once
 on that machine, outside CI, with the census's `--profile` if it has one, and
 run the census again. That command logs in by uploading a short-lived probe
 script to the account (`EdgeSession.ts:118-122` in `@alchemy.run/cloudflare`)
 and caches the login. If the store is out of date, it then asks to upgrade it,
-with yes as the default answer (`alchemy/src/State/Provisioning.ts:82-87`), and
-yes upgrades the account's shared state store in place. A census in CI cannot
-complete. A store that is missing or out of date names
+with yes as the default answer (`alchemy/src/State/Provisioning.ts:101-106`),
+and yes upgrades the account's shared state store in place. A census in CI
+cannot complete. A store that is missing or out of date names
 `alchemy state bootstrap --backend cloudflare` the same way. It deploys the
 account's shared state store when there is none, and upgrades it in place when
 it is out of date (`StateStore/State.ts:250-277`). The census itself changes
@@ -681,8 +684,8 @@ expired login, is printed with its cause.
 Some objects are dropped inside a provider's own list, where the census cannot
 see them. R2 reads a `Forbidden` answer as no buckets (`R2/Bucket.ts:1318-1325`
 in `@alchemy.run/cloudflare`). Access skips an incomplete application
-(`Access/Application.ts:887`). The Worker list skips a script without an id
-(`Workers/WorkerProvider.ts:4699-4700`). The sending subdomain list skips a zone
+(`Access/Application.ts:889`). The Worker list skips a script without an id
+(`Workers/WorkerProvider.ts:4808-4809`). The sending subdomain list skips a zone
 that answers `Forbidden` (`Email/SendingSubdomain.ts:167`). PlanetScale's branch
 list reads a database's `NotFound` as no branches
 (`@alchemy.run/planetscale/src/Branch.ts:259`), and its role list reads a branch
@@ -740,8 +743,9 @@ reads each snapshot at `./${path}`
 stack with existing migrations fails with `DrizzleKitFailed` and an ENOENT on
 `.//tmp/alchemy-drizzle-…/snapshot.json` (measured on unpatched beta.86 for
 `Pourover` `prod` on 2026-11-13; beta.85 takes the same path, inferred from
-source). `patches/@alchemy.run__drizzle@2.0.0-beta.87.patch` hands `up` the
-folder relative to the working directory (`Schema.ts:428-430`, as patched).
+source; beta.88 carries the same code).
+`patches/@alchemy.run__drizzle@2.0.0-beta.88.patch` hands `up` the folder
+relative to the working directory (`Schema.ts:428-430`, as patched).
 `AGENTS.md`, "Patched dependencies", gives its guard and retirement condition.
 `pnpm --filter @pourover/infra run plan --stage prod`, with `MAIL_FROM` set,
 shows whether a database stage plans, without deploying.

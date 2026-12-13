@@ -122,10 +122,12 @@ const ObservedPlatform = Layer.effect(
     const { observe } = yield* Recorder;
 
     return Platform.of({
+      keys: real.keys,
       model: (model) =>
         Effect.map(real.model(model), (host) => ({
           ...host,
-          // The host names each class after its model (@alchemy.run/domain src/Cloudflare/index.ts:270-271).
+          // A label per block: the model's one class, `<Model>.Domain`, names each block's object `<label>/<key>`
+          // (@alchemy.run/domain src/Cloudflare/Version.ts:3-12).
           aggregate: (aggregate, kit) =>
             host.aggregate(aggregate, {
               ...kit,
@@ -196,6 +198,10 @@ const ObservedEngine = Layer.effect(
 
 const OBSERVED_START = "Counters.MirrorFirstWorkflow";
 
+// The model's one class holds the workflow's run objects too, and only a workflow route's instance has `start`
+// (`listedRuns` in @alchemy.run/domain src/Cloudflare/index.ts:291-326). The Counters model has one workflow.
+const OBSERVED_CLASS = "Counters.Domain";
+
 const withObservedStart = (
   exported: Cloudflare.DurableObjectExport,
   observe: Recorder["Service"]["observe"],
@@ -234,7 +240,7 @@ const ObservedWorker = Layer.effect(
     const observedExport: typeof worker.export = (name, value) =>
       worker.export(
         name,
-        name === OBSERVED_START && Cloudflare.isDurableObjectExport(value) ? withObservedStart(value, observe) : value,
+        name === OBSERVED_CLASS && Cloudflare.isDurableObjectExport(value) ? withObservedStart(value, observe) : value,
       );
 
     return new Proxy(worker, {

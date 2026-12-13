@@ -26,6 +26,7 @@
     "@alchemy.run/drizzle": "catalog:runtime",
     "@alchemy.run/github": "catalog:runtime",
     "@alchemy.run/planetscale": "catalog:runtime",
+    "@distilled.cloud/cloudflare": "catalog:runtime",
     "@effect/platform-node": "catalog:runtime",
     "@pourover/auth": "workspace:*",
     "@pourover/backend": "workspace:*",

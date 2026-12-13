@@ -167,7 +167,9 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
     });
   });
 
-  it("describe every Api, every operation and every error response, but Domain's own ConsistencyTimeout", () => {
+  it("describe every Api, every operation and every error response, but Domain's own ConsistencyTimeout and CommandIdReused", () => {
+    const domainOwn = [Domain.ConsistencyTimeout.identifier, Domain.CommandIdReused.identifier];
+
     const blankApis = Array.filter(documents, ({ spec }) => !isMessage(spec.info.description ?? ""));
 
     const published = Array.flatMap(documents, ({ spec }) => operationsOf(spec));
@@ -179,15 +181,17 @@ describe("the committed OpenAPI documents of the onboarding Apis", () => {
         const parts = status === "200" ? [] : String.split(" | ")(description);
 
         return Array.map(
-          Array.filter(parts, (part) => part !== Domain.ConsistencyTimeout.identifier && !isMessage(part)),
+          Array.filter(parts, (part) => !Array.contains(domainOwn, part) && !isMessage(part)),
           (part) => `${operation.operationId} ${status} ${part}`,
         );
       }),
     );
 
-    // A View read that waits for a write adds Domain's own View.ConsistencyTimeout (@alchemy.run/domain/src/
-    // ReadRpcs.ts:84-86), declared without a description (@alchemy.run/domain/src/View.ts:33-41), so the generator
-    // names it by its identifier. packages/onboarding/test/descriptions.test.ts lets the same class through.
+    // A View read that waits for a write and every command add Domain's own View.ConsistencyTimeout
+    // (@alchemy.run/domain/src/ReadRpcs.ts:90-91, Command.ts:348), and every command adds CommandIdReused
+    // (Command.ts:94-96). Both are declared without a description (@alchemy.run/domain/src/View.ts:39-47), so the
+    // generator names each by its identifier. packages/onboarding/test/descriptions.test.ts lets the same classes
+    // through.
     expect({
       apis: Array.map(blankApis, ({ apiName }) => apiName),
       operations: Array.map(blankOperations, ({ operation }) => operation.operationId),

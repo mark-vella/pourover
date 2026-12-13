@@ -21,7 +21,10 @@ page does not repeat it. All of them are bullets of "Contract evolution" unless 
    condition that ends the old form beside the code that accepts it.
 
 3. **Keep events append-only.** Read "Domain events are append-only". A new event, or a new optional field, follows
-   step 2 too.
+   step 2 too. A scheduled command is stored too: its job is decoded with the running command's schema when it fires,
+   so a new required field makes every job stored before it fail and retry forever. Read "The beta.88 upgrade moves
+   the instance id into the command's input", which took that on purpose while nothing was deployed and names the
+   decode-only default that would have read the old jobs.
 
 4. **Pin what the previous release wrote.** For a new state case or reply value, commit fixtures encoded by the previous
    release, as `packages/onboarding/test/fixtures/pre-<change>/fixtures.json` in the shape of `ReleaseFixtures`

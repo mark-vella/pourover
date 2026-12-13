@@ -179,7 +179,7 @@ test(
     const watched = yield* Ref.make<ReadonlyArray<string>>([]);
 
     yield* client
-      .SaveProfile(target, { profile })
+      .SaveProfile({ userId: target, profile })
       .pipe(
         Effect.retry({ while: Predicate.isTagged("RpcClientError"), schedule: Schedule.spaced("1 second"), times: 30 }),
       );
@@ -189,17 +189,17 @@ test(
       Effect.forkScoped,
     );
 
-    yield* client.AcceptTerms(target);
+    yield* client.AcceptTerms({ userId: target });
 
-    const first = yield* client.Submit(target);
-    yield* client.Submit(target);
+    const first = yield* client.Submit({ userId: target });
+    yield* client.Submit({ userId: target });
 
     yield* Ref.get(watched).pipe(
       Effect.repeat({ schedule: Schedule.spaced("200 millis"), until: Array.contains("ResolutionRequired") }),
       Effect.timeout("30 seconds"),
     );
 
-    const submittedAfterResolution = yield* client.Submit(target);
+    const submittedAfterResolution = yield* client.Submit({ userId: target });
     const submitExitFrames = Array.flatMap(frames, exits);
 
     const freshClient = yield* clientAs(url, target, []);

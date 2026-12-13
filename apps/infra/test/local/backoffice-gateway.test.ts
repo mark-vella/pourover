@@ -544,19 +544,7 @@ test(
     );
 
     const onboardingObjects = yield* Effect.forEach(
-      [
-        "Onboarding.ClientOnboardingAggregate",
-        "Onboarding.AccountWritePolicy",
-        "Onboarding.RemindersPolicy",
-        "Onboarding.ReminderDeliveryPolicy",
-        "Onboarding.AccountCaseRetentionPolicy",
-        "Onboarding.AccountCaseAlertsPolicy",
-        "Onboarding.CaseErasurePolicy",
-        "Onboarding.ClientProgressView",
-        "Onboarding.ClientProgressViewRun",
-        "Onboarding.DomainDirectory",
-        "CaseErasureLedger",
-      ],
+      ["Onboarding.Domain", "CaseErasureLedger"],
       (namespace) => durableObjectFiles(`${onboardingWorker}-${namespace}`),
       { concurrency: 1 },
     );
@@ -615,26 +603,13 @@ test(
           domain: null,
           routes: [],
           services: ["Auth"],
-          // Domain names its classes after their model, gives a view a class for its keys and one for its backfill run,
-          // and adds the model's directory (`consumerClass` and `runClass` in
-          // repos/alchemy/packages/domain/src/DurableObjects.ts:286-295).
-          durableObjects: [
-            "CaseErasureLedger",
-            "Onboarding.AccountCaseAlertsPolicy",
-            "Onboarding.AccountCaseRetentionPolicy",
-            "Onboarding.AccountWritePolicy",
-            "Onboarding.CaseErasurePolicy",
-            "Onboarding.ClientOnboardingAggregate",
-            "Onboarding.ClientProgressView",
-            "Onboarding.ClientProgressViewRun",
-            "Onboarding.DomainDirectory",
-            "Onboarding.ReminderDeliveryPolicy",
-            "Onboarding.RemindersPolicy",
-          ],
+          // Domain keeps every object of the model, its views' runs and its directory included, in one class named after
+          // the model (`@alchemy.run/domain/src/Cloudflare/Version.ts:3-12`).
+          durableObjects: ["CaseErasureLedger", "Onboarding.Domain"],
           plainText: [],
         },
       ],
-      onboardingObjects: [[], [], [], [], [], [], [], [], [], [], []],
+      onboardingObjects: [[], []],
     });
 
     const sentinels = [ownerCookie, ownerAssertion, freshOwner.cookie, password];
