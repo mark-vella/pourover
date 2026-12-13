@@ -22,7 +22,7 @@ import { AuthSession, InvalidCredentials, PasswordRejected } from "../../service
 import { EmailField, PasswordField, RequestPasswordReset, ResetPassword, SendMagicLink, SignIn } from "./command.ts";
 import { LoginPage, LoginPageNoDeps } from "./LoginPage.ts";
 import { LoginPageMessage } from "./message.ts";
-import { AuthProblem, initModel } from "./model.ts";
+import { AuthProblem, Mode, Submission, initModel } from "./model.ts";
 
 const { label, role } = HtmlLocator;
 
@@ -233,6 +233,111 @@ describe("password reset", () => {
         .toHaveText("Sign-in is unavailable right now. Try again in a moment.")
         .expect(role("button", { name: "Set new password" }))
         .toHaveAttribute(ariaDisabled, false);
+    }),
+  );
+});
+
+/** The field `labelText` names is invalid: it carries `aria-invalid` and points at its description, which says `message`. */
+const showsFieldError =
+  (labelText: string, id: string, message: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": "true", "aria-describedby": `${id}-description` })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toHaveText(message);
+
+const showsNoFieldError =
+  (labelText: string, id: string) =>
+  <S extends HtmlScene.Steps.Any>(s: S): S =>
+    s
+      .expect(label(labelText))
+      .toHaveAttributes({ "aria-invalid": false, "aria-describedby": false })
+      .expect(Locator.attr("id", `${id}-description`))
+      .toBeAbsent();
+
+describe("login field errors", () => {
+  const signUp = UiStruct.evolve(initModel(), { mode: Mode.SignUp() });
+
+  const choosing = UiStruct.evolve(initModel(), { mode: Mode.ChooseNewPassword({ token: redactResetToken("t0ken") }) });
+
+  it.effect.each([
+    { model: initModel(), field: "Email", id: "email", invalid: "", message: "Email is required" },
+    { model: initModel(), field: "Email", id: "email", invalid: "sam@", message: "Please enter a valid email" },
+    { model: initModel(), field: "Password", id: "password", invalid: "", message: "Password is required" },
+    { model: signUp, field: "Name", id: "name", invalid: "", message: "Name is required" },
+    { model: signUp, field: "Email", id: "email", invalid: "sam", message: "Please enter a valid email" },
+    { model: signUp, field: "Password", id: "password", invalid: "short", message: "Must be at least 8 characters" },
+    {
+      model: choosing,
+      field: "New password",
+      id: "password",
+      invalid: "short",
+      message: "Must be at least 8 characters",
+    },
+  ] as const)('$field given "$invalid" says $message', ({ model, field, id, invalid, message }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model)
+        .type(label(field), invalid)
+        .pipe(showsFieldError(field, id, message));
+    }),
+  );
+
+  it.effect.each([
+    { model: initModel(), field: "Email", id: "email", valid: "sam@example.com" },
+    { model: initModel(), field: "Password", id: "password", valid: "x" },
+    { model: signUp, field: "Name", id: "name", valid: "Sam" },
+    { model: signUp, field: "Password", id: "password", valid: "correct horse" },
+    { model: choosing, field: "New password", id: "password", valid: "correct horse" },
+  ] as const)('$field given "$valid" after a blank shows no error', ({ model, field, id, valid }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model).type(label(field), "").type(label(field), valid).pipe(showsNoFieldError(field, id));
+    }),
+  );
+});
+
+describe("login notices", () => {
+  const typed = UiStruct.evolve(initModel(), { email: Valid({ value: "sam@example.com" }) });
+
+  it.effect.each([
+    {
+      model: UiStruct.evolve(typed, {
+        mode: Mode.SignUp(),
+        submission: Submission.Failed({ problem: AuthProblem.SignUpRejected() }),
+      }),
+      role: "alert",
+      text: "Check your name, email and password",
+    },
+    {
+      model: UiStruct.evolve(typed, {
+        mode: Mode.SignUp(),
+        submission: Submission.SentVerification({ email: "sam@example.com" }),
+      }),
+      role: "status",
+      text: "Check sam@example.com for a link to verify your account.",
+    },
+    {
+      model: UiStruct.evolve(typed, { submission: Submission.SentMagicLink({ email: "sam@example.com" }) }),
+      role: "status",
+      text: "Check sam@example.com for a sign-in link.",
+    },
+    {
+      model: UiStruct.evolve(initModel(), {
+        mode: Mode.ChooseNewPassword({ token: redactResetToken("t0ken") }),
+        submission: Submission.Failed({ problem: AuthProblem.PasswordRejected() }),
+      }),
+      role: "alert",
+      text: "Choose a password of 8 to 128 characters",
+    },
+  ] as const)("shows $text as its one $role region", ({ model, role: shownRole, text }) =>
+    Effect.gen(function* () {
+      const s = yield* scene;
+
+      s.given(model).expect(role(shownRole)).toHaveText(text);
     }),
   );
 });

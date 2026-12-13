@@ -93,10 +93,9 @@
               "@effect/ui/html/testing",
               "@effect/ui/html/testing/**",
               "@effect/vitest",
-              "vitest",
-              "foldkit/fieldValidation"
+              "vitest"
             ],
-            "message": "Tests may add Effect UI's test harness, @effect/vitest, vitest and, while the Foldkit comparison lasts, foldkit/fieldValidation."
+            "message": "Tests may add Effect UI's test harness, @effect/vitest and vitest."
           }
         ]
       }

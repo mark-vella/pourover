@@ -23,7 +23,7 @@ import type { Session } from "@pourover/onboarding/Session.middleware";
 import { App, appProps } from "./App.ts";
 import { ApplicationRouter } from "./router.ts";
 import { AuthSession, type AuthSessionService } from "./service/AuthSession.ts";
-import { Onboarding } from "./service/Onboarding.ts";
+import { Onboarding, type OnboardingService } from "./service/Onboarding.ts";
 import { clientOnInMemory, sam, samActor, signedInAsSam, signedInAt, signedOut } from "./testing/hostedOnboarding.ts";
 
 type OnboardingClient = typeof ClientOnboardingApi.Client.Service;
@@ -95,13 +95,18 @@ const services = (
   current: AuthSessionService["current"],
   session: Layer.Layer<Session> = signedInAsSam,
   signOut: Option.Option<Deferred.Deferred<void>> = Option.none(),
+  start: (started: ReturnType<OnboardingService["start"]>) => ReturnType<OnboardingService["start"]> = (started) =>
+    started,
 ) =>
   Layer.mergeAll(
     authSession(
       current,
       Option.match(signOut, { onNone: () => Effect.void, onSome: (answered) => Deferred.await(answered) }),
     ),
-    Layer.effect(Onboarding, Onboarding.make).pipe(Layer.provideMerge(hosted(session, signOut))),
+    Layer.effect(
+      Onboarding,
+      Effect.map(Onboarding.make, (real) => ({ ...real, start: (input) => start(real.start(input)) })),
+    ).pipe(Layer.provideMerge(hosted(session, signOut))),
   ).pipe(Layer.provideMerge(Layer.effect(WatchRuns, Queue.unbounded<string>())));
 
 /** Mounts the app at `path` in this document, as the entry does, on the app's own browser Router. */
@@ -259,7 +264,12 @@ describe("the progress watch", () => {
         afterwards: Option.none(),
         path: "/login",
       });
-    }).pipe(Effect.scoped, within(services(signedIn, signedOut))),
+    }).pipe(
+      Effect.scoped,
+      within(
+        services(signedIn, signedOut, Option.none(), () => Effect.succeed({ state: "not-started", next: ["profile"] })),
+      ),
+    ),
   );
 
   it.live("a click on the link to the page already shown adds no history entry", () =>

@@ -21,6 +21,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { ClientOnboardingApi } from "@pourover/onboarding/ClientOnboardingApi.api";
 import { OnboardingForbidden } from "@pourover/onboarding/OnboardingForbidden.rejection";
+import type { Progress } from "@pourover/onboarding/Progress";
 import { type Session, AuthenticationUnavailable as SessionUnavailable } from "@pourover/onboarding/Session.middleware";
 
 import { App, appProps } from "./App.ts";
@@ -190,6 +191,9 @@ const onboardingHeading = role("heading", { name: "Tell us about you" });
 
 const signInHeading = role("heading", { name: "Sign In" });
 
+/** A start's reply, for a test that lets the start succeed while the session refuses everything else. */
+const startReply: Progress = { state: "not-started", next: ["profile"] };
+
 const remindersOff = "Reminder emails are off.";
 
 const expiredLink =
@@ -324,6 +328,20 @@ describe("landing", () => {
     }).pipe(within(world("/account", { ...signedIn, start: () => Effect.fail(landing.failure) }))),
   );
 
+  it.effect("a signed-in visit to /account whose start finds the session lost lands on the login page", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(signInHeading).toExist();
+      yield* TestHost.settle;
+
+      const starts = yield* callsOf("start");
+      const at = yield* currentUrl;
+
+      expect({ url: at, starts: starts.length }).toStrictEqual({ url: "/login", starts: 1 });
+    }).pipe(within(world("/account", signedIn, withoutSession))),
+  );
+
   it.effect("a signed-out visit to the stop link keeps the stop through the login page and the sign-in", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, appProps);
@@ -428,6 +446,36 @@ describe("landing", () => {
         Option.none(),
       ]);
     }).pipe(within(Router.memory({ routes: ApplicationRoute, url: "/" }))),
+  );
+});
+
+describe("document title", () => {
+  it.effect.each([
+    { url: "/", session: "signed out", shows: role("heading", { name: "Welcome to Pourover" }), title: "Pourover" },
+    { url: "/login", session: "signed out", shows: signInHeading, title: "Login | Pourover" },
+    {
+      url: "/reset-password?token=Rk8sWz4y",
+      session: "signed out",
+      shows: role("heading", { name: "Choose a new password" }),
+      title: "ResetPassword | Pourover",
+    },
+    { url: "/missing", session: "signed out", shows: shown(notFound("/missing")), title: "NotFound | Pourover" },
+    { url: "/onboarding", session: "signed in", shows: onboardingHeading, title: "Onboarding | Pourover" },
+    {
+      url: "/account",
+      session: "signed in",
+      shows: shown("Signed in as sam@example.com"),
+      title: "Account | Pourover",
+    },
+    { url: "/missing", session: "signed in", shows: shown(notFound("/missing")), title: "NotFound | Pourover" },
+  ] as const)("$url, $session, is titled $title", ({ url, session, shows, title }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps);
+
+      yield* play.expect(shows).toExist();
+
+      expect(play.root.head().title).toBe(title);
+    }).pipe(within(world(url, session === "signed in" ? signedIn : signedOut))),
   );
 });
 
@@ -683,7 +731,7 @@ describe("in the app", () => {
         const at = yield* currentUrl;
 
         expect({ url: at, watches }).toStrictEqual({ url: "/login", watches: ["watch", "watch ended"] });
-      }).pipe(within(world("/onboarding", signedIn, withoutSession))),
+      }).pipe(within(world("/onboarding", { ...signedIn, start: () => Effect.succeed(startReply) }, withoutSession))),
   );
 
   it.effect(

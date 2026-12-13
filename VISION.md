@@ -1,9 +1,10 @@
 # Vision
 
 Pourover is a starter for the C.A.F.E. stack: Cloudflare, Alchemy, Foldkit and
-Effect. It ships one working product slice, email sign-in and a durable client
-onboarding (`README.md`). The repository has no `LICENSE` file, and the owner
-has not yet said which licence its code takes; `package.json` names MIT.
+Effect. Foldkit joined Effect, and the web apps use its successor, Effect UI. It
+ships one working product slice, email sign-in and a durable client onboarding
+(`README.md`). The repository has no `LICENSE` file, and the owner has not yet
+said which licence its code takes; `package.json` names MIT.
 
 It runs on PlanetScale Postgres through Hyperdrive (`tmp/ARCHITECTURE_PLAN.md`,
 "Database decision"). The Postgres database runs in Frankfurt, and the
@@ -25,7 +26,7 @@ On 2026-11-17 the owner set what "aligned with rat-stack" means for Pourover:
 the same method (schema contracts, adapters outside the domain, a fence that
 refuses, proof a reader can find), the same rule that durable state lives in an
 Alchemy Domain model, and the same front door (a README with day-one steps, a
-vision, a licence and a short rules file). Foldkit Blocks stay his choice. Today
+vision, a licence and a short rules file). Effect UI stays his choice. Today
 there is no `LICENSE` file, `AGENTS.md` is not short, and users and sessions
 live in Postgres through Better Auth. He decided the same day that `AGENTS.md`
 is to be split into four files whose size may only fall.

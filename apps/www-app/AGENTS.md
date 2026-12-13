@@ -36,8 +36,7 @@ sections below add what this app needs on top of them.
 - **Tests.** `src/App.play.test.ts` drives the whole app on Effect UI's test
   host over the real onboarding model (`src/testing/hostedOnboarding.ts`);
   `src/App.browser.test.ts` mounts it on the browser host in happy-dom for the
-  progress watch and the reset token; `src/golden.test.ts` compares every screen
-  state's markup and title with the files under `src/testing/golden/`.
+  progress watch and the reset token.
 
 ## What this app adds to the backoffice's departures
 
@@ -85,20 +84,21 @@ sections below add what this app needs on top of them.
     and a path that starts with `//` open the 404 page.
   - The 404 names its path decoded and without a trailing slash.
   - An empty token prints back with its key: `/reset-password?token=` stays as
-    written, where the Foldkit routes printed `/reset-password`.
+    written, where the routes before Effect UI printed `/reset-password`.
   - A path that does not decode, such as `/%zz`, shows in the address bar as
     written escaped, `/%25zz`, because `src/router.ts` makes it readable first;
     the 404 still names `/%zz` (`src/App.play.test.ts`). A broken reset path
     keeps its search, the token included, in the address, because `readableHref`
-    escapes only the path; the Foldkit app kept it too, because only a
+    escapes only the path; the app before Effect UI kept it too, because only a
     `ResetPassword` route cleared it (`src/App.play.test.ts`, "a reset link
     whose path does not decode opens the 404 and keeps its token in the
     address").
-- **Navigation differs from the Foldkit app in three ways.** Each is accepted.
+- **Navigation differs from the app before Effect UI in three ways.** Each is
+  accepted.
   - A start that failed while the client landed off the onboarding route is
     retried by the onboarding page's own start when the page is first placed, so
-    the client sees the working screen, not the failed one; the Foldkit app sent
-    one start and showed its failure on the onboarding page
+    the client sees the working screen, not the failed one; the app before
+    Effect UI sent one start and showed its failure on the onboarding page
     (`src/App.play.test.ts`, "a start that failed on the account page is retried
     when onboarding first opens, which shows the profile form").
   - An in-app link to a path the routes cannot read is a full page load, so the
@@ -108,8 +108,9 @@ sections below add what this app needs on top of them.
     page load, which the app's Router makes readable"). None of the app's own
     links is such a path.
   - A click on a link to the page already shown adds no history entry, as the
-    browser treats a link to the address it shows; the Foldkit app pushed a
-    second entry (`repos/effect-ui/packages/ui/src/Router.ts:2236-2241`;
+    browser treats a link to the address it shows; the app before Effect UI
+    pushed a second entry
+    (`repos/effect-ui/packages/ui/src/Router.ts:2236-2241`;
     `src/App.browser.test.ts`, "a click on the link to the page already shown
     adds no history entry").
 - **A hot reload restarts the pages.** In development a hot reload saves state

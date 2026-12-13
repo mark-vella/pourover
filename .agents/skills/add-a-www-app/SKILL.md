@@ -67,9 +67,10 @@ every file it added, and `git show --stat f596c52b8b` what its move to Effect UI
    `pnpm --filter @pourover/infra exec vitest run test/build/built-websites.test.ts test/build/stack-coverage.test.ts`.
 
 9. **Test it beside the code.** `<Component>.story.test.ts` and `.scene.test.ts`, and `.play.test.ts` for components
-   working together, as `EFFECT_UI.md` keeps them. Give the app's `src/` an area in `tools/proof/src/ProofPlan.ts`,
-   as `apps/www-backoffice/src/` has under `backoffice`; a test file no area owns fails the plan check. Read "The proof
-   plan". Check: `pnpm --filter @pourover/www-<name> test` and `pnpm proof plan check`.
+   working together, beside what they test, as Effect UI's testing guide puts them
+   (`repos/effect-ui/ai-docs/src/10_ui/50_testing.ts:16-18`). Give the app's `src/` an area in
+   `tools/proof/src/ProofPlan.ts`, as `apps/www-backoffice/src/` has under `backoffice`; a test file no area owns fails
+   the plan check. Read "The proof plan". Check: `pnpm --filter @pourover/www-<name> test` and `pnpm proof plan check`.
 
 10. **Show its screens.** Its pull request shows each screen at 390 and 1440 px. Read "Pull requests" and
     `docs/guides/pr-media.md` section 3. Check: `pnpm pr-media --pr <number> --sha <sha> --dry-run <files>` prints

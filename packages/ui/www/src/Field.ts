@@ -45,7 +45,7 @@ const decodesWith =
     Option.isSome(Schema.decodeOption(schema)(value));
 
 export const Rule = {
-  /** Passes an address with one `@`, a dot after it, and no whitespace: Foldkit's pattern, kept so no address changes verdict. */
+  /** Passes an address with one `@`, a dot after it, and no whitespace. */
   email: (message: string): Rule<string> => [(value) => Option.isSome(String.match(EMAIL)(value)), message],
   /** Passes one of `values`, compared exactly. */
   oneOf: (values: ReadonlyArray<string>, message: string): Rule<string> => [

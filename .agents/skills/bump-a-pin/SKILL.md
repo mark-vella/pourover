@@ -1,9 +1,9 @@
 ---
 name: bump-a-pin
 description: >-
-  Move a dependency pin in Pourover: Alchemy, Effect, Foldkit, Drizzle or the lint and compiler toolchain, with its
+  Move a dependency pin in Pourover: Alchemy, Effect, Effect UI, Drizzle or the lint and compiler toolchain, with its
   vendored source, its patches and the citations it moves, in one change. Use when you change a version in
-  pnpm-workspace.yaml, pull a subtree under repos/, or move the Foldkit canary.
+  pnpm-workspace.yaml, pull a subtree under repos/, or move the Effect UI snapshot.
 ---
 
 # Bump a pin
@@ -13,8 +13,7 @@ page does not repeat it. The last real bumps show the commits a bump makes: the 
 subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `7d33b98c96`).
 
 1. **Move the pins together.** Edit the catalogs in `pnpm-workspace.yaml`. Its comments name the pins that move as one.
-   Read "Vendored Repositories" (its table lists the packages each vendored repository publishes) and, for Foldkit,
-   the canary paragraph under "Effect UI web apps". Check: `pnpm install` finishes, or names the patch step 2 handles.
+   Read "Vendored Repositories" (its table lists the packages each vendored repository publishes). Check: `pnpm install` finishes, or names the patch step 2 handles.
 
 2. **Re-create or delete each patch keyed to the old version.** `patchedDependencies` in `pnpm-workspace.yaml` lists
    them. Read "Patched dependencies", and section 2 of `docs/guides/domain-jurisdiction-patch.md` for how the Domain
@@ -26,8 +25,7 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    `docs/guides/domain-jurisdiction-patch.md`.
 
 3. **Pull the vendored source to the same version**, one squash commit per repository. Read "Vendored Repositories"
-   for the ref and for resolving an abbreviated SHA. A pin is a release version, a commit suffix (`-<sha>` or
-   `-canary.<sha>`), or a pkg.pr.new snapshot URL (`https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, Effect UI's
+   for the ref and for resolving an abbreviated SHA. A pin is a release version, a commit suffix (`-<sha>`), or a pkg.pr.new snapshot URL (`https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`, Effect UI's
    form); the last two name the subtree's commit. Check: `pnpm --filter @pourover/vendored-repos test`, after the
    commit, because it reads the subtree trailers from git history.
 
@@ -36,14 +34,31 @@ subtree pull (`0478d5b513`), then the code and docs that follow (`59d17733d0`, `
    `pnpm install` bullet at the end of "Linting and formatting". Check: `pnpm lint` and `pnpm typecheck` both run.
    `Unknown plugin: 'effecttsgo'` means the patch did not apply.
 
-5. **Move Effect UI, or the Foldkit canary, in one change.** Effect UI's three pins and `repos/effect-ui` move to
-   the same snapshot together. `EFFECT_UI.md` follows the subtree; read the guide's diff in the pull and update
-   `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure. Check:
-   `pnpm --filter @pourover/www-app test` and `pnpm --filter @pourover/www-backoffice test`. No app imports
-   Foldkit. A canary move rebuilds the Domain patch's adapter hunks and changes what `packages/ui/www`'s
-   `test/Field.test.ts` compares against, through that package's `foldkit` devDependency; read the canary paragraph
-   under "Effect UI web apps". Check: `pnpm --filter @pourover/vendored-repos exec vitest run
-   test/domain-foldkit-patch.test.ts` and `pnpm --filter @pourover/ui-www test`.
+5. **Move Effect UI in one change.** Its three snapshot pins (`@effect/ui`, `@effect/ui-kit`, `@effect/ui-devtools`)
+   and `repos/effect-ui` move to the same commit together. `EFFECT_UI.md` follows the subtree; read the guide's diff in
+   the pull and update `apps/www-backoffice/AGENTS.md` or `apps/www-app/AGENTS.md` where it meets a departure.
+
+   When an Effect release ships `effect/ui`, move to it instead (the "Vendored Repositories" paragraph on Effect UI).
+   Rewrite every specifier: `@effect/ui/X` becomes `effect/ui/X` and `@effect/ui-kit/X` becomes `effect/ui/kit/X`,
+   test modules included (`@effect/ui/testing/X`, `@effect/ui/html/testing/X`). Read the release's `exports` for
+   where `@effect/ui-devtools` moved before you rewrite it. Then change every place that names the packages, found
+   with `rg -l '@effect/ui|effect-ui|EFFECT_UI' -g '!repos' --hidden`:
+   - the three pins in the `runtime` and `development` catalogs of `pnpm-workspace.yaml`, and their comment;
+   - each `package.json` that lists them: `apps/www-app`, `apps/www-backoffice` and `packages/ui/www`;
+   - the `allowed-packages` allowlists in the `.oxlintrc.json` of those three workspaces;
+   - `allowedExperimentalApis` in `tsconfig.base.json`;
+   - the three `effect-ui` entries of `vendoredPackages` in `tools/vendored-repos/src/VendoredRepos.ts`, its
+     pkg.pr.new pin form (`pkgPrNewSnapshot`, `pkgPrNewVersion`) and the cases that use it in
+     `tools/vendored-repos/test/VendoredRepos.test.ts`;
+   - `repos/effect-ui` (remove the subtree), the `EFFECT_UI.md` symlink and its entry in `.oxfmtrc.json`, and the
+     `repos/effect-ui` row of the "Vendored Repositories" table in `AGENTS.md`;
+   - `devToolPackages` in `apps/infra/test/build/BundleRules.ts`, the `DevToolsVite` import in each app's
+     `vite.config.ts`, and the devtools server in `.mcp.json` if its address moves;
+   - every `repos/effect-ui/...` citation and `EFFECT_UI.md` mention, in `AGENTS.md`, `README.md`, the apps'
+     `AGENTS.md`, the guides, the skills and test comments, which step 8 checks for the documents.
+
+   Check: `pnpm --filter @pourover/www-app test`, `pnpm --filter @pourover/www-backoffice test`,
+   `pnpm --filter @pourover/ui-www test` and `pnpm --filter @pourover/vendored-repos test`.
 
 6. **Read what the release changes.** For Alchemy, read its post under `repos/alchemy/website/src/content/docs/blog/`
    after step 3. Read "Contract evolution" for what a Domain release that changes the wire or the class names needs,

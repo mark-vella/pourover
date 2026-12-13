@@ -1,7 +1,6 @@
 import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
-import * as FoldkitField from "foldkit/fieldValidation";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -101,8 +100,7 @@ describe("isInvalid and match", () => {
   });
 });
 
-// Transitional: holds this module to foldkit/fieldValidation's results while Foldkit is installed; it goes with Foldkit.
-describe("the same results as foldkit/fieldValidation", () => {
+describe("validate over a table of inputs", () => {
   const inputs = [
     "",
     " ",
@@ -121,8 +119,8 @@ describe("the same results as foldkit/fieldValidation", () => {
     "a@b.c.d",
     "a\t@b.c",
     "a@b.c\n",
-    "ünï@cödé.tëst",
-    "😀@😀.😀",
+    "\u00fcn\u00ef@c\u00f6d\u00e9.t\u00ebst",
+    "\u{1F600}@\u{1F600}.\u{1F600}",
     "\uD800@b.c",
     "MT",
     "IT",
@@ -131,48 +129,137 @@ describe("the same results as foldkit/fieldValidation", () => {
     "twelve",
   ];
 
-  const ruleSets = [
+  const emailError = "Enter a valid email address";
+  const countryError = "Choose a country";
+  const numberError = "Enter a number";
+
+  const cases = [
     [
-      makeRules({ required: "Email is required", rules: [Rule.email("Enter a valid email address")] }),
-      FoldkitField.makeRules({
-        required: "Email is required",
-        rules: [FoldkitField.Rule.email("Enter a valid email address")],
-      }),
+      "an email",
+      makeRules({ required: "Email is required", rules: [Rule.email(emailError)] }),
+      [
+        "Email is required",
+        emailError,
+        emailError,
+        "valid",
+        "valid",
+        "valid",
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        "valid",
+        emailError,
+        emailError,
+        "valid",
+        "valid",
+        "valid",
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+        emailError,
+      ],
     ],
     [
-      makeRules({ rules: [Rule.oneOf(["MT", "IT"], "Choose a country")] }),
-      FoldkitField.makeRules({ rules: [FoldkitField.Rule.oneOf(["MT", "IT"], "Choose a country")] }),
+      "an optional country",
+      makeRules({ rules: [Rule.oneOf(["MT", "IT"], countryError)] }),
+      [
+        "not validated",
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        countryError,
+        "valid",
+        "valid",
+        countryError,
+        countryError,
+        countryError,
+      ],
     ],
     [
+      "a required number, blank when only whitespace",
       makeRules({
         required: "Required",
         isEmpty: (value: string) => String.trim(value) === "",
-        rules: [Rule.fromSchema(Schema.FiniteFromString, "Enter a number")],
+        rules: [Rule.fromSchema(Schema.FiniteFromString, numberError)],
       }),
-      FoldkitField.makeRules({
-        required: "Required",
-        isEmpty: (value: string) => String.trim(value) === "",
-        rules: [FoldkitField.Rule.fromSchema(Schema.FiniteFromString, "Enter a number")],
-      }),
+      [
+        "Required",
+        "Required",
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        numberError,
+        "valid",
+        numberError,
+      ],
     ],
   ] as const;
 
-  it.each(Array.map(ruleSets, (rules, index) => [index, ...rules] as const))(
-    "rule set %i validates every input as Foldkit does, and gates a submit as Foldkit does",
-    (_, rules, foldkitRules) => {
-      const ours = Array.map(inputs, (input) => {
+  const fieldOf = (value: string, outcome: string) => {
+    if (outcome === "valid") {
+      return Valid({ value });
+    }
+
+    if (outcome === "not validated") {
+      return NotValidated({ value });
+    }
+
+    return Invalid({ value, errors: [outcome] });
+  };
+
+  it.each(cases)(
+    "validates %s, and lets a submit through only when it is Valid or NotValidated",
+    (_, rules, outcomes) => {
+      const results = Array.map(inputs, (input) => {
         const field = validate(rules)(input);
 
         return [field, allValid([[field, rules]])] as const;
       });
 
-      const theirs = Array.map(inputs, (input) => {
-        const field = FoldkitField.validate(foldkitRules)(input);
+      const expected = Array.map(
+        Array.zip(inputs, outcomes),
+        ([input, outcome]) => [fieldOf(input, outcome), outcome === "valid" || outcome === "not validated"] as const,
+      );
 
-        return [field, FoldkitField.allValid([[field, foldkitRules]])] as const;
-      });
-
-      expect(ours).toStrictEqual(theirs);
+      expect(results).toStrictEqual(expected);
     },
   );
 });

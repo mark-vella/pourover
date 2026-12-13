@@ -80,35 +80,6 @@ const inheritEnvironment = (variables: Record.ReadonlyRecord<string, string>) =>
 
 const drizzleSplit = "ab785fcd99710d6d136ffbfd121b7aeb96e4d51d";
 
-const foldkitCanarySplit = "f3be22cfeefed437164ad614d08b16d9000e0703";
-
-const foldkitPackages: ReadonlyArray<VendoredPackage> = [
-  { repo: "foldkit", packageJson: "packages/foldkit/package.json", pinnedIn: "runtime", name: "foldkit" },
-  {
-    repo: "foldkit",
-    packageJson: "packages/oxlint-plugin-foldkit/package.json",
-    pinnedIn: "development",
-    name: "@foldkit/oxlint-plugin",
-  },
-];
-
-const foldkitCanaryFixture = Effect.fn("foldkitCanaryFixture")(function* (foldkitPin: string) {
-  const root = yield* writeFixture([
-    [
-      "pnpm-workspace.yaml",
-      `catalogs:\n  runtime:\n    foldkit: ${foldkitPin}\n  development:\n    "@foldkit/oxlint-plugin": 0.15.3-canary.f3be22cfeefe\n`,
-    ],
-    ["repos/foldkit/packages/foldkit/package.json", packageJson("foldkit", "0.169.0")],
-    ["repos/foldkit/packages/oxlint-plugin-foldkit/package.json", packageJson("@foldkit/oxlint-plugin", "0.15.3")],
-  ]);
-
-  yield* commitSubtreeSquash(root, "foldkit", foldkitCanarySplit);
-
-  const pins = yield* readPins(root);
-
-  return yield* findDrift(root, pins, foldkitPackages);
-});
-
 const effectUiSplit = "9a74c8278e18ceea2ef0aa153d1b78fb69a8694a";
 
 const effectUiPackages: ReadonlyArray<VendoredPackage> = [
@@ -233,42 +204,6 @@ describe("vendored repos", () => {
 
         expect(drift).toEqual([
           { name: "drizzle-orm", pinned: "1.0.0-rc.5-deadbee", vendored: `drizzle-orm@1.0.0-rc.5 at ${drizzleSplit}` },
-        ]);
-      }),
-    );
-
-    withFiles.effect("compares a canary snapshot pin by its release version and subtree commit", () =>
-      Effect.gen(function* () {
-        const drift = yield* foldkitCanaryFixture("0.169.0-canary.f3be22cfeefe");
-
-        expect(drift).toEqual([]);
-      }),
-    );
-
-    withFiles.effect("reports a canary snapshot pin that names another subtree commit of the same release", () =>
-      Effect.gen(function* () {
-        const drift = yield* foldkitCanaryFixture("0.169.0-canary.7ee214268c60");
-
-        expect(drift).toEqual([
-          {
-            name: "foldkit",
-            pinned: "0.169.0-canary.7ee214268c60",
-            vendored: `foldkit@0.169.0 at ${foldkitCanarySplit}`,
-          },
-        ]);
-      }),
-    );
-
-    withFiles.effect("reports a canary snapshot pin whose release differs from the vendored version", () =>
-      Effect.gen(function* () {
-        const drift = yield* foldkitCanaryFixture("0.170.0-canary.f3be22cfeefe");
-
-        expect(drift).toEqual([
-          {
-            name: "foldkit",
-            pinned: "0.170.0-canary.f3be22cfeefe",
-            vendored: `foldkit@0.169.0 at ${foldkitCanarySplit}`,
-          },
         ]);
       }),
     );
@@ -488,16 +423,16 @@ describe("vendored repos", () => {
       Effect.gen(function* () {
         const root = yield* writeFixture([
           ["pnpm-workspace.yaml", "catalogs:\n  runtime:\n    effect: 4.0.6\n  development: {}\n"],
-          ["repos/foldkit/packages/foldkit/package.json", packageJson("foldkit", "0.169.0")],
+          ["repos/alchemy/packages/alchemy/package.json", packageJson("alchemy", "2.0.0-beta.87")],
         ]);
 
         const pins = yield* readPins(root);
 
         const drift = yield* findDrift(root, pins, [
-          { repo: "foldkit", packageJson: "packages/foldkit/package.json", pinnedIn: "runtime", name: "foldkit" },
+          { repo: "alchemy", packageJson: "packages/alchemy/package.json", pinnedIn: "runtime", name: "alchemy" },
         ]);
 
-        expect(drift).toEqual([{ name: "foldkit", pinned: undefined, vendored: "foldkit@0.169.0" }]);
+        expect(drift).toEqual([{ name: "alchemy", pinned: undefined, vendored: "alchemy@2.0.0-beta.87" }]);
       }),
     );
 

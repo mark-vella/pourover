@@ -10,8 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "vitest run",
-    "golden:write": "vitest run src/golden.test.ts --update"
+    "test": "vitest run"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:runtime",

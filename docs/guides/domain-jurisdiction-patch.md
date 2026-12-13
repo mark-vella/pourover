@@ -1,12 +1,12 @@
 # Domain patch
 
 Pourover runs `@alchemy.run/domain@2.0.0-beta.87` with one pnpm patch,
-`patches/@alchemy.run__domain@2.0.0-beta.87.patch`. It carries five independent
+`patches/@alchemy.run__domain@2.0.0-beta.87.patch`. It carries four independent
 changes: the Domain queue repair (`AGENTS.md`, "Patched dependencies"), the
-Domain erasure service with its View erasure, the backfill registration fix, the
-read validation of `events` reads and the Domain Foldkit adapter on the pinned
-Foldkit canary (section 5). beta.86 moved the Durable Object host out of
-`@alchemy.run/cloudflare/src/Domain/index.ts` into
+Domain erasure service with its View erasure, the backfill registration fix and
+the read validation of `events` reads (section 5). A fifth, the Domain Foldkit
+adapter, retired when the web apps left Foldkit (section 6). beta.86 moved the
+Durable Object host out of `@alchemy.run/cloudflare/src/Domain/index.ts` into
 `@alchemy.run/domain/src/DurableObjects.ts`, shared by the Cloudflare, Rivet and
 Effect Cluster adapters, with the Cloudflare adapter in
 `@alchemy.run/domain/src/Cloudflare/index.ts`, imported as
@@ -60,7 +60,7 @@ smallest hunk that routes `fromBinding` through the same fallback.
 
 | Item                                                  | Value                                                                                  |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| beta.87 patch (all five changes), SHA-256             | `c18af8368788b1d04cee313ff1984e0ae74ca4ac296dce2427e950a01c4832b2`                     |
+| beta.87 patch (all four changes), SHA-256             | `4a45363cd6e0534b326cc21d87803cb18faf6224d9c703428251deb810689566`                     |
 | Published `src/DurableObjects.ts`, beta.87            | `60ef0d6b…7f37`, byte-equal to `repos/alchemy/packages/domain/src/DurableObjects.ts`   |
 | Published `lib/DurableObjects.js`, beta.87            | `a898ec1e…a17b`                                                                        |
 | Published `lib/DurableObjects.d.ts`, beta.87          | `5724073a…275a`                                                                        |
@@ -69,7 +69,7 @@ smallest hunk that routes `fromBinding` through the same fallback.
 | Published `lib/Cloudflare/index.d.ts`, beta.87        | `4638be78…1411`                                                                        |
 | Published `src/Api.ts`, beta.87                       | `e2b19281…c7e5`, byte-equal to `repos/alchemy/packages/domain/src/Api.ts`              |
 | Published `src/Watch.ts`, beta.87                     | `f6f4a1af…3bf7`, byte-equal to `repos/alchemy/packages/domain/src/Watch.ts`            |
-| Published `src/Foldkit.ts`, beta.87                   | `90a61e19…0104`, byte-equal to `repos/alchemy/packages/domain/src/Foldkit.ts`          |
+| beta.87 patch with the Foldkit adapter, retired       | `c18af8368788b1d04cee313ff1984e0ae74ca4ac296dce2427e950a01c4832b2`                     |
 | beta.86 patch, retired                                | `45136cf211f1cb16fffa22ae4e0fb46fc2235b7b7bbbc921461d8c95e8fa291d`                     |
 | beta.85 Cloudflare patch, retired                     | `82b78b15b75362f7503b568382d87f16aeb6eace85ba1d3bfb4a44705061860f`                     |
 | beta.85 Cloudflare patch before backfill unlisting    | `eaa0091bbea3baeafcc1522169154dcbee8a1db4bbfd21c1e93c6177ca6c5d0c`                     |
@@ -78,21 +78,20 @@ smallest hunk that routes `fromBinding` through the same fallback.
 | beta.84 combined patch (queue, jurisdiction, erasure) | `6f65fa355644e067825b80b09c77832d32d23361a844abae2ae8eefa95369685`                     |
 | beta.84 Domain internal-export patch, retired         | `cc10e3f86264d79fc5992f485c2854af943294200d6d52b9c42344a818b1cd4a`                     |
 
-The patch changes five modules in `src` (the `bun` export condition) and `lib`
-JavaScript (the `default` condition, which Node and Vitest use), and three of
-them in `lib` declarations (the `types` condition): `DurableObjects`, `Foldkit`
-and `Cloudflare/index`. The `Api` and `Watch` hunks change no declared type, and
+The patch changes four modules in `src` (the `bun` export condition) and `lib`
+JavaScript (the `default` condition, which Node and Vitest use), and two of them
+in `lib` declarations (the `types` condition): `DurableObjects` and
+`Cloudflare/index`. The `Api` and `Watch` hunks change no declared type, and
 their emitted declarations equal the published ones (measured), so they patch no
 `.d.ts`. It patches no source map. `DurableObjects` holds the queue,
-registration and erasure hunks, `Api` and `Watch` the read validation, and
-`Foldkit` the adapter. `Cloudflare/index` gains one re-export, so
-`DomainErasure`, `layerErasure` and their result types still come from
-`@alchemy.run/domain/Cloudflare`, where every Pourover caller imports them.
-Unlike `@alchemy.run/cloudflare`, the Domain package has no `worker` export
-condition. The Worker bundle loads `lib`: a mutation of the installed
-`lib/DurableObjects.js` alone turned the View erasure cases of
-`domain-erasure.test.ts` red, and the same mutation of `src` alone left them
-green (measured on 2026-11-12).
+registration and erasure hunks, and `Api` and `Watch` the read validation.
+`Cloudflare/index` gains one re-export, so `DomainErasure`, `layerErasure` and
+their result types still come from `@alchemy.run/domain/Cloudflare`, where every
+Pourover caller imports them. Unlike `@alchemy.run/cloudflare`, the Domain
+package has no `worker` export condition. The Worker bundle loads `lib`: a
+mutation of the installed `lib/DurableObjects.js` alone turned the View erasure
+cases of `domain-erasure.test.ts` red, and the same mutation of `src` alone left
+them green (measured on 2026-11-12).
 
 The hunks are written by hand in `src` only. The `lib` files are tsrs's emit of
 the patched `src`, not hand edits. Compiling the unpatched beta.86 `src` the
@@ -104,11 +103,15 @@ beta.86 with `0.21.0-ts7.1.0-beta`). The unpatched beta.87 `src` does too
 `0.21.0-ts7.1.0-beta`). beta.87 changed only `Watch.ts` of the five, so the
 beta.87 patch is the beta.86 one with its `Watch.ts` hunks five lines lower, and
 every other patched file, `lib` included, is byte-equal to its beta.86 form
-(measured). To regenerate the patch:
+(measured). The Foldkit adapter hunks then went with Foldkit: the edit directory
+had them reversed with `patch -R`, and the committed patch equals the
+`c18af836…` one with its three `Foldkit` file diffs removed, byte for byte. Step
+3 on the four remaining modules reports no error, and their emit equals the
+patch's `lib` files (measured on 2026-12-02). To regenerate the patch:
 
 1. Run `pnpm patch @alchemy.run/domain@2.0.0-beta.87 --edit-dir <dir>`. The edit
    directory starts from the current patch. Edit the module in `<dir>/src` that
-   holds the hunk: `DurableObjects.ts`, `Api.ts`, `Watch.ts`, `Foldkit.ts`, or
+   holds the hunk: `DurableObjects.ts`, `Api.ts`, `Watch.ts`, or
    `Cloudflare/index.ts` for the re-export. After a version bump, drop the old
    `patchedDependencies` entry first, so the edit directory starts from the
    published package, and apply the old patch's `src` hunks to it with
@@ -116,9 +119,9 @@ every other patched file, `lib` included, is byte-equal to its beta.86 form
 2. Copy `<dir>/src` to a scratch `<build>/pkg/src`. Link
    `<build>/pkg/node_modules` to the installed package's sibling `node_modules`
    (`node_modules/.pnpm/@alchemy.run+domain@2.0.0-beta.87_…/node_modules`, which
-   holds `@alchemy.run/cloudflare` and `foldkit` as its resolved optional
-   peers), and `<build>/node_modules` to `node_modules/.pnpm/node_modules`, so
-   imports and `@cloudflare/workers-types` resolve as they do in place.
+   holds `@alchemy.run/cloudflare` as its resolved optional peer), and
+   `<build>/node_modules` to `node_modules/.pnpm/node_modules`, so imports and
+   `@cloudflare/workers-types` resolve as they do in place.
 3. Run `pnpm exec tsrs -p <build>/tsconfig.json`, with `files` set to the edited
    modules under `pkg/src`, `rootDir` `pkg/src`, an `outDir`, and the package's
    own options: `module` `Preserve`, `moduleResolution` `Bundler`, `target`
@@ -126,10 +129,8 @@ every other patched file, `lib` included, is byte-equal to its beta.86 form
    `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`,
    `verbatimModuleSyntax`, `strict`, `skipLibCheck`, `declaration` and
    `types: []`. It must report no error on the patched `src`. It reported none
-   on beta.86, with or without the patch. On beta.87 the patched `src` reports
-   none, and the unpatched one reports four TS2769 errors in `Foldkit.ts`,
-   against the pinned Foldkit canary, which the adapter hunks remove (measured
-   on 2026-12-01); the emit still matches the published `lib`.
+   on beta.86, with or without the patch, and none on beta.87 for the four
+   patched modules (measured on 2026-12-02).
 4. Copy the emitted JavaScript of each edited module, and its declarations when
    they differ from the published ones, to `<dir>/lib/`, appending each
    published file's trailing `sourceMappingURL` line, with no newline after it,
@@ -213,7 +214,7 @@ Layer test compares the `eu` Layer with it
 `pnpm check` passes, and `domain-jurisdiction.test.ts` passes when it runs alone
 (measured on 2026-11-11), so the bridge is retired.
 
-## 5. Erasure, registration, read-validation and adapter hunks
+## 5. Erasure, registration and read-validation hunks
 
 The erasure hunks are Pourover's own, not a backport. Upstream beta.87 has no
 way to delete a Domain object's stored history. They patch `DurableObjects` in
@@ -564,29 +565,6 @@ as `list` already did; `ClientProgress`'s rule depends only on the key.
 live `events` over the real gateway. Stream live `events` is untested; no
 Pourover model has a Stream.
 
-The adapter hunks patch `Foldkit.ts`, Domain's Foldkit adapter, so it runs on
-the pinned Foldkit canary. Upstream builds each Command with `execute`, and
-`DomainFoldkit.make` throws at load on the canary
-(`Command.define(...) no longer accepts execute`), and its watch is a raw
-Subscription entry that a Block's registry does not accept (TS2769 at four
-sites; measured on 2026-11-12). The patched `src/Foldkit.ts` types Command and
-query definitions as `Command.LayeredCommandDefinitionWithArgs` with a `layer`
-(`LayeredCommand`, `:120`), builds commands and queries with a `handler` that
-yields the Api client once and reads `CommandHeaders` per call (`:212-255`,
-`:288-325`), and closes the error channel with `Effect.orDie`, which only an
-interruption reaches. `watch` takes
-`{ name, messages, key, isEnabled?, toMessage, onFailure, onDefect }` and
-returns a `WatchSubscription`, a layered entry that a Block's
-`makeSubscriptions` hosts (`:380`, `:403-412`). `watchRead` builds it with the
-top-level `Subscription.make`, with `{ key }` as its dependencies and
-`isEnabled` as its `when`, captures the client once, and logs
-`Domain watch defect` at ERROR with the Cause before `onDefect` maps a defect
-(`:490-538`). `events` is unchanged, because nothing uses it. The emit of the
-unpatched `src/Foldkit.ts` reproduces the published `lib` byte for byte, apart
-from the map line (measured). No app imports the adapter: the www-app watches
-the View with its own Subscription
-(`apps/www-app/src/pages/onboarding/watchClientProgress.ts`).
-
 ## 6. Retirement conditions
 
 Each part retires on its own evidence. A source sentinel only starts a review.
@@ -657,14 +635,6 @@ Each part retires on its own evidence. A source sentinel only starts a review.
   handlers or the `Watch.ts` `markCaughtUp` signature and call change. Remove
   the hunks only if upstream judges the key before any history and the first
   case passes without them.
-- **Adapter hunks.** `tools/vendored-repos/test/domain-foldkit-patch.test.ts`
-  fails when the vendored `Foldkit.ts` stops building Commands with `execute` or
-  its watch as a raw entry, so upstream may target the Foldkit release that
-  Blocks and Effect Layers (foldkit#1655) land in. Remove the hunks only if
-  upstream builds Commands with a `handler` and returns a watch entry a Block's
-  `makeSubscriptions` hosts, and `pnpm --filter @pourover/www-app test` and the
-  local `www-app.test.ts` pass without them; otherwise re-derive them from the
-  new source.
 - Every snippet guard refuses an anchor that occurs more than once in the
   vendored source (`tools/vendored-repos/test/support/ambiguousAnchors.ts`),
   because a presence or order check on a duplicated anchor can read a copy that
@@ -674,9 +644,11 @@ Each part retires on its own evidence. A source sentinel only starts a review.
   the patched `queue`, the erasure guard matches the patched host, and the
   registration guard matches neither patched call (measured on 2026-11-12). The
   order case went red with `list.push` changed to `list.unshift` in the vendored
-  `Kernel.ts`, the read-validation case with the vendored `markCaughtUp`
-  signature changed, and the adapter guard with one anchor of the vendored
-  `Foldkit.ts` changed, each restored after (measured on 2026-11-12).
+  `Kernel.ts` and the read-validation case with the vendored `markCaughtUp`
+  signature changed, each restored after (measured on 2026-11-12).
+- **Foldkit adapter hunks.** Retired when the web apps moved to Effect UI and
+  nothing imported `@alchemy.run/domain/Foldkit`, with their guard,
+  `domain-foldkit-patch.test.ts`.
 - **Jurisdiction hunks.** Retired in the beta.85 upgrade (section 1), with their
   guard, `domain-jurisdiction-patch.test.ts`.
 - **Domain internal-export patch.** Retired in the beta.85 upgrade, with its
@@ -709,9 +681,11 @@ these gates come first.
   `@alchemy.run/domain`, it passed again on 2026-11-13, at `8ca6b4b91b`, run
   alone. Pull request #105 then rewrote the test and its helpers without
   changing the patch, and the gate has not run since. beta.87 re-created the
-  patch as `c18af836…` with the same hunks, so the gate is due again. Its pins
-  now name the beta.85 classes, `<Model>.<Class>`, and it observes only the
-  hosted classes (`apps/infra/test/local/domain-jurisdiction/model.ts:197-207`,
+  patch as `c18af836…` with the same hunks, and dropping the retired adapter
+  hunks (section 6), every other hunk byte for byte, gave `4a45363c…`, so the
+  gate is due again. Its pins now name the beta.85 classes, `<Model>.<Class>`,
+  and it observes only the hosted classes
+  (`apps/infra/test/local/domain-jurisdiction/model.ts:197-207`,
   `apps/infra/test/domain-placement.test.ts:155`). They include one View class,
   `Counters.CounterTotalView` (`domain-jurisdiction/model.ts:201`), so the gate
   checks a View's placement through the same placed path. It does not check the

@@ -96,32 +96,6 @@ export const vendoredPackages: ReadonlyArray<VendoredPackage> = [
     pinnedIn: "development",
     name: "@effect/ui-devtools",
   },
-  { repo: "foldkit", packageJson: "packages/foldkit/package.json", pinnedIn: "runtime", name: "foldkit" },
-  { repo: "foldkit", packageJson: "packages/ui/package.json", pinnedIn: "runtime", name: "@foldkit/ui" },
-  {
-    repo: "foldkit",
-    packageJson: "packages/devtools/package.json",
-    pinnedIn: "development",
-    name: "@foldkit/devtools",
-  },
-  {
-    repo: "foldkit",
-    packageJson: "packages/devtools-mcp/package.json",
-    pinnedIn: "development",
-    name: "@foldkit/devtools-mcp",
-  },
-  {
-    repo: "foldkit",
-    packageJson: "packages/oxlint-plugin-foldkit/package.json",
-    pinnedIn: "development",
-    name: "@foldkit/oxlint-plugin",
-  },
-  {
-    repo: "foldkit",
-    packageJson: "packages/vite-plugin-foldkit/package.json",
-    pinnedIn: "development",
-    name: "@foldkit/vite-plugin",
-  },
 ];
 
 const PinRecord = Schema.Record(Schema.String, Schema.String);
@@ -165,7 +139,7 @@ export type Drift = {
   readonly vendored: string;
 };
 
-const snapshotCommit = /-(?:canary\.)?([0-9a-f]{7,40})$/u;
+const snapshotCommit = /-([0-9a-f]{7,40})$/u;
 
 const pkgPrNewSnapshot = /^https:\/\/pkg\.pr\.new\/[^/]+\/[^/]+\/(.+)@([0-9a-f]{7,40})$/u;
 
@@ -178,8 +152,8 @@ type Expected = {
   readonly commit: Option.Option<string>;
 };
 
-// What a pin says the vendored package.json holds: a release version, `<version>-<sha>` or
-// `<version>-canary.<sha>`, or `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`.
+// What a pin says the vendored package.json holds: a release version, `<version>-<sha>`, or
+// `https://pkg.pr.new/<owner>/<repo>/<name>@<sha>`.
 const expectedOf = (name: string, pin: string): Expected => {
   const pkgPrNew = Function.pipe(
     String.match(pkgPrNewSnapshot)(pin),
@@ -291,7 +265,7 @@ const subtreeSplit = Effect.fn("VendoredRepos.subtreeSplit")(function* (root: st
     return yield* SubtreeHistoryMissing.make({
       repo,
       root,
-      message: `No git-subtree-split trailer for repos/${repo} in the git history of ${root}. A commit snapshot pin, <version>-<sha>, <version>-canary.<sha> or https://pkg.pr.new/<owner>/<repo>/<name>@<sha>, is checked against the latest subtree squash commit, so a shallow clone that ends before that commit cannot pass.`,
+      message: `No git-subtree-split trailer for repos/${repo} in the git history of ${root}. A commit snapshot pin, <version>-<sha> or https://pkg.pr.new/<owner>/<repo>/<name>@<sha>, is checked against the latest subtree squash commit, so a shallow clone that ends before that commit cannot pass.`,
     });
   }
 
