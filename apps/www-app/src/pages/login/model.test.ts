@@ -86,7 +86,7 @@ describe("login model in records", () => {
 });
 
 describe("login page in history", () => {
-  it("saves nothing of the page to history, so no restore brings back a held sign-in or a typed password", () => {
+  it("declares restore: false, so the page asks history to save nothing of it", () => {
     expect(LoginPage.definition.restore).toBe(false);
   });
 });

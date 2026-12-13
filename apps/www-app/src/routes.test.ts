@@ -11,6 +11,7 @@ import {
   linkExpired,
   notFoundPath,
   resetTokenOf,
+  signedInRoute,
   stopRemindersSearch,
 } from "./routes.ts";
 
@@ -134,6 +135,44 @@ describe("routes", () => {
       Option.some({ printed: "/login?stop-reminders=", redirected: true }),
       Option.some({ printed: "/reset-password?token=Rk8sWz4y", redirected: true }),
     ]);
+  });
+
+  it("holds a signed-in page where the landing sends a signed-in visitor: home and login on onboarding, a reset link on the account page", () => {
+    const paths = [
+      "/",
+      "/login",
+      "/login?stop-reminders",
+      "/onboarding",
+      "/onboarding?stop-reminders",
+      "/account",
+      "/account?error=INVALID_TOKEN",
+      "/reset-password",
+      "/reset-password?token=Rk8sWz4y",
+      "/missing",
+    ];
+
+    const held = Array.map(paths, (path) => signedInRoute(routeOf(path)));
+
+    expect({
+      printed: Array.map(held, ApplicationRoute.print),
+      stops: Array.map(held, carriesStopReminders),
+      linkExpired: Array.map(held, linkExpired),
+    }).toStrictEqual({
+      printed: [
+        "/onboarding",
+        "/onboarding",
+        "/onboarding?stop-reminders=",
+        "/onboarding",
+        "/onboarding?stop-reminders=",
+        "/account",
+        "/account?error=INVALID_TOKEN",
+        "/account",
+        "/account",
+        "/missing",
+      ],
+      stops: [false, false, true, false, true, false, false, false, false, false],
+      linkExpired: [false, false, false, false, false, false, true, false, false, false],
+    });
   });
 
   it("names a missing page's path with its leading slash", () => {

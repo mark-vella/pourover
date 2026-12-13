@@ -77,6 +77,13 @@ const rebuild = (root: Element, body: ReadonlyArray<string>): Option.Option<stri
   return open.length === 1 ? Option.none() : Option.some("an element that never closed");
 };
 
+/** A `select`'s `value` attribute chooses no option, so each rebuilt `select` is given the value its file records. */
+const chooseRecordedOptions = (root: Element): void => {
+  for (const select of root.querySelectorAll("select")) {
+    select.value = select.getAttribute("value") ?? select.value;
+  }
+};
+
 /**
  * The normalized markup of the page inside a golden file: the one element `slot` finds, from the app root, must hold
  * exactly one element, the page's own root. Fails when the file does not rebuild to itself, or when the slot does not
@@ -94,6 +101,8 @@ export const goldenPage = Effect.fnUntraced(function* (
   if (Option.isSome(broken)) {
     return yield* GoldenPageMissing.make({ reason: `the golden file does not rebuild: ${broken.value}` });
   }
+
+  chooseRecordedOptions(container);
 
   const appRoot = container.firstElementChild;
 
