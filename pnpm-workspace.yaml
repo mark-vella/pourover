@@ -3,15 +3,15 @@ packages:
   - packages/*
   - tools/*
 
-# @effect/tsgo patches oxlint, tsgolint and tsrs inside node_modules; a shared global virtual store
+# @effect/tsgo patches oxlint and tsrs inside node_modules; a shared global virtual store
 # would leak those patched binaries into other projects.
 enableGlobalVirtualStore: false
 
 engineStrict: true
 
-# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.4.
+# Keep the Node adapter's transitive HTTP/path APIs aligned with Effect 4.1.7.
 overrides:
-  "@effect/platform-node@4.1.4>@effect/platform-node-shared": 4.1.4
+  "@effect/platform-node@4.1.7>@effect/platform-node-shared": 4.1.7
 
 # Alchemy, Effect and Foldkit are intentionally ignored so we can adopt the latest versions, Foldkit's canaries
 # (foldkit/foldkit#1655) included. `@distilled.cloud/*` is published by alchemy-run and pinned exactly by
@@ -30,39 +30,39 @@ catalogs:
   runtime:
     # Cloudflare.providers() declares its type through @alchemy.run/acme and @alchemy.run/docker; @pourover/infra emits
     # that type, so it depends on both.
-    "@alchemy.run/acme": 2.0.0-beta.86
-    "@alchemy.run/better-auth": 2.0.0-beta.86
-    "@alchemy.run/cloudflare": 2.0.0-beta.86
-    "@alchemy.run/docker": 2.0.0-beta.86
-    "@alchemy.run/domain": 2.0.0-beta.86
-    "@alchemy.run/drizzle": 2.0.0-beta.86
-    "@alchemy.run/github": 2.0.0-beta.86
-    "@alchemy.run/planetscale": 2.0.0-beta.86
-    "@alchemy.run/sql": 2.0.0-beta.86
-    "@effect/platform-browser": 4.1.4
-    "@effect/platform-node": 4.1.4
-    "@effect/sql-pg": 4.1.4
-    "@effect/sql-sqlite-do": 4.1.4
+    "@alchemy.run/acme": 2.0.0-beta.87
+    "@alchemy.run/better-auth": 2.0.0-beta.87
+    "@alchemy.run/cloudflare": 2.0.0-beta.87
+    "@alchemy.run/docker": 2.0.0-beta.87
+    "@alchemy.run/domain": 2.0.0-beta.87
+    "@alchemy.run/drizzle": 2.0.0-beta.87
+    "@alchemy.run/github": 2.0.0-beta.87
+    "@alchemy.run/planetscale": 2.0.0-beta.87
+    "@alchemy.run/sql": 2.0.0-beta.87
+    "@effect/platform-browser": 4.1.7
+    "@effect/platform-node": 4.1.7
+    "@effect/sql-pg": 4.1.7
+    "@effect/sql-sqlite-do": 4.1.7
     "@foldkit/ui": 0.170.0-canary.54f8bcd443b4
     "@better-auth/drizzle-adapter": 1.7.10
-    "@distilled.cloud/cloudflare": 1.0.0-rc.19
-    "@distilled.cloud/planetscale": 1.0.0-rc.19
-    alchemy: 2.0.0-beta.86
+    "@distilled.cloud/cloudflare": 1.0.0-rc.20
+    "@distilled.cloud/planetscale": 1.0.0-rc.20
+    alchemy: 2.0.0-beta.87
     better-auth: 1.7.10
     clsx: 2.1.1
     # Matches alchemy's exact drizzle-orm/drizzle-kit peer; update all three together.
     drizzle-orm: 1.0.0-rc.5-ab785fc
-    effect: 4.1.4
+    effect: 4.1.7
     foldkit: 0.170.0-canary.54f8bcd443b4
     jose: 6.2.12
     pg: 8.23.1
     # better-auth's plugin types reference zod; @pourover/auth names them in its emitted declarations.
     zod: 4.6.7
   development:
-    "@alchemy.run/test": 2.0.0-beta.86
+    "@alchemy.run/test": 2.0.0-beta.87
     "@axe-core/playwright": 4.14.0
-    "@effect/vitest": 4.1.4
-    "@effect/tsgo": 0.73.2
+    "@effect/vitest": 4.1.7
+    "@effect/tsgo": 0.74.1
     "@foldkit/devtools": 0.170.0-canary.54f8bcd443b4
     "@foldkit/devtools-mcp": 0.26.0-canary.54f8bcd443b4
     "@foldkit/oxlint-plugin": 0.15.4-canary.54f8bcd443b4
@@ -97,5 +97,5 @@ allowBuilds:
   lefthook: true
   workerd: true
 patchedDependencies:
-  "@alchemy.run/domain@2.0.0-beta.86": patches/@alchemy.run__domain@2.0.0-beta.86.patch
-  "@alchemy.run/drizzle@2.0.0-beta.86": patches/@alchemy.run__drizzle@2.0.0-beta.86.patch
+  "@alchemy.run/domain@2.0.0-beta.87": patches/@alchemy.run__domain@2.0.0-beta.87.patch
+  "@alchemy.run/drizzle@2.0.0-beta.87": patches/@alchemy.run__drizzle@2.0.0-beta.87.patch

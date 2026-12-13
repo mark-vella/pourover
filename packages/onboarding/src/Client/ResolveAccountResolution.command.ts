@@ -29,7 +29,7 @@ export class ResolveAccountResolution extends Domain.Command(
       requestId: MaintenanceRequestId,
     },
     // The RPC server wraps each middleware around the ones before it, so the last runs first
-    // (effect src/rpc/RpcServer.ts:621-624): MaintenanceCommandId refuses a foreign id before the gate runs.
+    // (effect src/rpc/RpcServer.ts:620-623): MaintenanceCommandId refuses a foreign id before the gate runs.
     middleware: [AccountResolutionGate, MaintenanceCommandId],
     events: [AccountWriteRetried, AccountWriteAbandoned],
     rejects: [AccountResolutionDisabled, MaintenanceTargetMissing, MaintenanceNotApplicable],

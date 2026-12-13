@@ -172,7 +172,7 @@ describe("ReminderDelivery deadline", () => {
         failures: [true],
         lines: [
           'level=ERROR message="Reminder delivery timed out" domain.policy=ReminderDelivery domain.key=ClientOnboarding/u-sam domain.source=ClientOnboarding/u-sam domain.seq=3 domain.event=ReminderDue userId=u-sam stage=12h deliveryKey=ClientOnboarding/u-sam:3',
-          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1257), which names no client.
+          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1295), which names no client.
           'level=ERROR message="policy ReminderDelivery failed"',
         ],
       });

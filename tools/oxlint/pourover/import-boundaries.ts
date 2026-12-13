@@ -5,7 +5,7 @@ import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- oxlint calls rule visitors synchronously, and Effect 4.1.4 offers Path and its file URL conversion only through Path.layer, which needs an Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- oxlint calls rule visitors synchronously, and Effect 4.1.7 offers Path and its file URL conversion only through Path.layer, which needs an Effect runtime.
 import * as NodePath from "node:path";
 import * as NodeUrl from "node:url";
 

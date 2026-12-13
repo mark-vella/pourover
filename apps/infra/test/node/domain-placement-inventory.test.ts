@@ -55,7 +55,6 @@ describe("placement object listing", () => {
     it.effect(`refuses an incomplete ${label} response`, () =>
       Effect.gen(function* () {
         const exit = yield* readObjects(info);
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- assert's asserts signature narrows exit for the lines below only when called directly; exit.pipe(Exit.isFailure, assert) loses that narrowing
         assert(Exit.isFailure(exit));
         expect(Cause.squash(exit.cause)).toEqual(
           InventoryFailed.make({

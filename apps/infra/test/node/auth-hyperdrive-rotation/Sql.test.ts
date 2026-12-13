@@ -57,7 +57,6 @@ describe("rotation fixture rolled-back statement", () => {
     Effect.gen(function* () {
       const settled = yield* attempt({ rows: [{ count: "1" }] }, { sqlstate: "08006" });
 
-      // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `settled.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `settled` for the `.cause` read below.
       assert(Exit.isFailure(settled));
       expect(
         Function.pipe(
@@ -73,7 +72,6 @@ describe("rotation fixture rolled-back statement", () => {
     Effect.gen(function* () {
       const settled = yield* attempt({ sqlstate: "42501" }, { sqlstate: "08006" });
 
-      // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `settled.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `settled` for the `.cause` read below.
       assert(Exit.isFailure(settled));
       expect(
         Function.pipe(

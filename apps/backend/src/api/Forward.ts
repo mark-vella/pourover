@@ -30,7 +30,7 @@ type DeclareBinding<Worker, R> = (worker: Worker) => Effect.Effect<unknown, neve
 
 /**
  * Uses the binding's raw `fetch`. Alchemy's fetch client hands the request on, but it rebuilds the response with
- * `HttpServerResponse.fromWeb`, which re-serialises every `Set-Cookie` (`@alchemy.run/cloudflare` beta.86
+ * `HttpServerResponse.fromWeb`, which re-serialises every `Set-Cookie` (`@alchemy.run/cloudflare` beta.87
  * `src/Fetcher.ts:171`), so only the raw `fetch` returns the callee's `Response` unchanged.
  */
 const makeForward = Effect.fnUntraced(function* <Worker extends { readonly LogicalId: string }, R>(

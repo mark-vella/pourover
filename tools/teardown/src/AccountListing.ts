@@ -55,7 +55,7 @@ const incomplete = ({ source, cause }: { readonly source: string; readonly cause
   CensusIncomplete.make({ failures: [{ source, message: Formatter.format(cause) }] });
 
 /**
- * The attribute each provider's `list` puts the cloud name in: `workerName` (`Workers/WorkerProvider.ts:4687-4692`),
+ * The attribute each provider's `list` puts the cloud name in: `workerName` (`Workers/WorkerProvider.ts:4703-4708`),
  * `name` for Hyperdrive (`Hyperdrive/Connection.ts:592-594`), `title` for KV (`KV/Namespace.ts:236-238`), `bucketName`
  * for R2 (`R2/Bucket.ts:1056`), `name` for Access (`Access/Application.ts:1049`), and `name` for PlanetScale databases,
  * branches and roles (`Postgres/PostgresDatabase.ts:476`, `Branch.ts:237`, `Postgres/PostgresRole.ts:513`). A Workflow
@@ -74,7 +74,7 @@ const listedName = {
 
 /**
  * The attribute each provider's `delete` acts on, which its `list` and its state row both hold: the Worker's
- * `workerName` (`Workers/WorkerProvider.ts:5589-5700`), Hyperdrive's `hyperdriveId` (`Hyperdrive/Connection.ts:482-489`),
+ * `workerName` (`Workers/WorkerProvider.ts:5605-5716`), Hyperdrive's `hyperdriveId` (`Hyperdrive/Connection.ts:482-489`),
  * KV's `namespaceId` (`KV/Namespace.ts:220-227`), R2's `bucketName` (`R2/Bucket.ts:1533-1546`), Access's
  * `applicationId` (`Access/Application.ts:894-901`), a PlanetScale database's and branch's `name`
  * (`Postgres/PostgresDatabase.ts:444-446`, `Branch.ts:671-681`), a role's `id` (`Postgres/PostgresRole.ts:356-364`), a
@@ -367,7 +367,9 @@ export const listNamespaces = Effect.fnUntraced(function* ({ context }: { readon
     Effect.provideContext(context),
   );
 
-  const listed = yield* durableObjectsApi.listNamespaces.items({ accountId }).pipe(
+  // One large page, as the Worker provider asks since beta.87: Cloudflare returns the listing's pages in an unstable
+  // order, so a walk of 20-row pages can return some rows twice and skip others (alchemy-run/alchemy#3300).
+  const listed = yield* durableObjectsApi.listNamespaces.items({ accountId, perPage: 1000 }).pipe(
     Stream.runCollect,
     Effect.provideService(Cloudflare.Credentials, credentials),
     Effect.mapError((cause) => incomplete({ source: "Cloudflare.DurableObjectNamespace", cause })),
@@ -401,7 +403,7 @@ export class AccountListing extends Context.Service<AccountListing, AccountListi
     /**
      * Alchemy's own read-only scan over the stack's providers (`alchemy/src/Alchemist/Nuke.ts:40-58`), limited to the
      * types the census reads, plus the Durable Object namespaces no provider lists, read as the Worker provider reads
-     * them (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5818-5837`). Every call here is a list or a read;
+     * them (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5842-5861`). Every call here is a list or a read;
      * none creates, changes or deletes anything in the account. An expired profile login is refreshed and saved under
      * `~/.alchemy` by Alchemy's auth providers, as in every Alchemy command.
      */

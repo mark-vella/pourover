@@ -1,4 +1,3 @@
-/* oxlint-disable effecttsgo/missed-pipeable-opportunity -- assert(Exit.isFailure(exit)) and assert(Exit.isSuccess(exit)) narrow exit for the lines below only when assert is called directly; the exit.pipe(..., assert) form loses that narrowing */
 import { InMemoryService, State } from "alchemy/State";
 import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";

@@ -1,5 +1,3 @@
-/* oxlint-disable effecttsgo/missed-pipeable-opportunity -- `assert(Exit.isFailure(exit))` narrows the Exit for the
-   `exit.cause` read after it, and the pipe form `exit.pipe(Exit.isFailure, assert)` drops that assertion signature. */
 import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";

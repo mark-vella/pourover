@@ -553,7 +553,7 @@ describe("CaseErasure deadline", () => {
         failures: [true],
         lines: [
           'level=ERROR message="Case erasure delivery timed out" domain.policy=CaseErasure domain.key=ClientOnboarding/u-sam domain.source=ClientOnboarding/u-sam domain.seq=2 domain.event=AccountDeletionRequested userId=u-sam',
-          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1257), which names no client.
+          // Domain.InMemory's own line for the death (@alchemy.run/domain src/InMemory.ts:1295), which names no client.
           'level=ERROR message="policy CaseErasure failed"',
         ],
       });

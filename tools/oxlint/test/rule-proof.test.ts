@@ -651,6 +651,20 @@ export const Probe = Context.Service<number>("Probe");
 `,
   },
   {
+    rule: "effecttsgo/sql-tagged-row-type-to-sql-schema",
+    source: `import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+type CommandRow = { readonly command_id: string };
+
+export const probe = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  return yield* sql<CommandRow>\`SELECT command_id FROM commands\`;
+});
+`,
+  },
+  {
     rule: "effecttsgo/strict-boolean-expressions",
     source: `export const probe = (value: number | undefined) => (value ? 1 : 2);
 `,

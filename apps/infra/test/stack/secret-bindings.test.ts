@@ -80,7 +80,7 @@ const credentialFreeTypes = [
   "ratelimit",
 ];
 
-// The types the provider deploys as secrets (`isSecretBinding`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2271-2272`).
+// The types the provider deploys as secrets (`isSecretBinding`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2275-2276`).
 const secretTypes = ["secret_text", "secret_key"];
 
 // Config keys the compile leaves to its own ConfigProvider. `ALCHEMY_PHASE`, `ALCHEMY_PROFILE`, `CI`, `DOCKER_BIN` and
@@ -158,7 +158,7 @@ type BoundDatum = typeof BoundData.Type;
 const NativeBinding = Schema.Struct({ type: Schema.String, name: Schema.String });
 
 // The provider deploys a `Redacted`, or the redacted marker a runtime context parses, as `secret_text`
-// (`secretTextFromEnvValue`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2466-2475`).
+// (`secretTextFromEnvValue`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2470-2479`).
 const RedactedMarker = Schema.TaggedStruct("Redacted", { value: Schema.Unknown });
 
 const decodeSecret = Schema.decodeUnknownOption(Schema.Union([Schema.Redacted(Schema.Unknown), RedactedMarker]));
@@ -271,7 +271,7 @@ const nativeHoldings = (
  * classify. Every `Cloudflare.Worker` is read, and a resource of a type `inertTypes` does not list is unclassified.
  * The provider merges every bound `env` into the Worker's own, skips an env name a native binding already has, skips an undefined value, and routes a resolved
  * `Redacted` to `secret_text`, a string to `plain_text` and anything else to `json` (`newsWithBoundEnv` and
- * `appendAlchemyAndEnvBindings`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2477-2525`). A native binding
+ * `appendAlchemyAndEnvBindings`, `@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:2481-2529`). A native binding
  * counts by its type (`nativeHoldings`), and a secret in any other prop but `main` and `exports` counts wherever it
  * sits. A value that fails to
  * decode or to serialize fails the test, and an env value an Output or Config resolves to nothing is unclassified.

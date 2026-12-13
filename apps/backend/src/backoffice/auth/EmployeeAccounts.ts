@@ -133,7 +133,7 @@ type DefectKind = "email-taken" | "outage" | "defect";
 
 /**
  * drizzle-orm 1.0.0-rc.5-ab785fc throws a failed query as a `DrizzleQueryError` around the driver's error
- * (`drizzle-orm/pg-core/async/session.js:41`, `:70`), and Alchemy beta.86's API proxy turns any throw that is not an
+ * (`drizzle-orm/pg-core/async/session.js:41`, `:70`), and Alchemy beta.87's API proxy turns any throw that is not an
  * `APIError` into a defect (`@alchemy.run/better-auth/src/ApiProxy.ts:50-62`).
  */
 const classifyDefect = (cause: unknown): DefectKind => {

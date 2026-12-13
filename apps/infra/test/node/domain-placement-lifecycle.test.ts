@@ -285,7 +285,6 @@ describe("owned-run failures", () => {
         ),
       );
 
-      // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- assert's asserts signature narrows exit for the lines below only when called directly; exit.pipe(Exit.isFailure, assert) loses that narrowing
       assert(Exit.isFailure(exit));
 
       const error = Cause.squash(exit.cause);

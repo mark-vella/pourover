@@ -16,7 +16,7 @@ import { ambiguity, ambiguousAnchors } from "./support/ambiguousAnchors.ts";
 
 const review =
   "The vendored Domain Api or Watch module no longer reads a view or stream key the way the read-validation hunks " +
-  "in patches/@alchemy.run__domain@2.0.0-beta.86.patch assume, so upstream may now judge a key before an `events` " +
+  "in patches/@alchemy.run__domain@2.0.0-beta.87.patch assume, so upstream may now judge a key before an `events` " +
   "read's history, as `list` does. Read the vendored `events` handlers in Api.ts and `markCaughtUp` in Watch.ts. If " +
   "upstream judges the key itself, remove those hunks and run `pnpm --filter @pourover/vendored-repos test`, " +
   "`pnpm --filter @pourover/onboarding exec vitest run test/ClientProgress.test.ts` and " +

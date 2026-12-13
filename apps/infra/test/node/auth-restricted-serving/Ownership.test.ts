@@ -394,7 +394,6 @@ describe("restricted serving fixture ownership", () => {
         const calls = yield* account.calls;
 
         expect(started).toStrictEqual(DeployFailed.make({ step: "database" }));
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `settled.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `settled` for the `.cause` read below.
         assert(Exit.isFailure(settled));
         expect(Cause.squash(settled.cause)).toStrictEqual(
           ProbeTeardownFailed.make({
@@ -417,7 +416,6 @@ describe("restricted serving fixture ownership", () => {
         const settled = yield* Effect.exit(account.settle);
 
         expect(started).toStrictEqual(DeployFailed.make({ step: "website" }));
-        // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- `settled.pipe(Exit.isFailure, assert)` drops the assertion signature that narrows `settled` for the `.cause` read below.
         assert(Exit.isFailure(settled));
 
         const errors = Function.pipe(

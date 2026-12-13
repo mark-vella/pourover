@@ -549,7 +549,7 @@ Two facts decide it:
 
 - **Clients and Workers deploy together.** beta.85 nests a command's input under
   `input` in its RPC payload, `{ target, commandId?, input }`
-  (`repos/alchemy/packages/domain/src/Command.ts:46-50`, `:248-253`), and a
+  (`repos/alchemy/packages/domain/src/Command.ts:47-51`, `:249-254`), and a
   `watch` frame is `{ state, cursor }` (`ReadRpcs.ts:27-28` in the same
   directory). A payload without `input` dies on decode,
   `Missing key at ["input"]` (measured with a probe on 2026-11-11), and a client
@@ -682,12 +682,14 @@ alone: every census, every deploy and every change to a row.
      Worker, which selects `eu` through the same call as the deployable entries
      (`apps/infra/test/account-case-retention/worker.ts:380`): the aggregate,
      `Onboarding.ClientProgressView`, the six policies and `CaseErasureLedger`.
-     `main` still pins that patch, so the hash asks for no rerun at this head.
-     When the hash in `domain-jurisdiction-patch.md` section 2, or
-     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.86.patch`, differs from
-     it, rerun the gate and the drill before this step. Pull request #105 then
-     rewrote both tests' code without changing the patch, and neither has run on
-     Cloudflare since. The gate observes the model host's aggregate, view,
+     Whenever the hash in `domain-jurisdiction-patch.md` section 2, or
+     `sha256sum patches/@alchemy.run__domain@2.0.0-beta.87.patch`, differs from
+     the one they last passed under, rerun them before this step. Pull request
+     #105 then rewrote both tests' code without changing the patch, and neither
+     has run on Cloudflare since. The beta.87 release then re-created the patch
+     with the same hunks as `patches/@alchemy.run__domain@2.0.0-beta.87.patch`
+     (`c18af836…`), so the hash asks for a rerun of the gate and the drill
+     before this step. The gate observes the model host's aggregate, view,
      projection, stream and policy objects
      (`apps/infra/test/domain-placement/NativeObservation.ts:118-177`), the
      fixture's `Counters.CounterTotalView` among them

@@ -62,7 +62,7 @@ const watchOverSocket = Effect.fnUntraced(function* (socket: Layer.Layer<Socket.
     ),
   );
 
-  // The client forks its protocol's `run` unstarted (effect/src/rpc/RpcClient.ts:812-816), and Domain drops a frame
+  // The client forks its protocol's `run` unstarted (effect/src/rpc/RpcClient.ts:819-823), and Domain drops a frame
   // that arrives before `run` registers its writer (@alchemy.run/domain/src/Api.ts:1386), so start it before dialling.
   yield* Effect.yieldNow;
 

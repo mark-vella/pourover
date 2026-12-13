@@ -345,7 +345,7 @@ Cloudflare row is deleted in the account its `accountId` names, and every
 PlanetScale row in the organization its `organization` names: each must be the
 one the census's login lists (`otherAccount` in `Ownership.ts`), or the destroy
 is refused. A Worker row naming `versionOf` or `previewOf` acts on that script
-(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5589-5672`), which must
+(`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:5605-5688`), which must
 parse back too, and one naming a dispatch `namespace`, which no stack of ours
 deploys, is refused. The Domain backfill's delete stops a run of its Workflow
 (`@alchemy.run/domain/src/Cloudflare/Backfill.ts:353-368`), whose script the
@@ -573,7 +573,7 @@ The first time:
 - whether the next ordinary `prod` deploy after this release passes the
   `protect` check, as the source says it should: a Worker is replaced only on an
   account, namespace, version, preview or explicit-name change
-  (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:4723-4769`), and the
+  (`@alchemy.run/cloudflare/src/Workers/WorkerProvider.ts:4739-4785`), and the
   backfill run's `diff` never answers `replace`
   (`@alchemy.run/domain/src/Cloudflare/Backfill.ts:217-223`).
 
@@ -682,7 +682,7 @@ Some objects are dropped inside a provider's own list, where the census cannot
 see them. R2 reads a `Forbidden` answer as no buckets (`R2/Bucket.ts:1318-1325`
 in `@alchemy.run/cloudflare`). Access skips an incomplete application
 (`Access/Application.ts:887`). The Worker list skips a script without an id
-(`Workers/WorkerProvider.ts:4683-4684`). The sending subdomain list skips a zone
+(`Workers/WorkerProvider.ts:4699-4700`). The sending subdomain list skips a zone
 that answers `Forbidden` (`Email/SendingSubdomain.ts:167`). PlanetScale's branch
 list reads a database's `NotFound` as no branches
 (`@alchemy.run/planetscale/src/Branch.ts:259`), and its role list reads a branch
@@ -740,7 +740,7 @@ reads each snapshot at `./${path}`
 stack with existing migrations fails with `DrizzleKitFailed` and an ENOENT on
 `.//tmp/alchemy-drizzle-…/snapshot.json` (measured on unpatched beta.86 for
 `Pourover` `prod` on 2026-11-13; beta.85 takes the same path, inferred from
-source). `patches/@alchemy.run__drizzle@2.0.0-beta.86.patch` hands `up` the
+source). `patches/@alchemy.run__drizzle@2.0.0-beta.87.patch` hands `up` the
 folder relative to the working directory (`Schema.ts:428-430`, as patched).
 `AGENTS.md`, "Patched dependencies", gives its guard and retirement condition.
 `pnpm --filter @pourover/infra run plan --stage prod`, with `MAIL_FROM` set,
